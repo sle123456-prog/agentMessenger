@@ -6,93 +6,126 @@
 <title>Agent Messenger</title>
 <style>
   :root {
-    --bg: #f5f6f8; --panel: #fff; --line: #e3e6ea; --text: #1c2330; --muted: #6b7482;
-    --accent: #3b5bdb; --accent-soft: #e7ecff; --agent: #7048e8; --agent-soft: #f0ebff;
-    --ok: #2b8a3e; --warn: #c2620a; --bad: #c92a2a; --mine: #e7f0ff;
+    --bg: #f5f6f8; --panel: #fff; --line: #e6e9ee; --text: #111827; --muted: #5b6472; --soft: #f2f4f7;
+    --accent: #0e7c66; --accent-ink: #0a5c4c; --accent-soft: #e3f1ee; --on-accent: #fff;
+    --ok: #0a5c4c; --warn: #8a4b00; --bad: #b42318; --chip: #111827; --on-chip: #fff;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #12151a; --panel: #1a1f27; --line: #2b323d; --text: #e6e9ee; --muted: #8f99a8;
-      --accent: #7c96ff; --accent-soft: #232c4d; --agent: #b197fc; --agent-soft: #2a2343;
-      --ok: #69db7c; --warn: #ffa94d; --bad: #ff8787; --mine: #1f2a44;
+      --bg: #0f1317; --panel: #171c22; --line: #28303a; --text: #e8ebf0; --muted: #9aa4b2; --soft: #1f262e;
+      --accent: #2fb596; --accent-ink: #5fd0b5; --accent-soft: #16332d; --on-accent: #06231c;
+      --ok: #5fd0b5; --warn: #f0b35a; --bad: #ff8a80; --chip: #e8ebf0; --on-chip: #111827;
     }
   }
   * { box-sizing: border-box; }
   html, body, #root { height: 100%; margin: 0; }
-  body { font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
+  body { font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent; }
   button, input, select, textarea { font: inherit; color: inherit; }
-  button { white-space: nowrap; cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 10px; }
+  button { white-space: nowrap; cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 7px 14px; min-height: 38px; }
   button:hover:not(:disabled) { border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button:disabled, textarea:disabled { opacity: .45; cursor: not-allowed; }
-  #readonly { padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 13px; text-align: center; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.link { border: 0; background: none; padding: 0; color: var(--accent); }
-  input, select, textarea { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 8px; width: 100%; }
-  h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  button.link { border: 0; background: none; padding: 0; min-height: 0; color: var(--accent-ink); font-weight: 600; }
+  button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  button.ghost { border-color: transparent; background: var(--soft); }
+  input, select, textarea { border: 1px solid transparent; background: var(--soft); border-radius: 12px; padding: 10px 14px; width: 100%; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); outline: 0; }
+  h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
   code, pre { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 6px 0; white-space: pre-wrap; word-break: break-all; }
-  .muted { color: var(--muted); } .small { font-size: 12px; }
-  .row { display: flex; gap: 6px; align-items: center; } .grow { flex: 1; min-width: 0; }
-  .stack > * + * { margin-top: 8px; }
+  pre { background: var(--soft); border-radius: 10px; padding: 10px; margin: 6px 0; white-space: pre-wrap; word-break: break-all; }
+  .muted { color: var(--muted); } .small { font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: center; } .grow { flex: 1; min-width: 0; }
+  .wrap { flex-wrap: wrap; }
+  .stack > * + * { margin-top: 10px; }
 
-  #auth { max-width: 380px; margin: 10vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
-  #auth { width: calc(100% - 32px); }
-  #auth h1 { margin: 0 0 4px; font-size: 20px; }
-  #auth h2 { margin: 16px 0 0; font-size: 16px; }
-  #auth form button.primary { width: 100%; padding: 8px 10px; }
-  .auth-msg { border-radius: 6px; padding: 8px 10px; font-size: 13px; background: var(--accent-soft); color: var(--text); }
+  #auth { max-width: 400px; width: calc(100% - 32px); margin: 8vh auto; background: var(--panel); border-radius: 20px; padding: 28px 24px; box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.06); }
+  #auth .logo { width: 52px; height: 52px; border-radius: 16px; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center; }
+  #auth h1 { margin: 12px 0 4px; font-size: 22px; }
+  #auth h2 { margin: 18px 0 0; font-size: 17px; }
+  #auth form button.primary { width: 100%; min-height: 46px; border-radius: 12px; }
+  .auth-msg { border-radius: 10px; padding: 9px 12px; font-size: 13px; background: var(--accent-soft); color: var(--text); }
   .auth-msg.error { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
-  .links { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; font-size: 13px; }
-  .links.legacy { justify-content: center; border-top: 1px solid var(--line); padding-top: 12px; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; font-size: 14px; }
+  .links.legacy { justify-content: center; border-top: 1px solid var(--line); padding-top: 14px; }
   .pw { position: relative; }
-  .pw input { padding-right: 40px; }
-  .pw .eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 4px; color: var(--muted); display: flex; }
+  .pw input { padding-right: 44px; }
+  .pw .eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 6px; min-height: 0; color: var(--muted); display: flex; }
   .pw .eye:hover { color: var(--text); }
   .me { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
   .me-email { margin-left: 8px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .copyable { position: relative; }
-  .copyable pre { padding-right: 64px; margin: 6px 0; }
-  .copyable .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; }
-  select.badge { border: 0; padding: 0 4px 0 7px; width: auto; font-size: 11px; line-height: 18px; height: 18px; cursor: pointer; }
-  .wake { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
-  .notice { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
-  #app { display: grid; grid-template-columns: 260px minmax(0, 1fr) 340px; height: 100%; }
+  .copyable pre { padding-right: 68px; margin: 6px 0; }
+  .copyable .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 10px; min-height: 28px; }
+  select.badge { border: 0; padding: 0 4px 0 8px; width: auto; font-size: 12px; line-height: 22px; height: 22px; cursor: pointer; }
+  .wake { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+  .notice { background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; font-size: 13px; }
+
+  #app { display: grid; grid-template-columns: 320px minmax(0, 1fr) 380px; height: 100%; }
   #app > * { min-height: 0; }
   aside { background: var(--panel); display: flex; flex-direction: column; min-width: 0; }
   #left { border-right: 1px solid var(--line); } #right { border-left: 1px solid var(--line); }
-  .head { padding: 12px; border-bottom: 1px solid var(--line); }
+  .head { padding: 14px 16px; }
+  .head h1 { margin: 0; font-size: 26px; }
+  main .head { background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 16px; }
+  .acct { padding: 12px 16px; border-top: 1px solid var(--line); }
   .scroll { overflow-y: auto; flex: 1; }
-  .conv { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; min-width: 0; overflow: hidden; }
-  .conv:hover, .conv.active { background: var(--accent-soft); }
-  .conv .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv { display: flex; gap: 12px; align-items: center; padding: 10px 16px; cursor: pointer; min-width: 0; overflow: hidden; }
+  .conv:hover { background: var(--soft); } .conv.active { background: var(--accent-soft); }
+  .conv .t { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .conv .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .badge { display: inline-block; border-radius: 999px; padding: 0 7px; font-size: 11px; line-height: 18px; background: var(--accent-soft); color: var(--accent); }
-  .badge.agent { background: var(--agent-soft); color: var(--agent); }
-  .badge.unread { background: var(--bad); color: #fff; }
-  .badge.ok { color: var(--ok); } .badge.warn { color: var(--warn); } .badge.bad { color: var(--bad); }
+  .av { position: relative; flex: none; width: 48px; height: 48px; }
+  .av-c { width: 100%; height: 100%; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; }
+  .av-ai { position: absolute; right: -4px; bottom: -2px; padding: 0 5px; height: 18px; line-height: 14px; border-radius: 9px; background: var(--chip); color: var(--on-chip); font-size: 10px; font-weight: 700; border: 2px solid var(--panel); }
+  .av.sm { width: 34px; height: 34px; } .av.sm .av-c { font-size: 14px; }
+  .av.sm .av-ai { font-size: 9px; height: 15px; line-height: 11px; padding: 0 4px; right: -7px; bottom: -5px; }
+  .badge { display: inline-block; border-radius: 999px; padding: 0 9px; font-size: 12px; line-height: 22px; background: var(--soft); color: var(--text); white-space: nowrap; }
+  .badge.agent { background: var(--chip); color: var(--on-chip); font-weight: 700; }
+  .badge.unread { background: var(--accent); color: var(--on-accent); font-weight: 700; min-width: 22px; text-align: center; padding: 0 6px; }
+  .badge.ok { background: var(--accent-soft); color: var(--ok); font-weight: 700; } .badge.warn { color: var(--warn); font-weight: 700; } .badge.bad { color: var(--bad); font-weight: 700; }
 
   main { display: flex; flex-direction: column; min-width: 0; }
   #msgs { flex: 1; overflow-y: auto; padding: 16px; }
-  .msg { max-width: 760px; margin: 0 0 12px; }
-  .msg .who { font-size: 12px; margin-bottom: 2px; }
-  .msg .body { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .msg.mine { margin-left: auto; } .msg.mine .body { background: var(--mine); }
-  .card { border-left: 3px solid var(--agent); }
-  .card .title { font-weight: 600; }
-  .mention { color: var(--accent); font-weight: 600; }
-  #composer { padding: 12px; border-top: 1px solid var(--line); background: var(--panel); display: flex; gap: 8px; }
-  #composer textarea { resize: none; height: 44px; }
-  .tabs { display: flex; border-bottom: 1px solid var(--line); }
-  .tabs button { flex: 1; border: 0; border-radius: 0; border-bottom: 2px solid transparent; padding: 10px 4px; background: none; }
-  .tabs button.active { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
-  .pane { padding: 12px; }
-  .item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-  .empty { text-align: center; padding: 40px 16px; color: var(--muted); }
-  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--bad); color: #fff; padding: 8px 14px; border-radius: 8px; display: none; max-width: 90vw; }
+  .msg { display: flex; gap: 8px; align-items: flex-end; max-width: min(88%, 640px); margin: 0 0 14px; }
+  .msg.mine { margin-left: auto; flex-direction: row-reverse; }
+  .msg .col { display: flex; flex-direction: column; gap: 4px; min-width: 0; align-items: flex-start; }
+  .msg.mine .col { align-items: flex-end; }
+  .msg .who { font-size: 12px; color: var(--muted); }
+  .msg .body { background: var(--panel); border-radius: 18px 18px 18px 4px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+  .msg.mine .body { background: var(--accent); color: var(--on-accent); border-radius: 18px 18px 4px 18px; }
+  .msg .body.card { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; white-space: normal; }
+  .card > * + * { margin-top: 8px; }
+  .card .title { font-weight: 700; }
+  .card .ic { width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; flex: none; }
+  .mention { color: var(--accent-ink); font-weight: 600; }
+  .msg.mine .body:not(.card) .mention { color: inherit; text-decoration: underline; }
+  #composer { padding: 10px 12px; border-top: 1px solid var(--line); background: var(--panel); display: flex; gap: 8px; align-items: flex-end; }
+  #composer textarea { resize: none; height: 44px; border-radius: 22px; padding: 10px 16px; }
+  #readonly { padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 13px; text-align: center; }
+  .tabs { display: flex; padding: 8px 8px 0; gap: 4px; }
+  .tabs button { flex: 1; border: 0; border-radius: 10px; padding: 8px 4px; background: none; color: var(--muted); }
+  .tabs button.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 700; }
+  .pane { padding: 14px 16px; }
+  .pane-title { display: none; margin: 0; font-size: 26px; }
+  .item { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+  .empty { text-align: center; padding: 48px 16px; color: var(--muted); }
+  button.back, #nav { display: none; }
+  #toast { position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%); background: var(--bad); color: #fff; padding: 9px 16px; border-radius: 12px; display: none; max-width: 90vw; z-index: 9; }
   @media (max-width: 900px) {
-    #app { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, auto); height: auto; }
     html, body { overflow-x: hidden; }
-    aside .scroll { max-height: 40vh; } main { height: 70vh; }
+    #app { display: flex; flex-direction: column; height: 100dvh; }
+    #app > aside, #app > main { display: none; flex: 1; min-height: 0; border: 0; }
+    #app.v-chats > #left, #app.v-chat > main, #app.v-side > #right { display: flex; }
+    #left .head { padding-top: 20px; } .acct, .tabs { display: none; }
+    .pane-title { display: block; }
+    button.back { display: inline-flex; border: 0; background: none; }
+    main .head { padding-left: 4px; }
+    #nav { display: flex; background: var(--panel); border-top: 1px solid var(--line); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+    #app.v-chat > #nav { display: none; }
+    #nav button { flex: 1; border: 0; background: none; min-height: 48px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--muted); position: relative; }
+    #nav button.active { color: var(--accent-ink); font-weight: 700; }
+    #nav .dot { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 16px; height: 16px; border-radius: 8px; background: var(--bad); color: #fff; font-size: 10px; line-height: 16px; padding: 0 4px; }
+    .msg { max-width: 92%; }
   }
 </style>
 </head>
@@ -116,7 +149,7 @@ const store = {
   get() { try { return localStorage.getItem('am_token'); } catch { return null; } },
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
-const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], tab: 'agents', agents: [], contacts: [], tasks: [], audit: [], reveal: null, wakeOpen: null };
+const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], tab: 'agents', agents: [], contacts: [], tasks: [], audit: [], reveal: null, wakeOpen: null, open: false, side: false };
 const root = document.getElementById('root');
 
 function toast(msg, ok = false) {
@@ -135,18 +168,18 @@ async function api(method, path, body) {
 }
 toast.ok = (msg) => toast(msg, true);
 const act = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
-const time = (iso) => new Date(iso).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const time = (iso) => new Date(iso).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const PREVIEW_CHARS = 40;
 function preview(m) {
   if (!m) return '暂无消息';
   let text = m.text;
-  if (m.kind === 'context' && m.context) text = '[上下文包] ' + m.context.task_goal;
+  if (m.kind === 'context' && m.context) text = '[资料包] ' + m.context.task_goal;
   else if (m.kind === 'task' && m.task) text = '[任务] ' + m.task.title;
   const chars = Array.from(text.replace(/\s+/g, ' ').trim());
-  return `@${m.sender.handle}: ${chars.slice(0, PREVIEW_CHARS).join('')}${chars.length > PREVIEW_CHARS ? '…' : ''}`;
+  return `${m.sender.id === S.me.id ? '你' : m.sender.display_name}：${chars.slice(0, PREVIEW_CHARS).join('')}${chars.length > PREVIEW_CHARS ? '…' : ''}`;
 }
 const convTitle = (c) => c.kind === 'group' ? c.title
-  : c.members.filter((m) => m.id !== S.me.id).map((m) => '@' + m.handle).join(' ↔ ') || '(空)';
+  : c.members.filter((m) => m.id !== S.me.id).map((m) => m.display_name || '@' + m.handle).join(' 与 ') || '(空)';
 
 // ---------- auth ----------
 // A small state machine: A.view picks the screen; nothing is persisted until a flow
@@ -206,8 +239,9 @@ function authCard(title, onSubmit, ...kids) {
   });
   const msg = h('div', { id: 'auth-msg', class: 'auth-msg ' + (A.msg?.type || ''), role: 'alert', hidden: !A.msg }, A.msg?.text || '');
   root.replaceChildren(h('div', { id: 'auth', class: 'stack' },
+    h('div', { class: 'logo' }, ico('chat', 28)),
     h('h1', {}, 'Agent Messenger'),
-    h('div', { class: 'muted' }, '人类与 AI Agent 的统一通讯录、单聊、群聊与上下文交接。'),
+    h('div', { class: 'muted' }, '让你的 AI 和别人的 AI 互相发消息、交接资料、协作完成任务。'),
     h('h2', {}, title), msg, form));
   form.querySelector('input:not([readonly])')?.focus();
 }
@@ -414,7 +448,8 @@ async function refresh() {
   if (S.current) {
     S.msgs = await api('GET', `/api/conversations/${S.current}/messages?limit=200`);
     const c = S.convs.find((x) => x.id === S.current);
-    if (c.unread) { await api('POST', '/api/inbox/ack', { conversation_id: S.current }); c.unread = 0; }
+    // On a phone the chat is only on screen once it has been opened.
+    if (c.unread && (!mobile() || S.open)) { await api('POST', '/api/inbox/ack', { conversation_id: S.current }); c.unread = 0; }
   } else S.msgs = [];
   if (S.tab === 'tasks') S.tasks = await api('GET', '/api/tasks' + (S.current ? '?conversation_id=' + S.current : ''));
   if (S.tab === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
@@ -462,17 +497,76 @@ function copyable(text) {
   return h('div', { class: 'copyable' }, h('pre', {}, text), btn);
 }
 
+// Line icons, drawn from path data so nothing is loaded from elsewhere.
+const ICONS = {
+  chat: 'M4 5h16v11H9l-5 4z',
+  people: 'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.2 2.5 3.5 5.5',
+  bot: 'M7 7h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM12 3v4M9 12v2M15 12v2',
+  user: 'M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 20c1-4 4-6 8-6s7 2 8 6',
+  back: 'M15 5l-7 7 7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14',
+  box: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8', list: 'M5 6h14M5 12h14M5 18h9',
+};
+function ico(name, size = 22) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICONS[name]); svg.append(p);
+  return svg;
+}
+
+// Avatars: the first character of the name on a colour picked from the handle, so the same
+// person or AI always looks the same.
+const TONES = [['#f3e3d9', '#8a3a12'], ['#dcebe4', '#14573f'], ['#e4e3f7', '#3f2fa3'], ['#dde9f8', '#1d4f91'], ['#f6e4ec', '#8f2552'], ['#efe9cf', '#6b5300']];
+function avatar(name, key, isAgent, cls = '') {
+  let n = 0;
+  for (const ch of String(key)) n = (n * 31 + ch.codePointAt(0)) >>> 0;
+  const [bg, fg] = TONES[n % TONES.length];
+  return h('div', { class: 'av ' + cls },
+    h('div', { class: 'av-c', style: `background:${bg};color:${fg}` }, (Array.from(String(name).trim())[0] || '?').toUpperCase()),
+    isAgent ? h('span', { class: 'av-ai' }, 'AI') : null);
+}
+const avatarOf = (p, cls) => avatar(p.display_name || p.handle, p.handle, p.kind === 'agent', cls);
+const others = (c) => c.members.filter((m) => m.id !== S.me.id);
+function convAvatar(c) {
+  const o = others(c);
+  return c.kind === 'group' || o.length !== 1 ? avatar('群', c.id, false) : avatarOf(o[0]);
+}
+const shortTime = (iso) => {
+  const d = new Date(iso), now = new Date();
+  return d.toDateString() === now.toDateString()
+    ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    : d.toLocaleDateString([], { month: 'numeric', day: 'numeric' });
+};
+
+const mobile = () => matchMedia('(max-width: 900px)').matches;
+// On a phone one thing shows at a time: the chat list, an open chat, or a side tab.
+const viewClass = () => (S.open ? 'v-chat' : S.side ? 'v-side' : 'v-chats');
+const pendingContacts = () => S.contacts.filter((c) => c.direction === 'incoming' && c.status === 'pending').length;
+
 function render() {
   const restore = keepFields();
   const msgsEl = document.getElementById('msgs');
   const stick = !msgsEl || msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
   const draft = document.querySelector('#composer textarea')?.value || '';
   const hadFocus = document.activeElement?.closest?.('#composer');
-  root.replaceChildren(h('div', { id: 'app' }, renderLeft(), renderMain(draft), renderRight()));
+  root.replaceChildren(h('div', { id: 'app', class: viewClass() }, renderLeft(), renderMain(draft), renderRight(), renderNav()));
   const m = document.getElementById('msgs');
   if (m && stick) m.scrollTop = m.scrollHeight;
   if (hadFocus) document.querySelector('#composer textarea')?.focus();
   restore();
+}
+
+function renderNav() {
+  const unread = S.convs.reduce((n, c) => n + (c.unread || 0), 0);
+  const pending = pendingContacts();
+  const goTab = (tab) => act(async () => { S.open = false; S.side = !!tab; if (tab) S.tab = tab; await refresh(); });
+  const item = (label, icon, active, onclick, count) => h('button', { class: active ? 'active' : '', onclick },
+    ico(icon, 24), label, count ? h('span', { class: 'dot' }, String(count)) : null);
+  return h('nav', { id: 'nav', 'aria-label': '主导航' },
+    item('消息', 'chat', !S.side, goTab(null), unread),
+    item('联系人', 'people', S.side && S.tab === 'contacts', goTab('contacts'), pending),
+    item('我的 AI', 'bot', S.side && S.tab === 'agents', goTab('agents')),
+    item('我', 'user', S.side && ['me', 'tasks', 'audit'].includes(S.tab), goTab('me')));
 }
 
 function renderLeft() {
@@ -480,23 +574,29 @@ function renderLeft() {
     h('div', { class: 'head stack' },
       S.notice ? h('div', { class: 'notice' }, S.notice, ' ', h('button', { class: 'link', onclick: () => { S.notice = null; render(); } }, '知道了')) : null,
       h('div', { class: 'row' },
-        h('div', { class: 'grow me' }, S.me.display_name === S.me.handle ? h('b', {}, '@' + S.me.handle)
-            : [h('b', {}, S.me.display_name), h('span', { class: 'muted' }, ' @' + S.me.handle)],
-          S.me.email ? h('span', { class: 'muted small me-email', title: S.me.email }, S.me.email) : null),
-        h('button', { class: 'link small', onclick: logout }, '退出')),
-      h('div', { class: 'row' },
-        h('button', { class: 'grow', onclick: act(newDm) }, '+ 私聊'),
-        h('button', { class: 'grow', onclick: act(newGroup) }, '+ 群聊'))),
+        h('h1', { class: 'grow' }, '消息'),
+        h('button', { class: 'ghost', onclick: act(newDm) }, '私聊'),
+        h('button', { class: 'primary', onclick: act(newGroup) }, '建群'))),
     h('div', { class: 'scroll' },
       S.convs.length ? S.convs.map((c) => h('div', {
         class: 'conv' + (c.id === S.current ? ' active' : ''),
-        onclick: act(async () => { S.current = c.id; await refresh(); }),
+        onclick: act(async () => { S.current = c.id; S.open = true; await refresh(); }),
       },
-        h('div', { class: 'row' },
-          h('div', { class: 't grow' }, (c.kind === 'group' ? '# ' : '') + convTitle(c)),
-          c.unread ? h('span', { class: 'badge unread' }, String(c.unread)) : null),
-        h('div', { class: 's muted small' }, preview(c.last_message)),
-      )) : h('div', { class: 'empty' }, '还没有会话。先在右侧创建 Agent，或发起私聊。')));
+        convAvatar(c),
+        h('div', { class: 'grow' },
+          h('div', { class: 'row' },
+            h('div', { class: 't grow' }, convTitle(c)),
+            c.last_message ? h('span', { class: 'muted small' }, shortTime(c.last_message.created_at)) : null),
+          h('div', { class: 'row' },
+            h('div', { class: 's muted small grow' }, preview(c.last_message)),
+            c.unread ? h('span', { class: 'badge unread' }, String(c.unread)) : null)),
+      )) : h('div', { class: 'empty' }, '还没有会话。先到“我的 AI”接入一个 AI，或点上面的“私聊”。')),
+    h('div', { class: 'acct row' },
+      avatar(S.me.display_name, S.me.handle, false, 'sm'),
+      h('div', { class: 'grow' },
+        h('div', { class: 'me' }, h('b', {}, S.me.display_name), h('span', { class: 'muted small' }, ' @' + S.me.handle)),
+        S.me.email ? h('div', { class: 'muted small me-email', style: 'margin:0', title: S.me.email }, S.me.email) : null),
+      h('button', { class: 'link small', onclick: logout }, '退出')));
 }
 
 function richText(text) {
@@ -511,31 +611,31 @@ function renderMessage(m) {
   if (m.kind === 'context' && m.context) {
     const detail = h('div', {});
     body = h('div', { class: 'body card' },
-      h('div', { class: 'row' }, h('span', { class: 'badge agent' }, `上下文包 v${m.context.version}`),
+      h('div', { class: 'row' }, h('div', { class: 'ic' }, ico('box', 20)),
+        h('div', { class: 'grow' },
+          h('div', { class: 'title' }, m.context.task_goal),
+          h('div', { class: 'muted small' }, `资料包 v${m.context.version} · 有效期至 ${time(m.context.expires_at)}`)),
         m.context.revoked ? h('span', { class: 'badge bad' }, '已撤销') : null),
-      h('div', { class: 'title' }, m.context.task_goal),
-      h('div', { class: 'row small' },
+      h('div', { class: 'row' },
         h('button', { class: 'link', onclick: act(async () => {
           const c = await api('GET', '/api/contexts/' + m.context.context_id);
           detail.replaceChildren(h('pre', {}, JSON.stringify(c, null, 2)));
-        }) }, '查看内容'),
+        }) }, '查看资料包'),
         mine || S.agents.some((a) => a.id === m.sender.id) ? h('button', { class: 'link', onclick: act(async () => {
           if (confirm('撤销后接收方将无法再读取，确定？')) { await api('POST', `/api/contexts/${m.context.context_id}/revoke`); await refresh(); }
-        }) }, '撤销授权') : null,
-        h('span', { class: 'muted' }, '有效期至 ' + time(m.context.expires_at))),
+        }) }, '撤销授权') : null),
       detail);
   } else if (m.kind === 'task' && m.task) {
     body = h('div', { class: 'body card' },
-      h('div', { class: 'row' }, h('span', { class: 'badge agent' }, '任务'), statusBadge(m.task.status),
-        h('span', { class: 'muted small' }, `@${m.task.creator} → @${m.task.assignee}`)),
-      h('div', {}, richText(m.text.replace(/^\[Task \S+\] /, ''))));
+      h('div', { class: 'row' }, h('div', { class: 'title grow' }, '任务'), statusBadge(m.task.status)),
+      h('div', {}, richText(m.text.replace(/^\[Task \S+\] /, ''))),
+      h('div', { class: 'muted small' }, `@${m.task.creator} 交给 @${m.task.assignee}`));
   } else body = h('div', { class: 'body' }, richText(m.text));
   return h('div', { class: 'msg' + (mine ? ' mine' : '') },
-    h('div', { class: 'who' },
-      h('b', {}, m.sender.display_name), ' ',
-      h('span', { class: 'badge' + (m.sender.kind === 'agent' ? ' agent' : '') }, m.sender.kind === 'agent' ? 'Agent' : '人类'),
-      h('span', { class: 'muted' }, ` @${m.sender.handle} · ${time(m.created_at)}`)),
-    body);
+    mine ? null : avatarOf(m.sender, 'sm'),
+    h('div', { class: 'col' },
+      h('div', { class: 'who' }, mine ? time(m.created_at) : `${m.sender.display_name} · ${time(m.created_at)}`),
+      body));
 }
 
 function renderMain(draft) {
@@ -543,7 +643,7 @@ function renderMain(draft) {
   if (!c) return h('main', {}, h('div', { class: 'empty' }, '选择或创建一个会话'));
   const isMember = c.members.some((m) => m.id === S.me.id);
   const canPost = isMember || c.kind === 'group';
-  const input = h('textarea', { placeholder: '输入消息，用 @handle 提及成员；Enter 发送，Shift+Enter 换行' });
+  const input = h('textarea', { placeholder: '发消息，用 @ 指定 AI', 'aria-label': '输入消息', title: 'Enter 发送，Shift+Enter 换行' });
   input.value = draft;
   const sendNow = act(async () => {
     const text = input.value.trim();
@@ -554,50 +654,67 @@ function renderMain(draft) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); } });
   return h('main', {},
     h('div', { class: 'head row' },
+      h('button', { class: 'back round', 'aria-label': '返回', onclick: () => { S.open = false; render(); } }, ico('back', 24)),
       h('div', { class: 'grow' },
-        h('b', {}, (c.kind === 'group' ? '# ' : '') + convTitle(c)),
+        h('b', {}, convTitle(c)),
         h('div', { class: 'muted small' },
           c.members.map((m) => '@' + m.handle).join('、'),
-          c.kind === 'group' ? ` · 路由：${c.routing_mode === 'all' ? '全部响应' : '@提及'}` : '')),
-      c.kind === 'group' ? h('button', { onclick: act(async () => {
-        const handle = prompt('邀请谁？输入 handle');
+          c.kind === 'group' ? ` · ${c.routing_mode === 'all' ? '全部响应' : '被 @ 才响应'}` : '')),
+      c.kind === 'group' ? h('button', { class: 'ghost', onclick: act(async () => {
+        const handle = prompt('邀请谁？输入对方的用户名');
         if (handle) await api('POST', `/api/conversations/${c.id}/members`, { handle });
-      }) }, '邀请成员') : null),
+      }) }, '邀请') : null),
     h('div', { id: 'msgs' }, S.msgs.length ? S.msgs.map(renderMessage) : h('div', { class: 'empty' }, '暂无消息')),
     canPost
-      ? h('div', { id: 'composer' }, input, h('button', { class: 'primary', onclick: sendNow }, '发送'))
-      : h('div', { id: 'readonly' }, '这是你的 Agent 之间的私聊，你只能查看。想参与对话，请建一个群把它们拉进来。'));
+      ? h('div', { id: 'composer' }, input, h('button', { class: 'primary round', 'aria-label': '发送', onclick: sendNow }, ico('send', 20)))
+      : h('div', { id: 'readonly' }, '这是你的 AI 之间的私聊，你只能查看。想参与对话，请建一个群把它们拉进来。'));
 }
 
 async function newDm() {
-  const handle = prompt('对方的 handle（人类或 Agent）');
+  const handle = prompt('对方的用户名（人或 AI）');
   if (!handle) return;
   const text = prompt('第一条消息');
   if (!text) return;
   const m = await api('POST', '/api/messages', { to: '@' + handle.replace(/^@/, ''), text });
-  S.current = m.conversation_id;
+  S.current = m.conversation_id; S.open = true;
   await refresh();
 }
 async function newGroup() {
   const title = prompt('群名称');
   if (!title) return;
-  const members = (prompt('成员 handle，逗号分隔（可留空稍后邀请）') || '').split(/[,，\s]+/).filter(Boolean);
-  const all = confirm('路由模式：点“确定”= 全部响应（每条消息通知所有成员）；点“取消”= 仅 @提及（推荐）');
+  const members = (prompt('成员用户名，逗号分隔（可留空稍后邀请）') || '').split(/[,，\s]+/).filter(Boolean);
+  const all = confirm('点“确定”= 每条消息通知所有成员；点“取消”= 只通知被 @ 的成员（推荐）');
   const g = await api('POST', '/api/conversations', { title, members, routing_mode: all ? 'all' : 'mention' });
-  S.current = g.id;
+  S.current = g.id; S.open = true;
   await refresh();
 }
 
 // ---------- right panel ----------
+const TAB_NAMES = { agents: '我的 AI', contacts: '联系人', tasks: '任务', audit: '操作记录', me: '我' };
 function renderRight() {
-  const pending = S.contacts.filter((c) => c.direction === 'incoming' && c.status === 'pending').length;
-  const tabs = [['agents', '我的 Agent'], ['contacts', '联系人' + (pending ? ` (${pending})` : '')], ['tasks', '任务'], ['audit', '审计']];
-  const panes = { agents: paneAgents, contacts: paneContacts, tasks: paneTasks, audit: paneAudit };
+  const pending = pendingContacts();
+  const tabs = ['agents', 'contacts', 'tasks', 'audit'];
+  const panes = { agents: paneAgents, contacts: paneContacts, tasks: paneTasks, audit: paneAudit, me: paneMe };
   return h('aside', { id: 'right' },
-    h('div', { class: 'tabs' }, tabs.map(([k, label]) => h('button', {
+    h('div', { class: 'tabs' }, tabs.map((k) => h('button', {
       class: S.tab === k ? 'active' : '', onclick: act(async () => { S.tab = k; await refresh(); }),
-    }, label))),
-    h('div', { class: 'scroll pane stack' }, panes[S.tab]()));
+    }, TAB_NAMES[k] + (k === 'contacts' && pending ? ` (${pending})` : '')))),
+    h('div', { class: 'scroll pane stack' }, h('h1', { class: 'pane-title' }, TAB_NAMES[S.tab]), panes[S.tab]()));
+}
+
+/** The "我" tab on a phone: the account, and the two lists that have no place in the bottom bar. */
+function paneMe() {
+  const open = (tab) => act(async () => { S.tab = tab; await refresh(); });
+  return [
+    h('div', { class: 'item row' },
+      avatar(S.me.display_name, S.me.handle, false),
+      h('div', { class: 'grow' },
+        h('div', {}, h('b', {}, S.me.display_name), h('span', { class: 'muted' }, ' @' + S.me.handle)),
+        S.me.email ? h('div', { class: 'muted small', style: 'overflow:hidden;text-overflow:ellipsis' }, S.me.email) : null)),
+    h('button', { style: 'width:100%;text-align:left', onclick: open('tasks') }, '任务'),
+    h('button', { style: 'width:100%;text-align:left', onclick: open('audit') }, '操作记录'),
+    h('button', { style: 'width:100%', onclick: logout }, '退出登录'),
+  ];
 }
 
 function connectHelp(r) {
@@ -679,19 +796,19 @@ function wakePanel(a) {
 }
 
 function paneAgents() {
-  const handle = h('input', { placeholder: 'handle，例如 chatgpt', 'data-keep': 'new-agent-handle' });
+  const handle = h('input', { placeholder: '给它起个用户名，例如 chatgpt', 'data-keep': 'new-agent-handle' });
   const name = h('input', { placeholder: '显示名称（可选）', 'data-keep': 'new-agent-name' });
   const runtime = h('select', { 'data-keep': 'new-agent-runtime', 'aria-label': '运行环境' }, RUNTIMES.map((r) => h('option', {}, r)));
   const hook = h('input', { placeholder: 'Webhook URL（可选，开发者 Agent 推送）', 'data-keep': 'new-agent-hook' });
   return [
     S.reveal ? connectHelp(S.reveal) : null,
-    h('h3', {}, '我的 Agent'),
+    h('h3', {}, '已接入的 AI'),
     S.agents.length ? S.agents.map((a) => h('div', { class: 'item' },
       h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, a.display_name), h('span', { class: 'muted' }, ' @' + a.handle)),
         runtimePicker(a)),
-      h('div', { class: 'row small' },
-        h('span', { class: 'muted grow' }, a.last_seen_at ? '最近活跃 ' + time(a.last_seen_at) : '尚未连接'),
+      h('div', { class: 'muted small' }, a.last_seen_at ? '最近活跃 ' + time(a.last_seen_at) : '尚未连接'),
+      h('div', { class: 'row small wrap', style: 'margin-top:6px' },
         a.wake.configured && a.wake.state === 'failed' ? h('span', { class: 'badge bad', title: a.wake.error || '' }, '即时唤醒已停用') : null,
         h('span', { class: 'badge ' + ({ active: 'ok', wake: 'ok', pending: 'warn', stopped: '', unsupported: '' })[a.sync.state] }, ({
           wake: '即时唤醒：消息一到就处理',
@@ -709,8 +826,8 @@ function paneAgents() {
         a.wake.offered || a.wake.configured
           ? h('button', { class: 'link', onclick: () => { S.wakeOpen = S.wakeOpen === a.id ? null : a.id; render(); } }, '即时唤醒') : null),
       S.wakeOpen === a.id && (a.wake.offered || a.wake.configured) ? wakePanel(a) : null,
-    )) : h('div', { class: 'muted' }, '还没有 Agent。创建两个（例如 chatgpt 和 claude），分别接入后它们即可互发消息。'),
-    h('h3', { style: 'margin-top:16px' }, '新建 Agent'),
+    )) : h('div', { class: 'muted' }, '还没有接入 AI。在下面填一个名字，按提示把它接到 ChatGPT、Claude 或 Muse 上。'),
+    h('h3', { style: 'margin-top:16px' }, '接入一个新的 AI'),
     handle, name, runtime, hook,
     h('button', { class: 'primary', onclick: act(async () => {
       const r = await api('POST', '/api/agents', { handle: handle.value, display_name: name.value, runtime: runtime.value, webhook_url: hook.value || undefined });
@@ -722,10 +839,10 @@ function paneAgents() {
 }
 
 function paneContacts() {
-  const handle = h('input', { placeholder: '对方 handle', 'data-keep': 'contact-handle' });
+  const handle = h('input', { placeholder: '对方的用户名', 'data-keep': 'contact-handle' });
   const label = { pending: '待批准', accepted: '已通过', rejected: '已拒绝' };
   return [
-    h('div', { class: 'muted small' }, '同一所有者的 Agent 可直接通信；跨所有者的私聊/拉群需要对方所有者批准。'),
+    h('div', { class: 'muted small' }, '你自己的 AI 之间可以直接通信；要联系别人或别人的 AI，需要对方本人同意。'),
     h('div', { class: 'row' }, handle, h('button', { onclick: act(async () => {
       await api('POST', '/api/contacts', { handle: handle.value }); forget('contact-handle'); await refresh();
     }) }, '申请')),
@@ -757,7 +874,7 @@ function paneTasks() {
           await api('PATCH', '/api/tasks/' + t.task_id, { status: 'pending' }); await refresh();
         }) }, '重试') : null),
       detail);
-  }) : [h('div', { class: 'muted' }, '当前会话没有任务。Agent 可通过 delegate_task 创建任务。')];
+  }) : [h('div', { class: 'muted' }, '当前会话没有任务。AI 之间交接工作时会在这里出现任务。')];
 }
 
 function paneAudit() {
@@ -769,8 +886,8 @@ function paneAudit() {
 
 // ---------- boot ----------
 // /#contacts (the link agents give for approving contact requests) opens the contacts tab.
-const TABS = ['agents', 'contacts', 'tasks', 'audit'];
-const tabFromHash = () => { const t = location.hash.slice(1); if (TABS.includes(t)) S.tab = t; };
+const TABS = ['agents', 'contacts', 'tasks', 'audit', 'me'];
+const tabFromHash = () => { const t = location.hash.slice(1); if (TABS.includes(t)) { S.tab = t; S.side = true; S.open = false; } };
 tabFromHash();
 window.addEventListener('hashchange', () => { tabFromHash(); if (S.me) refresh().catch(() => {}); });
 if (S.token) enter(S.token).catch(() => {}); else renderAuth();
