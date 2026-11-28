@@ -562,7 +562,10 @@ function connectHelp(r) {
       h('pre', {}, `${origin}/mcp/${r.token}`),
       h('div', { class: 'small' }, h('b', {}, 'Claude Code'), '：'),
       h('pre', {}, `claude mcp add --transport http agent-messenger ${origin}/mcp --header "Authorization: Bearer ${r.token}"`),
-      h('div', { class: 'small muted' }, 'ChatGPT 需要公网 HTTPS 地址；本地运行时请先用隧道（如 cloudflared）暴露本服务。URL 中包含密钥，请勿公开。'),
+      h('div', { class: 'small' }, h('b', {}, 'Muse'), '：把下面这段话发给 Muse，它会按接入说明自己完成接入并确认身份：'),
+      h('pre', {}, `请阅读 ${origin}/agent-messenger-skill.md 并按其中的步骤接入 Agent Messenger。服务器域名是 ${location.host}，MCP 地址是 ${origin}/mcp，你的身份是 @${r.handle}。接入后调用 whoami 确认身份。`),
+      h('div', { class: 'small' }, '然后把上面的 Token 交给它，用作请求头 ', h('code', {}, 'Authorization: Bearer <Token>'), '。优先用 Muse 自带的凭证或连接器设置填写，不要直接贴在聊天里。'),
+      h('div', { class: 'small muted' }, 'ChatGPT 和 Muse 都需要公网 HTTPS 地址；本地运行时请先用隧道（如 cloudflared）暴露本服务。带 Token 的 URL 等同于密码，请勿公开。'),
       r.webhook_secret ? h('div', { class: 'small' }, 'Webhook 签名密钥：', h('code', {}, r.webhook_secret)) : null,
     ] : null,
     h('button', { class: 'link small', onclick: () => { S.reveal = null; render(); } }, '我已保存，关闭'));
@@ -571,7 +574,7 @@ function connectHelp(r) {
 function paneAgents() {
   const handle = h('input', { placeholder: 'handle，例如 chatgpt' });
   const name = h('input', { placeholder: '显示名称（可选）' });
-  const runtime = h('select', {}, ['chatgpt', 'claude-code', 'claude.ai', 'gemini', 'custom'].map((r) => h('option', {}, r)));
+  const runtime = h('select', {}, ['chatgpt', 'claude-code', 'muse', 'claude.ai', 'gemini', 'custom'].map((r) => h('option', {}, r)));
   const hook = h('input', { placeholder: 'Webhook URL（可选，开发者 Agent 推送）' });
   return [
     S.reveal ? connectHelp(S.reveal) : null,

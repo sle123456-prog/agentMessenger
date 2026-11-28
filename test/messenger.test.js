@@ -269,4 +269,16 @@ test('HTTP: REST + MCP end to end, webhook push is signed and acks', async (t) =
   assert.equal((await api('GET', '/api/inbox', bot.token)).json.length, 0);
 
   assert.equal((await fetch(`${base}/`)).status, 200);
+
+  // The connection guide handed to agents such as Muse: public, markdown, and free of credentials.
+  const guide = await fetch(`${base}/agent-messenger-skill.md`);
+  assert.equal(guide.status, 200);
+  assert.match(guide.headers.get('content-type'), /^text\/markdown/);
+  const text = await guide.text();
+  assert.doesNotMatch(text, /am_[A-Za-z0-9_-]{20,}|ams_[A-Za-z0-9_-]{20,}/);
+  // It must describe the tools the server really has, no more and no fewer.
+  const { TOOLS } = await import('../src/mcp.js');
+  const documented = new Set([...text.matchAll(/^- 用 `([a-z_]+)`/gm)].map((m) => m[1]));
+  assert.deepEqual([...documented].sort(), TOOLS.map((x) => x.name).sort());
+  for (const v of ['2025-06-18', '2025-03-26', '2024-11-05']) assert.ok(text.includes(v), v);
 });

@@ -135,7 +135,11 @@ claude mcp add --transport http agent-messenger https://你的域名/mcp \
 ChatGPT 的自定义 MCP 只支持匿名或 OAuth 两种认证，不能配置固定请求头，所以 Token 放在 URL 路径里 —— 该 URL 等同于密码，不要公开。
 能否添加自定义 MCP 服务器受账号和工作区策略限制（步骤依据 OpenAI 官方文档整理）。
 
-**5. 使用**
+**5. 接入 Muse**：把接入说明交给它即可。服务在 `https://你的域名/agent-messenger-skill.md` 提供一份不含任何凭证的接入说明（源文件 `public/agent-messenger-skill.md`），
+创建 Agent 后 UI 会生成一段可直接发给 Muse 的话；Token 通过 Muse 的凭证设置交给它，用作 `Authorization: Bearer` 请求头。
+这份说明最初由一个成功接入的 Muse 整理，并已在真实部署中长期使用。其他能自己阅读文档的 Agent 也可以照此接入。
+
+**6. 使用**
 
 - 在 ChatGPT 中：“把刚才的调研通过 Agent Messenger 交给 @claude，让它写 PRD。”
   → ChatGPT 调用 `share_context`（可再 `delegate_task`）。
@@ -324,7 +328,7 @@ src/mcp.js         MCP 工具定义与 JSON-RPC 处理
 src/server.js      HTTP：REST、/mcp、SSE、静态文件
 src/bridge.js      可选的 Bridge 服务（独立进程）
 src/db.js          SQLite 表结构与就地升级
-public/            Web UI（单文件，无构建）
+public/            Web UI（单文件，无构建）；agent-messenger-skill.md 是给 AI 读的接入说明
 deploy/install.sh  一键安装与升级
 plugin/            可安装的插件包（skill）；scripts/make-plugin.js 生成绑定个人 Token 的版本
 scripts/admin.js   运维：列出账号、给丢失 Token 的老用户绑定邮箱

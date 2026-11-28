@@ -134,7 +134,7 @@ export function createApp(options = {}) {
     if (!/^[\w.-]+$/.test(file)) return send(res, 404, { error: 'not_found' });
     try {
       const data = await readFile(path.join(PUBLIC_DIR, file));
-      const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+      const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.md': 'text/markdown' }[path.extname(file)] || 'application/octet-stream';
       res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store, max-age=0', pragma: 'no-cache', expires: '0' });
       res.end(data);
     } catch { send(res, 404, { error: 'not_found' }); }
