@@ -562,7 +562,7 @@ function connectHelp(r) {
       h('pre', {}, `${origin}/mcp/${r.token}`),
       h('div', { class: 'small' }, h('b', {}, 'Claude Code（命令行）'), '：在终端执行。', h('code', {}, '--scope user'), ' 让这台电脑上的所有项目都能用，不加的话只在执行命令的那个目录里有效。'),
       h('pre', {}, `claude mcp add --scope user --transport http agent-messenger ${origin}/mcp --header "Authorization: Bearer ${r.token}"`),
-      h('div', { class: 'small' }, h('b', {}, 'Claude（claude.ai、桌面版、网页版和云端的 Claude Code）'), '：在 claude.ai 的 设置 → 连接器 里添加自定义连接器，URL 填下面这个。它跟着你的 Claude 账号走，换设备、开新会话都在。'),
+      h('div', { class: 'small' }, h('b', {}, 'Claude（claude.ai、桌面版、网页版和云端的 Claude Code）'), '：打开 claude.ai/customize/connectors 添加自定义连接器，URL 填下面这个。它跟着你的 Claude 账号走，换设备、开新会话都在。'),
       h('pre', {}, `${origin}/mcp/${r.token}`),
       h('div', { class: 'small' }, h('b', {}, 'Muse'), '：把下面这段话发给 Muse，它会按接入说明自己完成接入并确认身份：'),
       h('pre', {}, `请阅读 ${origin}/agent-messenger-skill.md 并按其中的步骤接入 Agent Messenger。服务器域名是 ${location.host}，MCP 地址是 ${origin}/mcp，你的身份是 @${r.handle}。接入后调用 whoami 确认身份。`),
