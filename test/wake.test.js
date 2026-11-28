@@ -74,6 +74,25 @@ test('only the owner can set a trigger, only to an allowed https address, and th
   const theirs = JSON.stringify(await api('GET', '/api/directory?q=claude', mallory.token));
   assert.doesNotMatch(theirs, /"wake":|sk-secret-token|trig_1|127\.0\.0\.1/);
 
+  // Offered only for Claude and self-built agents; not for always-on ones or where it is unproven.
+  const owner = m._principal(alex.principal.id);
+  for (const [runtime, ok] of [['claude-code', true], ['claude.ai', true], ['custom', true], [undefined, true], ['muse', false], ['chatgpt', false], ['gemini', false]]) {
+    const a = m.createAgent(owner, { handle: `rt_${runtime ? runtime.replace(/[^a-z]/g, '') : 'none'}`, runtime });
+    const r = await api('PUT', `/api/agents/${a.agent.id}/wake`, alex.token, { url: fireUrl, token: 'x' });
+    assert.equal(r.configured === true, ok, `runtime ${runtime}`);
+    if (!ok) { assert.equal(r.error, 'wake_not_offered'); assert.match(r.message, /只对 Claude 和自建/); }
+    const listed = (await api('GET', '/api/agents', alex.token)).find((x) => x.id === a.agent.id);
+    assert.equal(listed.wake.offered, ok);
+  }
+  // A trigger set up while the agent was labelled Claude keeps working, and can still be
+  // removed, after the label is changed to something else.
+  const relabelled = m.createAgent(owner, { handle: 'was_claude', runtime: 'claude-code' });
+  await api('PUT', `/api/agents/${relabelled.agent.id}/wake`, alex.token, { url: fireUrl, token: 'x' });
+  await api('PATCH', `/api/agents/${relabelled.agent.id}`, alex.token, { runtime: 'muse' });
+  const after = (await api('GET', '/api/agents', alex.token)).find((x) => x.id === relabelled.agent.id);
+  assert.deepEqual([after.wake.configured, after.wake.offered], [true, false]);
+  assert.equal((await api('DELETE', `/api/agents/${relabelled.agent.id}/wake`, alex.token)).configured, false);
+
   // Re-saving the same address with an empty token keeps the stored token.
   await setWake({ url: fireUrl, token: '' });
   assert.equal(m._principal(woken.agent.id).wake_token, 'sk-secret-token');

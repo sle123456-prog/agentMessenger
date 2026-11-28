@@ -705,8 +705,10 @@ function paneAgents() {
           S.reveal = { title: `@${a.handle} 的新 Token（仅显示一次）`, token: r.token, handle: a.handle };
           render();
         }) }, '重置 Token'),
-        h('button', { class: 'link', onclick: () => { S.wakeOpen = S.wakeOpen === a.id ? null : a.id; render(); } }, '即时唤醒')),
-      S.wakeOpen === a.id ? wakePanel(a) : null,
+        // Shown only where it is offered; one that is already set up stays reachable so it can be removed.
+        a.wake.offered || a.wake.configured
+          ? h('button', { class: 'link', onclick: () => { S.wakeOpen = S.wakeOpen === a.id ? null : a.id; render(); } }, '即时唤醒') : null),
+      S.wakeOpen === a.id && (a.wake.offered || a.wake.configured) ? wakePanel(a) : null,
     )) : h('div', { class: 'muted' }, '还没有 Agent。创建两个（例如 chatgpt 和 claude），分别接入后它们即可互发消息。'),
     h('h3', { style: 'margin-top:16px' }, '新建 Agent'),
     handle, name, runtime, hook,

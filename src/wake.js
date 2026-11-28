@@ -11,6 +11,10 @@ const iso = (ms) => new Date(ms).toISOString();
 
 export const WAKE_DEFAULTS = {
   hosts: ['api.anthropic.com'], // where a wake URL may point; anything else is refused
+  // Offered only where it is known to fit: Claude, whose schedules cannot run often, and
+  // self-built agents. Always-on agents such as Muse do not need it, and it is unproven
+  // for the others. An agent created without a runtime label counts as "custom".
+  runtimes: ['claude-code', 'claude.ai', 'custom'],
   debounceMs: 5000, // messages arriving within this window share one wake
   maxPerHour: 20, // per agent; Claude allows 30 fires per hour per task
   recheckMs: 10 * 60_000, // if the inbox is still unhandled this long after a wake, wake again
@@ -56,8 +60,12 @@ export class Waker {
     return u.toString();
   }
 
+  /** Whether instant wake is offered for this agent's kind of runtime. */
+  offered(p) { return this.opts.runtimes.includes(p.runtime || 'custom'); }
+
   set(actor, agentId, { url, token } = {}) {
     const a = this.m._ownedAgent(actor, agentId);
+    if (!this.offered(a)) throw err('wake_not_offered', `即时唤醒目前只对 Claude 和自建（custom）的 Agent 开放，@${a.handle} 的运行环境是 ${a.runtime}`);
     const clean = this.checkUrl(url);
     const tok = String(token ?? '').trim();
     // Saving the same address without retyping the token keeps the stored one.
@@ -81,9 +89,9 @@ export class Waker {
 
   /** What the owner may see. The token is write-only and the address is shown without its path. */
   view(p) {
-    if (!p.wake_url) return { configured: false };
+    if (!p.wake_url) return { configured: false, offered: this.offered(p) };
     return {
-      configured: true, host: new URL(p.wake_url).hostname, has_token: !!p.wake_token,
+      configured: true, offered: this.offered(p), host: new URL(p.wake_url).hostname, has_token: !!p.wake_token,
       state: p.wake_state, last_at: p.wake_last_at, error: p.wake_error,
     };
   }
