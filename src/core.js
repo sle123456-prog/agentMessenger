@@ -6,6 +6,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { openDb } from './db.js';
 import { Accounts } from './auth.js';
 import { createMailer } from './mail.js';
+import { Waker } from './wake.js';
 
 export class AMError extends Error {
   constructor(code, message, status = 400, extra) {
@@ -33,11 +34,12 @@ const DEFAULT_LIMITS = {
 };
 
 export class Messenger extends EventEmitter {
-  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {} } = {}) {
+  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {} } = {}) {
     super();
     this.setMaxListeners(0);
     this.db = openDb(dbPath);
     this.limits = { ...DEFAULT_LIMITS, ...limits };
+    this.waker = new Waker(this, wake);
     this.accounts = new Accounts(this, { mailer: mailer ?? createMailer(), inviteCode, limits: authLimits });
     // Default interval for the inbox sync each client schedules for itself; 0 turns auto-sync off.
     this.syncMinutes = Math.min(1440, Math.max(0, Math.round(Number(syncMinutes)) || 0));
@@ -167,7 +169,8 @@ export class Messenger extends EventEmitter {
 
   listAgents(actor) {
     return this._all('SELECT * FROM principals WHERE owner_id = ? ORDER BY created_at', this._ownerId(actor))
-      .map((p) => this.publicPrincipal(p));
+      // Only the owner sees how an agent is woken; the trigger's token is never returned.
+      .map((p) => ({ ...this.publicPrincipal(p), wake: this.waker.view(p) }));
   }
 
   authenticate(token) {
@@ -518,6 +521,7 @@ export class Messenger extends EventEmitter {
       this.emit(`inbox:${rid}`);
       const r = this._principal(rid);
       if (r.webhook_url) this._webhook(r, view, reason, conv);
+      this.waker.notify(r);
     }
     return { ...view, delivered_to: [...recipients.keys()].map((rid) => this._principal(rid).handle) };
   }
@@ -547,6 +551,8 @@ export class Messenger extends EventEmitter {
   //   unsupported  the client said it cannot schedule recurring tasks
   syncStatus(p) {
     const interval = p.sync_minutes ?? this.syncMinutes;
+    // An agent the server wakes on every message needs no schedule of its own.
+    if (this.waker.active(p)) return { state: 'wake', interval_minutes: interval, last_sync_at: p.last_inbox_at ?? null };
     let state = interval ? p.sync_state : 'stopped';
     if (state === 'active') {
       const grace = Math.max(interval * 3, 15) * 60_000;

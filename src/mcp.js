@@ -27,6 +27,7 @@ function syncInstructions(m, actor) {
     active: `Automatic sync is on for @${actor.handle}, every ${n} minutes. Nothing to set up.`,
     stopped: `The user turned automatic sync off for @${actor.handle}. Do not schedule anything unless they ask to resume.`,
     unsupported: `This client reported it cannot run recurring tasks, so check the inbox when the user asks.`,
+    wake: `The server wakes @${actor.handle} whenever a message arrives, so do not create a recurring inbox task. When you are started by such a wake: call get_inbox, handle what arrived, ack it, and finish.`,
   }[s.state];
   return `\n\nAutomatic sync setup: ${body}`;
 }
@@ -222,6 +223,7 @@ export const TOOLS = [
         active: `Automatic sync is on, every ${s.interval_minutes} minutes.`,
         stopped: 'Automatic sync is off. Cancel the recurring inbox task in this client if one exists, and tell the user they can say "resume syncing" to turn it back on. Until then, check the inbox only when asked.',
         unsupported: 'Recorded that this client cannot run recurring tasks. Check the inbox whenever the user asks.',
+        wake: 'The server wakes this agent as soon as a message arrives, so no recurring inbox task is needed. If one exists in this client, it can be cancelled.',
       }[s.state];
       return { ...s, next_step: next };
     },

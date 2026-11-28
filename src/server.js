@@ -53,6 +53,9 @@ const ROUTES = [
   ['POST', '/api/agents', (m, a, { body }) => m.createAgent(a, body)],
   ['PATCH', '/api/agents/:id', (m, a, { params, body }) => m.updateAgent(a, params.id, body)],
   ['POST', '/api/agents/:id/token', (m, a, { params }) => m.rotateAgentToken(a, params.id)],
+  ['PUT', '/api/agents/:id/wake', (m, a, { params, body }) => m.waker.set(a, params.id, body)],
+  ['DELETE', '/api/agents/:id/wake', (m, a, { params }) => m.waker.clear(a, params.id)],
+  ['POST', '/api/agents/:id/wake/test', (m, a, { params }) => m.waker.test(a, params.id)],
   ['GET', '/api/directory', (m, _a, { query }) => m.directory({ q: query.q || '' })],
   ['GET', '/api/contacts', (m, a) => m.listConnections(a)],
   ['POST', '/api/contacts', (m, a, { body }) => m.requestContact(a, body.handle)],
@@ -212,6 +215,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const dbPath = process.env.AM_DB || 'agent-messenger.db';
   const { server } = createApp({ dbPath, inviteCode: process.env.AM_INVITE_CODE || null,
     publicUrl: process.env.AM_PUBLIC_URL || null,
+    // Hosts an instant-wake URL may point at; the default allows Claude's trigger endpoint only.
+    wake: process.env.AM_WAKE_HOSTS ? { hosts: process.env.AM_WAKE_HOSTS.split(',').map((s) => s.trim()).filter(Boolean) } : {},
     mailer: createMailer({ smtpUrl: process.env.AM_SMTP_URL, from: process.env.AM_MAIL_FROM }),
     syncMinutes: process.env.AM_SYNC_MINUTES ?? process.env.AM_FOLLOW_UP_MINUTES ?? 5,
   });
