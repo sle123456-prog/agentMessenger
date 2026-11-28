@@ -282,6 +282,7 @@ server {
         proxy_pass http://127.0.0.1:$PORT;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
+        # Overwrite, never append: the app trusts this header for per-IP sign-in limits.
         proxy_set_header X-Forwarded-For \$remote_addr;
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_set_header Connection "";

@@ -6,6 +6,10 @@ import path from 'node:path';
 import { Messenger, AMError } from './core.js';
 import { handleMcp } from './mcp.js';
 import { createMailer } from './mail.js';
+import { IpLimiter, clientIp } from './ratelimit.js';
+
+// Outcomes of a sign-in call that count as a failed guess from that source.
+const AUTH_FAILURES = new Set(['invalid_credentials', 'account_locked', 'code_invalid', 'ticket_invalid', 'invalid_token', 'invalid_invite']);
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MAX_BODY = 1024 * 1024;
@@ -80,6 +84,11 @@ const bearer = (req) => /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '')
 export function createApp(options = {}) {
   const messenger = options.messenger ?? new Messenger(options);
   const configuredUrl = (options.publicUrl || '').replace(/\/+$/, '');
+  const ipLimiter = new IpLimiter(options.ipLimits);
+  const tooMany = (res, seconds) => send(res, 429, {
+    error: 'ip_rate_limited', retry_after_seconds: seconds,
+    message: `操作过于频繁，请 ${seconds >= 120 ? `${Math.ceil(seconds / 60)} 分钟` : `${seconds} 秒`}后再试`,
+  }, { 'retry-after': String(seconds) });
 
   // Where people reach the web UI, for links handed to agents. Prefer the configured
   // address; otherwise reconstruct it from the request as seen through the proxy.
@@ -153,10 +162,28 @@ export function createApp(options = {}) {
           if (legacy) return send(res, 401, { error: 'legacy_token', bound: legacy.bound, message: 'Token 登录已停用，请使用邮箱和密码登录' });
           return send(res, 401, { error: 'unauthorized', message: 'missing or invalid token' });
         }
+        // Sign-in endpoints are limited per source address, on top of the per-account lock.
+        const isAuth = p.startsWith('/api/auth/') && p !== '/api/auth/logout';
+        const sendsMail = isAuth && p.endsWith('/start');
+        const ip = isAuth ? clientIp(req) : null;
+        if (isAuth) {
+          const wait = Math.max(ipLimiter.retryAfter('requests', ip), ipLimiter.retryAfter('failures', ip),
+            sendsMail ? ipLimiter.retryAfter('sends', ip) : 0);
+          if (wait) return tooMany(res, wait);
+          ipLimiter.record('requests', ip);
+        }
         const body = req.method === 'GET' ? {} : await readJson(req);
-        const result = await r.handler(messenger, actor, {
-          params: match.groups ?? {}, query: Object.fromEntries(url.searchParams), body, token,
-        });
+        let result;
+        try {
+          result = await r.handler(messenger, actor, {
+            params: match.groups ?? {}, query: Object.fromEntries(url.searchParams), body, token,
+          });
+        } catch (e) {
+          if (isAuth && AUTH_FAILURES.has(e.code)) ipLimiter.record('failures', ip);
+          throw e;
+        }
+        // Count a send whether or not the address has an account, so the limit cannot be used to probe.
+        if (sendsMail) ipLimiter.record('sends', ip);
         return send(res, 200, result);
       }
       send(res, 404, { error: 'not_found' });
@@ -166,7 +193,7 @@ export function createApp(options = {}) {
       if (!res.headersSent) send(res, 500, { error: 'internal_error' });
     }
   });
-  return { server, messenger };
+  return { server, messenger, ipLimiter };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
