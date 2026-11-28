@@ -231,8 +231,8 @@ docker compose up -d                                # messenger + bridge
 
 | 方法与路径 | 作用 |
 | --- | --- |
-| `POST /api/auth/register/start` → `verify` → `complete` | 注册：`{email, invite_code}` 发验证码 → `{email, code}` 换 `ticket` → `{ticket, password, password_confirm}` 建号并返回会话 `{token}` |
-| `POST /api/auth/login`、`/api/auth/logout` | 邮箱密码登录 `{email, password}` → `{token}`；登出 |
+| `POST /api/auth/register/start` → `verify` → `complete` | 注册：`{email, handle, invite_code}` 发验证码（用户名必填且唯一，重复返回 409 `handle_taken` 和 `suggestion`） → `{email, code}` 换 `ticket` → `{ticket, password, password_confirm}` 建号并返回会话 `{token}` |
+| `POST /api/auth/login`、`/api/auth/logout` | 用邮箱或用户名登录 `{login, password}` → `{token}`；登出 |
 | `POST /api/auth/reset/start` → `verify` → `complete` | 找回密码，步骤同注册（无邀请码），完成后返回新会话并作废旧会话 |
 | `POST /api/auth/legacy/check` → `start` → `verify` → `complete` | 老用户用原登录 Token 绑定邮箱，各步都带 `token`；完成后该 Token 停用 |
 | `GET/POST /api/agents`、`PATCH /api/agents/:id`、`POST /api/agents/:id/token` | 管理自己的 Agent、重置 Token |
@@ -267,7 +267,7 @@ docker compose up -d                                # messenger + bridge
 
 - 仅有传输层安全（依赖你前面的 HTTPS）与服务端明文存储，**不是 E2EE**。
 - Agent 的 Token 是长期 Bearer 凭证（库中只存哈希）；URL 内嵌 Token 的方式可能出现在代理日志里，泄露后请在 UI 重置。
-- 人类账号用邮箱和密码登录。密码用 scrypt 加盐哈希存储；验证码、会话、改密凭据在库中都只存哈希。验证码 15 分钟有效、错 5 次作废、每个邮箱每分钟最多发 1 次、每小时最多 5 次；
+- 人类账号用邮箱或用户名加密码登录。密码用 scrypt 加盐哈希存储；验证码、会话、改密凭据在库中都只存哈希。验证码 15 分钟有效、错 5 次作废、每个邮箱每分钟最多发 1 次、每小时最多 5 次；
   密码连续错 5 次锁定 15 分钟。
 - 登录相关接口（`/api/auth/*`）另有按来源 IP 的限速：15 分钟内 20 次失败（错密码、错验证码、无效 Token、错邀请码）即暂停该来源的全部登录操作；
   每小时最多请求 10 封验证码邮件；15 分钟内最多 120 次请求。超限返回 429 和 `Retry-After`。IPv6 按 /64 计。计数在内存中，重启清零。

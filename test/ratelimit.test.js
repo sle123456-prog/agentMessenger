@@ -44,7 +44,12 @@ async function setup(t, ipLimits) {
   t.after(() => { server.close(); server.closeAllConnections(); });
   const base = `http://localhost:${server.address().port}`;
   // Requests arrive from loopback, like through the proxy; `ip` plays the proxy's header.
+
+  // Sign-up needs a username; tests that are not about usernames get one derived from the whole address.
+  const withHandle = (path, body) => (path === '/api/auth/register/start' && body && body.handle === undefined
+    ? { ...body, handle: String(body.email).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 32) || 'xx' } : body);
   const api = async (ip, path, body, headers = {}) => {
+    body = withHandle(path, body);
     const res = await fetch(base + path, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip, ...headers }, body: JSON.stringify(body ?? {}),
     });

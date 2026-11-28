@@ -13,7 +13,12 @@ async function setup(t, opts = {}) {
   await new Promise((r) => server.listen(0, r));
   t.after(() => { server.close(); server.closeAllConnections(); });
   const base = `http://localhost:${server.address().port}`;
+
+  // Sign-up needs a username; tests that are not about usernames get one derived from the whole address.
+  const withHandle = (path, body) => (path === '/api/auth/register/start' && body && body.handle === undefined
+    ? { ...body, handle: String(body.email).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 32) || 'xx' } : body);
   const api = async (path, body, token, method = 'POST') => {
+    body = withHandle(path, body);
     const res = await fetch(base + path, {
       method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
@@ -56,7 +61,7 @@ test('register: invite, emailed code, password with confirmation, then signed in
   const done = await api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct horse' });
   assert.equal(done.status, 200);
   assert.equal(done.principal.email, 'alex.chen@example.com');
-  assert.equal(done.principal.handle, 'alex_chen'); // derived from the mailbox name
+  assert.equal(done.principal.handle, 'alex_chen_example_com'); // the username given at step 1
   assert.equal((await api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct horse' })).error, 'ticket_invalid');
 
   // The returned session works; the password is not stored in the clear.
@@ -72,11 +77,64 @@ test('register: invite, emailed code, password with confirmation, then signed in
   const again = await api('/api/auth/register/start', { email: ' ALEX.chen@example.com ', invite_code: 'letmein' });
   assert.deepEqual([again.status, again.error, again.email], [409, 'email_taken', 'alex.chen@example.com']);
 
-  // A second account whose mailbox name collides gets a distinct handle.
-  await api('/api/auth/register/start', { email: 'alex.chen@other.org', invite_code: 'letmein' });
-  const t2 = (await api('/api/auth/register/verify', { email: 'alex.chen@other.org', code: code('alex.chen@other.org') })).ticket;
-  const second = await api('/api/auth/register/complete', { ticket: t2, password: 'another pass', password_confirm: 'another pass' });
-  assert.equal(second.principal.handle, 'alex_chen2');
+});
+
+test('username: required, unique with a suggestion, and usable to sign in', async (t) => {
+  const { m, api, outbox, code } = await setup(t);
+  const start = (email, handle, invite = 'letmein') => api('/api/auth/register/start', { email, handle, invite_code: invite });
+  const finish = async (email, extra = {}) => {
+    const { ticket } = await api('/api/auth/register/verify', { email, code: code(email) });
+    return api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct horse', ...extra });
+  };
+
+  // Required and well-formed; nothing is mailed until it is.
+  for (const bad of ['', '   ', 'a', 'has space', '中文名', 'all', 'x'.repeat(33)]) {
+    assert.equal((await start('alex@example.com', bad)).error, 'invalid_handle', JSON.stringify(bad));
+  }
+  assert.equal(outbox.length, 0);
+  // A wrong invite code is reported before anything about the username.
+  assert.equal((await start('alex@example.com', '', 'wrong')).error, 'invalid_invite');
+
+  // Case and a leading @ are tolerated; the name is not taken from the mailbox name.
+  assert.equal((await start('alex@example.com', ' @Captain_Alex ')).sent, true);
+  const alex = await finish('alex@example.com');
+  assert.deepEqual([alex.principal.handle, alex.principal.display_name, alex.principal.email], ['captain_alex', 'captain_alex', 'alex@example.com']);
+
+  // Duplicate, against people and agents alike: refused with a free name to try.
+  m.createAgent(m._principal(alex.principal.id), { handle: 'muse' });
+  const dup = await start('bob@example.com', 'Captain_Alex');
+  assert.deepEqual([dup.status, dup.error, dup.handle, dup.suggestion], [409, 'handle_taken', 'captain_alex', 'captain_alex2']);
+  assert.match(dup.message, /已被占用，建议改为 captain_alex2/);
+  assert.equal((await start('bob@example.com', 'muse')).suggestion, 'muse2');
+  assert.equal(outbox.filter((x) => x.to === 'bob@example.com').length, 0);
+
+  // Taken by someone else between the code and the password: the verified email is
+  // not wasted, the person finishes under another name.
+  assert.equal((await start('bob@example.com', 'bobby')).sent, true);
+  m.registerHuman({ handle: 'bobby' });
+  const { ticket } = await api('/api/auth/register/verify', { email: 'bob@example.com', code: code('bob@example.com') });
+  const raced = await api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct horse' });
+  assert.deepEqual([raced.error, raced.suggestion], ['handle_taken', 'bobby2']);
+  const bob = await api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct horse', handle: 'bobby2' });
+  assert.equal(bob.principal.handle, 'bobby2');
+
+  // Sign in with either the email or the username.
+  const byName = await api('/api/auth/login', { login: 'captain_alex', password: 'correct horse' });
+  const byAt = await api('/api/auth/login', { login: ' @Captain_Alex ', password: 'correct horse' });
+  const byEmail = await api('/api/auth/login', { login: 'ALEX@example.com', password: 'correct horse' });
+  assert.deepEqual([byName.principal.id, byAt.principal.id, byEmail.principal.id], Array(3).fill(alex.principal.id));
+  assert.equal((await api('/api/auth/login', { email: 'alex@example.com', password: 'correct horse' })).status, 200); // old field name still accepted
+  assert.equal((await api('/api/auth/login', { login: '', password: 'x' })).error, 'invalid_login');
+  // An agent's name is not a login, and unknown names look the same as wrong passwords.
+  assert.equal((await api('/api/auth/login', { login: 'muse', password: 'correct horse' })).error, 'invalid_credentials');
+  assert.equal((await api('/api/auth/login', { login: 'nobody', password: 'correct horse' })).error, 'invalid_credentials');
+  // An old account that has not attached an email has no password, so its name cannot sign in.
+  m._newPrincipal({ kind: 'human', handle: 'olduser' });
+  assert.equal((await api('/api/auth/login', { login: 'olduser', password: '' })).error, 'invalid_credentials');
+
+  // Wrong passwords by username count toward the same lock as by email.
+  for (let i = 0; i < 2; i++) await api('/api/auth/login', { login: 'captain_alex', password: 'wrong' });
+  assert.equal((await api('/api/auth/login', { login: 'alex@example.com', password: 'wrong' })).attempts_left, 2);
 });
 
 test('codes expire after 15 minutes, die after 5 wrong guesses, and are rate limited', async (t) => {

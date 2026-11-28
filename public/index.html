@@ -48,6 +48,8 @@
   .pw input { padding-right: 40px; }
   .pw .eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 4px; color: var(--muted); display: flex; }
   .pw .eye:hover { color: var(--text); }
+  .me { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+  .me-email { margin-left: 8px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .notice { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
   #app { display: grid; grid-template-columns: 260px minmax(0, 1fr) 340px; height: 100%; }
   #app > * { min-height: 0; }
@@ -143,7 +145,13 @@ const convTitle = (c) => c.kind === 'group' ? c.title
 // ---------- auth ----------
 // A small state machine: A.view picks the screen; nothing is persisted until a flow
 // finishes, so reloading the page always starts a half-done flow over.
-const A = { view: 'login', email: '', ticket: null, legacyToken: '', legacyHandle: '', sent: null, msg: null };
+const A = { view: 'login', email: '', login: '', handle: '', needHandle: false, ticket: null, legacyToken: '', legacyHandle: '', sent: null, msg: null };
+// The same shape the server accepts for usernames; used only to suggest one from the mailbox name.
+const handleFromEmail = (email) => {
+  let base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 28);
+  return base.length >= 2 ? base : base ? 'user_' + base : '';
+};
+const handleInput = () => h('input', { placeholder: '用户名（小写字母、数字、下划线，2–32 位）', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', maxlength: 32, required: true });
 const FLOWS = {
   reg: { title: '注册', base: '/api/auth/register', extra: () => ({}) },
   reset: { title: '找回密码', base: '/api/auth/reset', extra: () => ({}) },
@@ -223,7 +231,7 @@ function codeStep(flow, next) {
   };
   const timer = setInterval(tick, 1000);
   resend.addEventListener('click', act(async () => {
-    A.sent = await api('POST', f.base + '/start', { email: A.email, invite_code: A.invite, ...f.extra() });
+    A.sent = await api('POST', f.base + '/start', { email: A.email, handle: A.handle || undefined, invite_code: A.invite, ...f.extra() });
     clearInterval(timer);
     go(A.view, info('验证码已重新发送。'));
   }));
@@ -243,45 +251,85 @@ function codeStep(flow, next) {
 function passStep(flow, buttonText) {
   const f = FLOWS[flow];
   const p1 = pwField('设置密码（至少 8 位）'), p2 = pwField('再次输入密码');
+  const rename = flow === 'reg' && A.needHandle ? handleInput() : null;
+  if (rename) rename.value = A.handle;
   authCard(f.title, async () => {
     if (p1.input.value !== p2.input.value) throw new Error('两次输入的密码不一致');
-    await finishAuth(await api('POST', f.base + '/complete', { ticket: A.ticket, password: p1.input.value, password_confirm: p2.input.value, ...f.extra() }));
+    if (rename) A.handle = rename.value.trim().toLowerCase();
+    try {
+      await finishAuth(await api('POST', f.base + '/complete', {
+        ticket: A.ticket, password: p1.input.value, password_confirm: p2.input.value,
+        ...(flow === 'reg' && { handle: A.handle }), ...f.extra(),
+      }));
+      A.needHandle = false;
+    } catch (e) {
+      if (flow === 'reg' && (e.code === 'handle_taken' || e.code === 'invalid_handle')) {
+        A.needHandle = true;
+        if (e.data.suggestion) A.handle = e.data.suggestion;
+        return go('reg_pass', { type: 'error', text: e.code === 'handle_taken' ? `用户名 ${e.data.handle} 刚刚被别人占用了，请换一个（已填入建议）。密码需要重新输入。` : e.message });
+      }
+      throw e;
+    }
   },
     h('div', { class: 'small' }, '邮箱 ', h('b', {}, A.email), ' 已验证。请设置登录密码。'),
-    p1.el, p2.el, submit(buttonText), links(backToLogin()));
+    rename, p1.el, p2.el, submit(buttonText), links(backToLogin()));
 }
 
-function emailStep(flow, { hint, withInvite = false, button = '发送验证码' }) {
+function emailStep(flow, { hint, withInvite = false, withHandle = false, button = '发送验证码' }) {
   const f = FLOWS[flow];
   const email = emailInput();
+  const handle = withHandle ? handleInput() : null;
+  if (handle) {
+    handle.value = A.handle;
+    // Only a suggestion: offered once the email is filled in and the username is still empty.
+    const suggest = () => { if (!handle.value.trim() && email.value.includes('@')) handle.value = handleFromEmail(email.value.trim()); };
+    // On blur only: pressing Enter in the email box must not submit a name the person has not seen.
+    email.addEventListener('blur', suggest);
+  }
   const invite = withInvite ? h('input', { placeholder: '邀请码', autocomplete: 'off', required: true }) : null;
   if (invite) invite.value = A.invite || '';
   authCard(f.title, async () => {
     A.email = email.value.trim().toLowerCase();
     if (invite) A.invite = invite.value.trim();
+    if (!A.email) { email.focus(); throw new Error('请输入邮箱'); }
+    if (handle) {
+      // Submitted straight from the email box: show the suggested name first instead of using it unseen.
+      if (!handle.value.trim() && A.email.includes('@')) {
+        handle.value = handleFromEmail(A.email);
+        if (handle.value) { handle.focus(); handle.select(); throw new Error('已按邮箱为你填入建议的用户名，可以修改，确认后再点一次。'); }
+      }
+      A.handle = handle.value.trim().replace(/^@/, '').toLowerCase();
+      if (!A.handle) { handle.focus(); throw new Error('请填写用户名'); }
+    }
     try {
-      A.sent = await api('POST', f.base + '/start', { email: A.email, invite_code: A.invite, ...f.extra() });
+      A.sent = await api('POST', f.base + '/start', { email: A.email, handle: A.handle || undefined, invite_code: A.invite, ...f.extra() });
     } catch (e) {
       // Already registered: carry the address over to sign-in.
-      if (flow === 'reg' && e.code === 'email_taken') { A.email = e.data.email || A.email; return go('login', info('该邮箱已注册，请直接登录。')); }
+      if (flow === 'reg' && e.code === 'email_taken') { A.email = A.login = e.data.email || A.email; return go('login', info('该邮箱已注册，请直接登录。')); }
       throw e;
     }
     go(flow + '_code');
-  }, hint ? h('div', { class: 'small' }, hint) : null, email, invite, submit(button), links(backToLogin()));
+  }, hint ? h('div', { class: 'small' }, hint) : null, email, handle,
+    handle ? h('div', { class: 'small muted' }, '用户名是别人找到你、@你 时用的名字，注册后不能和别人重复。') : null,
+    invite, submit(button), links(backToLogin()));
 }
 
 const AUTH_VIEWS = {
   login() {
-    const email = emailInput(), pw = pwField('密码', 'current-password');
+    const id = h('input', { type: 'text', placeholder: '邮箱或用户名', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
+    id.value = A.login || A.email;
+    const pw = pwField('密码', 'current-password');
+    // Carry what was typed into the other forms, but only an email goes into an email box.
+    const carry = () => { A.login = id.value.trim(); if (A.login.includes('@')) A.email = A.login.toLowerCase(); };
     authCard('登录', async () => {
-      A.email = email.value.trim();
-      await finishAuth(await api('POST', '/api/auth/login', { email: A.email, password: pw.input.value }));
-    }, email, pw.el, submit('登录'),
-      links(link('注册账号', () => { A.email = email.value.trim(); go('reg_email'); }),
-        link('忘记密码', () => { A.email = email.value.trim(); go('reset_email'); })),
+      carry();
+      await finishAuth(await api('POST', '/api/auth/login', { login: A.login, password: pw.input.value }));
+    }, id, pw.el, submit('登录'),
+      links(link('注册账号', () => { carry(); go('reg_email'); }),
+        link('忘记密码', () => { carry(); go('reset_email'); })),
       h('div', { class: 'links legacy' }, link('老用户：我有以前的登录 Token', () => go('legacy_token'))));
   },
-  reg_email: () => emailStep('reg', { withInvite: true, hint: '输入邮箱和邀请码，我们会发送一个验证码到你的邮箱。' }),
+  reg_email: () => emailStep('reg', { withInvite: true, withHandle: true, hint: '填写邮箱、用户名和邀请码，我们会发送一个验证码到你的邮箱。' }),
   reg_code: () => codeStep('reg', 'reg_pass'),
   reg_pass: () => passStep('reg', '完成注册'),
   reset_email: () => emailStep('reset', { hint: '输入注册时使用的邮箱，我们会发送验证码用于重置密码。' }),
@@ -376,7 +424,9 @@ function renderLeft() {
     h('div', { class: 'head stack' },
       S.notice ? h('div', { class: 'notice' }, S.notice, ' ', h('button', { class: 'link', onclick: () => { S.notice = null; render(); } }, '知道了')) : null,
       h('div', { class: 'row' },
-        h('div', { class: 'grow', title: S.me.email || '' }, h('b', {}, S.me.display_name), h('span', { class: 'muted' }, ' @' + S.me.handle)),
+        h('div', { class: 'grow me' }, S.me.display_name === S.me.handle ? h('b', {}, '@' + S.me.handle)
+            : [h('b', {}, S.me.display_name), h('span', { class: 'muted' }, ' @' + S.me.handle)],
+          S.me.email ? h('span', { class: 'muted small me-email', title: S.me.email }, S.me.email) : null),
         h('button', { class: 'link small', onclick: logout }, '退出')),
       h('div', { class: 'row' },
         h('button', { class: 'grow', onclick: act(newDm) }, '+ 私聊'),

@@ -92,18 +92,36 @@ export class Accounts {
     return { ok: true };
   }
 
-  /** A handle people are @mentioned by, derived from the mailbox name and made unique. */
-  _handleFor(email) {
-    let base = email.split('@')[0].replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 28);
+  /** Usernames are what people are @mentioned by; one namespace shared with agents. */
+  normalizeHandle(handle) {
+    const hd = String(handle ?? '').trim().replace(/^@/, '').toLowerCase();
+    if (!hd) throw err('invalid_handle', '请填写用户名');
+    if (!/^[a-z0-9_]{2,32}$/.test(hd) || hd === 'all') {
+      throw err('invalid_handle', '用户名需为 2 到 32 位的小写字母、数字或下划线');
+    }
+    return hd;
+  }
+  _handleTaken(hd) { return hd === 'all' || !!this.m._get('SELECT 1 FROM principals WHERE handle = ?', hd); }
+  /** The first free username starting from `base`: base, base2, base3, ... */
+  suggestHandle(base) {
+    base = String(base).toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 28);
     if (base.length < 2) base = `user_${base}`.replace(/_$/, '');
     for (let n = 0; ; n++) {
-      const handle = n ? `${base}${n + 1}` : base;
-      if (handle !== 'all' && !this.m._get('SELECT 1 FROM principals WHERE handle = ?', handle)) return handle;
+      const hd = n ? `${base}${n + 1}` : base;
+      if (!this._handleTaken(hd)) return hd;
     }
+  }
+  _requireFreeHandle(handle) {
+    const hd = this.normalizeHandle(handle);
+    if (this._handleTaken(hd)) {
+      const suggestion = this.suggestHandle(hd);
+      throw err('handle_taken', `用户名 ${hd} 已被占用，建议改为 ${suggestion}`, 409, { handle: hd, suggestion });
+    }
+    return hd;
   }
 
   // ---------- verification codes ----------
-  async _issueCode(purpose, email, principalId = null) {
+  async _issueCode(purpose, email, principalId = null, handle = null) {
     const L = this.limits, t = Date.now();
     this.m._run('DELETE FROM mail_log WHERE sent_at < ?', iso(t - 3600_000));
     this.m._run('DELETE FROM verifications WHERE expires_at < ? AND (ticket_expires_at IS NULL OR ticket_expires_at < ?)', iso(t), iso(t));
@@ -120,8 +138,8 @@ export class Accounts {
     // Only the newest code for an address and purpose is valid.
     this.m._run('DELETE FROM verifications WHERE purpose = ? AND email = ?', purpose, email);
     this.m._run(
-      'INSERT INTO verifications(id, purpose, email, principal_id, code_hash, attempts, expires_at, created_at) VALUES (?,?,?,?,?,0,?,?)',
-      id, purpose, email, principalId, sha256(`${id}:${code}`), iso(t + L.codeTtlMs), iso(t),
+      'INSERT INTO verifications(id, purpose, email, principal_id, handle, code_hash, attempts, expires_at, created_at) VALUES (?,?,?,?,?,?,0,?,?)',
+      id, purpose, email, principalId, handle, sha256(`${id}:${code}`), iso(t + L.codeTtlMs), iso(t),
     );
     this.m._run('INSERT INTO mail_log(email, sent_at) VALUES (?,?)', email, iso(t));
     const minutes = Math.round(L.codeTtlMs / 60_000);
@@ -179,20 +197,24 @@ export class Accounts {
   }
 
   // ---------- registration ----------
-  async registerStart({ email, invite_code } = {}) {
+  async registerStart({ email, handle, invite_code } = {}) {
     email = this.normalizeEmail(email);
-    // Check the invite first, so only invited people can learn whether an address is registered.
+    // Check the invite first, so only invited people can learn whether an address or name is in use.
     if (this.inviteCode && String(invite_code ?? '').trim() !== this.inviteCode) throw err('invalid_invite', '邀请码不正确', 403);
+    const hd = this.normalizeHandle(handle);
     if (this._byEmail(email)) throw err('email_taken', '该邮箱已注册，请直接登录', 409, { email });
-    return this._issueCode('register', email);
+    this._requireFreeHandle(hd);
+    return this._issueCode('register', email, null, hd);
   }
   registerVerify({ email, code } = {}) { return this._verifyCode('register', this.normalizeEmail(email), code); }
-  registerComplete({ ticket, password, password_confirm } = {}) {
+  registerComplete({ ticket, password, password_confirm, handle } = {}) {
     this.checkPassword(password, password_confirm); // before spending the ticket, so a typo can be corrected
     const v = this._peekTicket('register', ticket);
     if (this._byEmail(v.email)) throw err('email_taken', '该邮箱已注册，请直接登录', 409, { email: v.email });
-    const handle = this._handleFor(v.email);
-    const { principal } = this.m._newPrincipal({ kind: 'human', handle, display_name: v.email.split('@')[0] });
+    // The name was free when the code was sent; someone may have taken it since. The
+    // ticket survives that, and the person can finish with another name passed here.
+    const hd = this._requireFreeHandle(handle ?? v.handle);
+    const { principal } = this.m._newPrincipal({ kind: 'human', handle: hd, display_name: hd });
     // New accounts never get a usable legacy token.
     this.m._run('UPDATE principals SET email = ?, password_hash = ?, token_hash = ? WHERE id = ?',
       v.email, hashPassword(password), sha256(randomBytes(32).toString('hex')), principal.id);
@@ -203,11 +225,19 @@ export class Accounts {
   }
 
   // ---------- sign in ----------
-  login({ email, password } = {}) {
+  /** `login` is an email address or a username; `email` is accepted as an alias. */
+  login({ login, email, password } = {}) {
     const L = this.limits, t = Date.now();
-    email = this.normalizeEmail(email);
-    const p = this._byEmail(email);
-    const wrong = (extra) => err('invalid_credentials', '邮箱或密码错误', 401, extra);
+    // "@name" is a username written the way it is displayed; drop the sign before deciding.
+    const id = String(login ?? email ?? '').trim().toLowerCase().replace(/^@/, '');
+    if (!id) throw err('invalid_login', '请输入邮箱或用户名');
+    // Usernames cannot contain "@", so the two never collide.
+    const found = id.includes('@')
+      ? this._byEmail(id)
+      : this.m._get(`SELECT * FROM principals WHERE handle = ? AND kind = 'human'`, id);
+    // An old account that has not attached an email yet has no password to check.
+    const p = found?.password_hash ? found : null;
+    const wrong = (extra) => err('invalid_credentials', '账号或密码错误', 401, extra);
     if (!p) { verifyPassword(String(password ?? ''), DUMMY_HASH); throw wrong(); }
     if (p.locked_until && Date.parse(p.locked_until) > t) {
       const minutes = Math.ceil((Date.parse(p.locked_until) - t) / 60_000);
@@ -223,7 +253,7 @@ export class Accounts {
       }
       this.m._run('UPDATE principals SET failed_logins = ? WHERE id = ?', fails, p.id);
       const left = L.maxLoginFailures - fails;
-      throw err('invalid_credentials', `邮箱或密码错误，还可以再试 ${left} 次`, 401, { attempts_left: left });
+      throw err('invalid_credentials', `账号或密码错误，还可以再试 ${left} 次`, 401, { attempts_left: left });
     }
     this.m._run('UPDATE principals SET failed_logins = 0, locked_until = NULL WHERE id = ?', p.id);
     return { token: this.createSession(p), principal: this.selfView(p) };

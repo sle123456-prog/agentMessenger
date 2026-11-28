@@ -57,6 +57,8 @@ export function openDb(path = ':memory:') {
     if (!cols.has(name)) db.exec(`ALTER TABLE principals ADD COLUMN ${name} ${type}`);
   }
   // One account per address; accounts that have not attached an email yet are exempt.
+  const vcols = new Set(db.prepare('PRAGMA table_info(verifications)').all().map((c) => c.name));
+  if (!vcols.has('handle')) db.exec('ALTER TABLE verifications ADD COLUMN handle TEXT'); // username chosen at sign-up
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
 }
