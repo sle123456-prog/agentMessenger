@@ -1,0 +1,268 @@
+// Email + password accounts: registration with an emailed code, sign-in with
+// lockout, password reset, and one-time migration of legacy login tokens.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import { createApp } from '../src/server.js';
+import { createMailer } from '../src/mail.js';
+
+async function setup(t, opts = {}) {
+  const outbox = [];
+  const mailer = Object.assign(async (msg) => { if (mailer.fail) throw new Error('smtp down'); outbox.push(msg); }, { devMode: false });
+  const { server, messenger: m } = createApp({ inviteCode: 'letmein', mailer, authLimits: { resendCooldownMs: 0, ...opts.authLimits } });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const base = `http://localhost:${server.address().port}`;
+  const api = async (path, body, token, method = 'POST') => {
+    const res = await fetch(base + path, {
+      method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
+      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    });
+    return { status: res.status, ...(await res.json()) };
+  };
+  const code = (to) => /验证码：(\d{6})/.exec(outbox.findLast((x) => x.to === to).text)[1];
+  const register = async (email, password = 'correct horse') => {
+    await api('/api/auth/register/start', { email, invite_code: 'letmein' });
+    const { ticket } = await api('/api/auth/register/verify', { email, code: code(email) });
+    return api('/api/auth/register/complete', { ticket, password, password_confirm: password });
+  };
+  return { m, api, outbox, mailer, code, register };
+}
+
+test('register: invite, emailed code, password with confirmation, then signed in', async (t) => {
+  const { m, api, outbox, code } = await setup(t);
+  const email = 'Alex.Chen@Example.com';
+
+  assert.equal((await api('/api/auth/register/start', { email, invite_code: 'wrong' })).error, 'invalid_invite');
+  assert.equal((await api('/api/auth/register/start', { email: 'not-an-email', invite_code: 'letmein' })).error, 'invalid_email');
+  assert.equal(outbox.length, 0);
+
+  const started = await api('/api/auth/register/start', { email, invite_code: 'letmein' });
+  assert.deepEqual([started.sent, started.expires_in_minutes], [true, 15]);
+  assert.equal(outbox[0].to, 'alex.chen@example.com'); // normalized
+  assert.match(outbox[0].text, /15 分钟内有效/);
+
+  // Wrong code counts down; nothing is created until the password is set.
+  const wrong = await api('/api/auth/register/verify', { email, code: '000000' === code('alex.chen@example.com') ? '111111' : '000000' });
+  assert.deepEqual([wrong.error, wrong.attempts_left], ['code_invalid', 4]);
+  const { ticket } = await api('/api/auth/register/verify', { email, code: code('alex.chen@example.com') });
+  assert.ok(ticket);
+  assert.equal((await api('/api/auth/register/verify', { email, code: code('alex.chen@example.com') })).error, 'code_invalid'); // code is single-use
+  assert.equal(m.db.prepare('SELECT COUNT(*) AS n FROM principals').get().n, 0);
+
+  // A mismatch or weak password does not burn the ticket.
+  assert.equal((await api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct hrose' })).error, 'password_mismatch');
+  assert.equal((await api('/api/auth/register/complete', { ticket, password: 'short', password_confirm: 'short' })).error, 'weak_password');
+  const done = await api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct horse' });
+  assert.equal(done.status, 200);
+  assert.equal(done.principal.email, 'alex.chen@example.com');
+  assert.equal(done.principal.handle, 'alex_chen'); // derived from the mailbox name
+  assert.equal((await api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct horse' })).error, 'ticket_invalid');
+
+  // The returned session works; the password is not stored in the clear.
+  const me = await api('/api/me', null, done.token, 'GET');
+  assert.equal(me.email, 'alex.chen@example.com');
+  const row = m.db.prepare('SELECT password_hash FROM principals WHERE email = ?').get('alex.chen@example.com');
+  assert.match(row.password_hash, /^scrypt\$/);
+  assert.doesNotMatch(row.password_hash, /correct horse/);
+  // Other users never see the address.
+  assert.equal(m.directory({ q: 'alex' })[0].email, undefined);
+
+  // Registering the same address again sends the person to sign-in, with the address echoed back.
+  const again = await api('/api/auth/register/start', { email: ' ALEX.chen@example.com ', invite_code: 'letmein' });
+  assert.deepEqual([again.status, again.error, again.email], [409, 'email_taken', 'alex.chen@example.com']);
+
+  // A second account whose mailbox name collides gets a distinct handle.
+  await api('/api/auth/register/start', { email: 'alex.chen@other.org', invite_code: 'letmein' });
+  const t2 = (await api('/api/auth/register/verify', { email: 'alex.chen@other.org', code: code('alex.chen@other.org') })).ticket;
+  const second = await api('/api/auth/register/complete', { ticket: t2, password: 'another pass', password_confirm: 'another pass' });
+  assert.equal(second.principal.handle, 'alex_chen2');
+});
+
+test('codes expire after 15 minutes, die after 5 wrong guesses, and are rate limited', async (t) => {
+  const { m, api, code, mailer } = await setup(t, { authLimits: { resendCooldownMs: 60_000 } });
+  const email = 'a@example.com';
+  await api('/api/auth/register/start', { email, invite_code: 'letmein' });
+  const soon = await api('/api/auth/register/start', { email, invite_code: 'letmein' });
+  assert.deepEqual([soon.status, soon.error], [429, 'too_soon']);
+  assert.ok(soon.retry_after_seconds > 0);
+
+  // 14 minutes in: still good. Past 15: gone.
+  const age = (minutes) => m.db.prepare('UPDATE verifications SET expires_at = ? WHERE email = ?')
+    .run(new Date(Date.now() + (15 - minutes) * 60_000).toISOString(), email);
+  age(16);
+  assert.equal((await api('/api/auth/register/verify', { email, code: code(email) })).error, 'code_invalid');
+  age(14);
+  for (let i = 0; i < 4; i++) assert.equal((await api('/api/auth/register/verify', { email, code: 'nope' })).error, 'code_invalid');
+  const fifth = await api('/api/auth/register/verify', { email, code: 'nope' });
+  assert.equal(fifth.attempts_left, 0);
+  assert.equal((await api('/api/auth/register/verify', { email, code: code(email) })).error, 'code_invalid'); // the right code is dead too
+
+  // Hourly cap per address.
+  m.db.prepare('DELETE FROM mail_log').run();
+  m.accounts.limits.resendCooldownMs = 0;
+  for (let i = 0; i < 5; i++) assert.equal((await api('/api/auth/register/start', { email, invite_code: 'letmein' })).sent, true);
+  assert.equal((await api('/api/auth/register/start', { email, invite_code: 'letmein' })).error, 'too_many_codes');
+
+  // If the mail cannot be sent, the person is told and no dangling code is left.
+  mailer.fail = true;
+  const failed = await api('/api/auth/register/start', { email: 'b@example.com', invite_code: 'letmein' });
+  assert.deepEqual([failed.status, failed.error], [502, 'mail_failed']);
+  assert.equal(m.db.prepare('SELECT COUNT(*) AS n FROM verifications WHERE email = ?').get('b@example.com').n, 0);
+});
+
+test('sign-in: wrong passwords lock the account, the lock expires, logout ends the session', async (t) => {
+  const { m, api, register } = await setup(t);
+  const { token: first } = await register('a@example.com');
+  const login = (password, email = 'a@example.com') => api('/api/auth/login', { email, password });
+
+  const ok = await login('correct horse');
+  assert.equal(ok.principal.email, 'a@example.com');
+  assert.notEqual(ok.token, first);
+  assert.deepEqual([(await login('x', 'nobody@example.com')).status, (await login('x', 'nobody@example.com')).error], [401, 'invalid_credentials']);
+
+  const bad1 = await login('wrong');
+  assert.deepEqual([bad1.status, bad1.error, bad1.attempts_left], [401, 'invalid_credentials', 4]);
+  await login('correct horse'); // success resets the counter
+  for (const left of [4, 3, 2, 1]) assert.equal((await login('wrong')).attempts_left, left);
+  const locked = await login('wrong');
+  assert.deepEqual([locked.status, locked.error, locked.retry_after_minutes], [429, 'account_locked', 15]);
+  // While locked even the right password is refused, so guessing gains nothing.
+  assert.equal((await login('correct horse')).error, 'account_locked');
+  // Sessions that already exist keep working.
+  assert.equal((await api('/api/me', null, ok.token, 'GET')).status, 200);
+
+  m.db.prepare('UPDATE principals SET locked_until = ? WHERE email = ?').run(new Date(Date.now() - 1000).toISOString(), 'a@example.com');
+  const after = await login('correct horse');
+  assert.equal(after.status, 200);
+
+  await api('/api/auth/logout', {}, after.token);
+  assert.equal((await api('/api/me', null, after.token, 'GET')).status, 401);
+  // Expired sessions stop working.
+  m.db.prepare('UPDATE sessions SET expires_at = ?').run(new Date(Date.now() - 1000).toISOString());
+  assert.equal((await api('/api/me', null, ok.token, 'GET')).status, 401);
+});
+
+test('forgot password: code, new password with confirmation, signed in, old sessions ended', async (t) => {
+  const { m, api, outbox, code, register } = await setup(t);
+  const { token: oldSession } = await register('a@example.com');
+  for (let i = 0; i < 5; i++) await api('/api/auth/login', { email: 'a@example.com', password: 'wrong' }); // lock it
+
+  // Unknown addresses get the same answer and no mail.
+  const before = outbox.length;
+  assert.equal((await api('/api/auth/reset/start', { email: 'nobody@example.com' })).sent, true);
+  assert.equal(outbox.length, before);
+
+  assert.equal((await api('/api/auth/reset/start', { email: 'a@example.com' })).sent, true);
+  assert.match(outbox.at(-1).text, /重置/);
+  // A registration code cannot be used for a reset and vice versa.
+  assert.equal((await api('/api/auth/register/verify', { email: 'a@example.com', code: code('a@example.com') })).error, 'code_invalid');
+  const { ticket } = await api('/api/auth/reset/verify', { email: 'a@example.com', code: code('a@example.com') });
+  assert.equal((await api('/api/auth/register/complete', { ticket, password: 'new password', password_confirm: 'new password' })).error, 'ticket_invalid');
+  assert.equal((await api('/api/auth/reset/complete', { ticket, password: 'new password', password_confirm: 'nope' })).error, 'password_mismatch');
+
+  const done = await api('/api/auth/reset/complete', { ticket, password: 'new password', password_confirm: 'new password' });
+  assert.equal(done.principal.email, 'a@example.com'); // signed in straight away
+  assert.equal((await api('/api/me', null, done.token, 'GET')).status, 200);
+  assert.equal((await api('/api/me', null, oldSession, 'GET')).status, 401);
+  assert.equal((await api('/api/auth/login', { email: 'a@example.com', password: 'correct horse' })).error, 'invalid_credentials');
+  assert.equal((await api('/api/auth/login', { email: 'a@example.com', password: 'new password' })).status, 200); // lock cleared
+  assert.ok(m.listAudit(m.accounts._byEmail('a@example.com')).some((a) => a.action === 'account.password_reset'));
+});
+
+test('legacy token: no longer signs in; binds an email once, then is refused', async (t) => {
+  const { m, api, code, register } = await setup(t);
+  // An account from before email sign-in, with an agent and its data.
+  const { principal: old, token: legacy } = m._newPrincipal({ kind: 'human', handle: 'alex', display_name: 'Alex' });
+  const agentToken = m.createAgent(old, { handle: 'muse' }).token;
+  await register('taken@example.com');
+
+  // The token is not a login any more, but the UI can tell it is a legacy one.
+  const me = await api('/api/me', null, legacy, 'GET');
+  assert.deepEqual([me.status, me.error, me.bound], [401, 'legacy_token', false]);
+  assert.equal((await api('/api/auth/legacy/check', { token: 'am_bogus' })).error, 'invalid_token');
+  assert.equal((await api('/api/auth/legacy/check', { token: agentToken })).error, 'invalid_token'); // agent tokens are not logins
+  assert.deepEqual((await api('/api/auth/legacy/check', { token: ` ${legacy} ` })).handle, 'alex');
+
+  // No invite code needed; the address must be free.
+  assert.equal((await api('/api/auth/legacy/start', { token: legacy, email: 'taken@example.com' })).error, 'email_taken');
+  assert.equal((await api('/api/auth/legacy/start', { token: legacy, email: 'alex@example.com' })).sent, true);
+  const { ticket } = await api('/api/auth/legacy/verify', { token: legacy, email: 'alex@example.com', code: code('alex@example.com') });
+
+  // Abandoned before the password step: nothing was saved, and the flow starts over next time.
+  assert.equal(m._principal(old.id).email, null);
+  assert.equal((await api('/api/auth/legacy/check', { token: legacy })).ok, true);
+  await api('/api/auth/legacy/start', { token: legacy, email: 'alex@example.com' });
+  assert.equal((await api('/api/auth/legacy/complete', { token: legacy, ticket, password: 'pass word 1', password_confirm: 'pass word 1' })).error, 'ticket_invalid');
+  const t2 = (await api('/api/auth/legacy/verify', { token: legacy, email: 'alex@example.com', code: code('alex@example.com') })).ticket;
+
+  // A ticket is tied to the token it was issued for.
+  const other = m._newPrincipal({ kind: 'human', handle: 'other' }).token;
+  assert.equal((await api('/api/auth/legacy/complete', { token: other, ticket: t2, password: 'pass word 1', password_confirm: 'pass word 1' })).error, 'ticket_invalid');
+  assert.equal((await api('/api/auth/legacy/complete', { token: legacy, ticket: t2, password: 'pass word 1', password_confirm: 'x' })).error, 'password_mismatch');
+
+  const done = await api('/api/auth/legacy/complete', { token: legacy, ticket: t2, password: 'pass word 1', password_confirm: 'pass word 1' });
+  assert.equal(done.status, 200);
+  assert.match(done.notice, /不再支持登录/);
+  // Same account as before: handle, agents and all.
+  assert.deepEqual([done.principal.id, done.principal.handle, done.principal.email], [old.id, 'alex', 'alex@example.com']);
+  assert.equal((await api('/api/agents', null, done.token, 'GET'))[0].handle, 'muse');
+
+  // From now on the token is refused everywhere, with a pointer to email sign-in.
+  const bound = await api('/api/auth/legacy/check', { token: legacy });
+  assert.deepEqual([bound.status, bound.error, bound.email_hint], [409, 'token_bound', 'a***@example.com']);
+  assert.equal((await api('/api/auth/legacy/start', { token: legacy, email: 'x@example.com' })).error, 'token_bound');
+  assert.equal((await api('/api/me', null, legacy, 'GET')).bound, true);
+  assert.equal((await api('/api/auth/login', { email: 'alex@example.com', password: 'pass word 1' })).status, 200);
+  // The agent's own token is unaffected.
+  assert.equal(m.authenticate(agentToken).handle, 'muse');
+});
+
+test('SMTP mailer speaks the protocol and never lets header values inject lines', async (t) => {
+  const seen = [];
+  let data = null;
+  const server = net.createServer((sock) => {
+    sock.setEncoding('utf8');
+    sock.write('220 test ESMTP\r\n');
+    let buf = '';
+    sock.on('data', (chunk) => {
+      buf += chunk;
+      if (data !== null) {
+        if (buf.endsWith('\r\n.\r\n')) { data = buf; buf = ''; seen.push('<message>'); sock.write('250 queued\r\n'); }
+        return;
+      }
+      let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 2);
+        seen.push(line);
+        if (/^EHLO/.test(line)) sock.write('250-test\r\n250 AUTH PLAIN LOGIN\r\n');
+        else if (/^AUTH PLAIN/.test(line)) sock.write('235 ok\r\n');
+        else if (/^DATA/.test(line)) { data = ''; sock.write('354 go\r\n'); }
+        else if (/^QUIT/.test(line)) { sock.write('221 bye\r\n'); sock.end(); }
+        else sock.write('250 ok\r\n');
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+
+  const mailer = createMailer({ smtpUrl: `smtp://user%40example.com:p%40ss@127.0.0.1:${server.address().port}`, from: 'Agent Messenger <noreply@example.com>' });
+  assert.equal(mailer.devMode, false);
+  await mailer({ to: 'a@example.com', subject: '验证码：123456\r\nBcc: evil@example.com', text: '验证码：123456' });
+
+  assert.equal(Buffer.from(seen.find((l) => l.startsWith('AUTH PLAIN')).split(' ')[2], 'base64').toString(), '\0user@example.com\0p@ss');
+  assert.ok(seen.includes('MAIL FROM:<noreply@example.com>'));
+  assert.ok(seen.includes('RCPT TO:<a@example.com>'));
+  const headers = data.split('\r\n\r\n')[0];
+  assert.doesNotMatch(headers, /^Bcc:/m);
+  assert.match(headers, /^Content-Type: text\/plain; charset=UTF-8$/m);
+  const body = data.split('\r\n\r\n')[1].replace(/\r\n\.\r\n$/, '').replace(/\r\n/g, '');
+  assert.equal(Buffer.from(body, 'base64').toString(), '验证码：123456');
+
+  // Without SMTP settings the mailer only logs, and says so.
+  const lines = [];
+  const dev = createMailer({ log: (l) => lines.push(l) });
+  await dev({ to: 'a@example.com', subject: 's', text: '验证码：654321' });
+  assert.equal(dev.devMode, true);
+  assert.match(lines[0], /\[mail:dev\] to=a@example.com .*654321/);
+});

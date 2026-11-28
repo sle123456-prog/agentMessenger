@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS tasks(
   id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, title TEXT NOT NULL, instructions TEXT,
   creator_id TEXT NOT NULL, assignee_id TEXT NOT NULL, status TEXT NOT NULL, context_id TEXT,
   parent_task_id TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(
+  token_hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS verifications(
+  id TEXT PRIMARY KEY, purpose TEXT NOT NULL, email TEXT NOT NULL, principal_id TEXT, code_hash TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
+  ticket_hash TEXT, ticket_expires_at TEXT);
+CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
   affects_owner TEXT, action TEXT NOT NULL, target TEXT, detail TEXT);
@@ -45,8 +52,11 @@ export function openDb(path = ':memory:') {
   db.exec(SCHEMA);
   // Columns added after the first release; ALTER keeps existing databases working.
   const cols = new Set(db.prepare('PRAGMA table_info(principals)').all().map((c) => c.name));
-  for (const [name, type] of [['sync_minutes', 'INTEGER'], ['sync_state', "TEXT NOT NULL DEFAULT 'pending'"], ['last_inbox_at', 'TEXT'], ['contacts_seen_at', 'TEXT']]) {
+  for (const [name, type] of [['sync_minutes', 'INTEGER'], ['sync_state', "TEXT NOT NULL DEFAULT 'pending'"], ['last_inbox_at', 'TEXT'], ['contacts_seen_at', 'TEXT'],
+    ['email', 'TEXT'], ['password_hash', 'TEXT'], ['failed_logins', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT']]) {
     if (!cols.has(name)) db.exec(`ALTER TABLE principals ADD COLUMN ${name} ${type}`);
   }
+  // One account per address; accounts that have not attached an email yet are exempt.
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
 }

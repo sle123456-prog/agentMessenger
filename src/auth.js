@@ -1,0 +1,300 @@
+// Human accounts: email + password sign-in, emailed verification codes, password
+// reset, and the one-time migration of accounts that still hold a legacy login token.
+// Agents keep authenticating with their own tokens; nothing here applies to them.
+import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { AMError } from './core.js';
+
+const err = (code, message, status = 400, extra) => new AMError(code, message, status, extra);
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+const iso = (ms) => new Date(ms).toISOString();
+const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
+
+export const AUTH_DEFAULTS = {
+  codeTtlMs: 15 * 60_000, // a verification code is valid for 15 minutes
+  ticketTtlMs: 15 * 60_000, // time to set the password after the code was accepted
+  sessionTtlMs: 30 * 24 * 3600_000,
+  maxCodeAttempts: 5, // wrong guesses before a code is thrown away
+  resendCooldownMs: 60_000,
+  maxCodesPerHour: 5, // per email address, across all purposes
+  maxLoginFailures: 5, // consecutive wrong passwords before the account locks
+  loginLockMs: 15 * 60_000,
+  minPasswordLength: 8,
+};
+
+const PURPOSE_TEXT = {
+  register: '注册 Agent Messenger 账号',
+  reset: '重置 Agent Messenger 登录密码',
+  bind: '为原有的 Agent Messenger 账号绑定邮箱',
+};
+
+function hashPassword(password) {
+  const salt = randomBytes(16);
+  return `scrypt$${salt.toString('base64')}$${scryptSync(password, salt, 64).toString('base64')}`;
+}
+function verifyPassword(password, stored) {
+  const [scheme, salt, hash] = String(stored || '').split('$');
+  if (scheme !== 'scrypt' || !salt || !hash) return false;
+  const expected = Buffer.from(hash, 'base64');
+  return timingSafeEqual(scryptSync(password, Buffer.from(salt, 'base64'), expected.length), expected);
+}
+// Burn the same time for unknown accounts so response time does not reveal them.
+const DUMMY_HASH = hashPassword(randomBytes(8).toString('hex'));
+
+export class Accounts {
+  constructor(messenger, { mailer, inviteCode = null, limits = {} } = {}) {
+    this.m = messenger;
+    this.mailer = mailer;
+    this.inviteCode = inviteCode;
+    this.limits = { ...AUTH_DEFAULTS, ...limits };
+  }
+
+  // ---------- helpers ----------
+  normalizeEmail(email) {
+    const e = String(email ?? '').trim().toLowerCase();
+    if (e.length > 254 || !EMAIL_RE.test(e)) throw err('invalid_email', '请输入有效的邮箱地址');
+    return e;
+  }
+  maskEmail(email) {
+    const [name, domain] = email.split('@');
+    return `${name.slice(0, 1)}***@${domain}`;
+  }
+  _byEmail(email) { return this.m._get('SELECT * FROM principals WHERE email = ?', email); }
+  _legacy(token) {
+    if (!token || typeof token !== 'string') return null;
+    return this.m._get(`SELECT * FROM principals WHERE token_hash = ? AND kind = 'human'`, sha256(token.trim())) ?? null;
+  }
+
+  checkPassword(password, confirm) {
+    const L = this.limits;
+    if (typeof password !== 'string' || password.length < L.minPasswordLength) {
+      throw err('weak_password', `密码至少需要 ${L.minPasswordLength} 位`);
+    }
+    if (password.length > 128) throw err('weak_password', '密码不能超过 128 位');
+    if (password !== confirm) throw err('password_mismatch', '两次输入的密码不一致');
+  }
+
+  selfView(p) { return { ...this.m.publicPrincipal(p), email: p.email }; }
+
+  createSession(principal) {
+    const token = `ams_${randomBytes(32).toString('base64url')}`;
+    const t = Date.now();
+    this.m._run('DELETE FROM sessions WHERE expires_at < ?', iso(t));
+    this.m._run('INSERT INTO sessions(token_hash, principal_id, created_at, expires_at) VALUES (?,?,?,?)',
+      sha256(token), principal.id, iso(t), iso(t + this.limits.sessionTtlMs));
+    return token;
+  }
+  sessionPrincipal(token) {
+    const s = this.m._get('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?', sha256(token), iso(Date.now()));
+    return s ? this.m._principal(s.principal_id) : null;
+  }
+  logout(token) {
+    if (token) this.m._run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
+    return { ok: true };
+  }
+
+  /** A handle people are @mentioned by, derived from the mailbox name and made unique. */
+  _handleFor(email) {
+    let base = email.split('@')[0].replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 28);
+    if (base.length < 2) base = `user_${base}`.replace(/_$/, '');
+    for (let n = 0; ; n++) {
+      const handle = n ? `${base}${n + 1}` : base;
+      if (handle !== 'all' && !this.m._get('SELECT 1 FROM principals WHERE handle = ?', handle)) return handle;
+    }
+  }
+
+  // ---------- verification codes ----------
+  async _issueCode(purpose, email, principalId = null) {
+    const L = this.limits, t = Date.now();
+    this.m._run('DELETE FROM mail_log WHERE sent_at < ?', iso(t - 3600_000));
+    this.m._run('DELETE FROM verifications WHERE expires_at < ? AND (ticket_expires_at IS NULL OR ticket_expires_at < ?)', iso(t), iso(t));
+    const last = this.m._get('SELECT MAX(sent_at) AS at FROM mail_log WHERE email = ?', email).at;
+    if (last && t - Date.parse(last) < L.resendCooldownMs) {
+      const wait = Math.ceil((L.resendCooldownMs - (t - Date.parse(last))) / 1000);
+      throw err('too_soon', `验证码发送过于频繁，请 ${wait} 秒后再试`, 429, { retry_after_seconds: wait });
+    }
+    if (this.m._get('SELECT COUNT(*) AS n FROM mail_log WHERE email = ?', email).n >= L.maxCodesPerHour) {
+      throw err('too_many_codes', '该邮箱请求验证码次数过多，请一小时后再试', 429);
+    }
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const id = `ver_${randomBytes(9).toString('base64url')}`;
+    // Only the newest code for an address and purpose is valid.
+    this.m._run('DELETE FROM verifications WHERE purpose = ? AND email = ?', purpose, email);
+    this.m._run(
+      'INSERT INTO verifications(id, purpose, email, principal_id, code_hash, attempts, expires_at, created_at) VALUES (?,?,?,?,?,0,?,?)',
+      id, purpose, email, principalId, sha256(`${id}:${code}`), iso(t + L.codeTtlMs), iso(t),
+    );
+    this.m._run('INSERT INTO mail_log(email, sent_at) VALUES (?,?)', email, iso(t));
+    const minutes = Math.round(L.codeTtlMs / 60_000);
+    try {
+      await this.mailer({
+        to: email,
+        subject: `Agent Messenger 验证码：${code}`,
+        text: `你正在${PURPOSE_TEXT[purpose]}。\n\n验证码：${code}\n\n${minutes} 分钟内有效，请勿告诉他人。如果不是你本人操作，请忽略这封邮件。\n`,
+      });
+    } catch (e) {
+      this.m._run('DELETE FROM verifications WHERE id = ?', id);
+      this.m._run('DELETE FROM mail_log WHERE email = ? AND sent_at = ?', email, iso(t));
+      console.error('[mail] send failed:', e.message);
+      throw err('mail_failed', '验证码邮件发送失败，请稍后再试或联系管理员', 502);
+    }
+    return this._sent();
+  }
+  _sent() {
+    return {
+      sent: true, expires_in_minutes: Math.round(this.limits.codeTtlMs / 60_000),
+      resend_after_seconds: Math.round(this.limits.resendCooldownMs / 1000),
+      ...(this.mailer.devMode && { dev_mode: true }),
+    };
+  }
+
+  /** Exchange a correct code for a short-lived ticket that authorizes setting the password. */
+  _verifyCode(purpose, email, code, principalId = null) {
+    const L = this.limits, t = Date.now();
+    const bad = (extra) => err('code_invalid', '验证码错误或已过期', 400, extra);
+    const v = this.m._get('SELECT * FROM verifications WHERE purpose = ? AND email = ? AND code_hash IS NOT NULL AND expires_at > ?',
+      purpose, email, iso(t));
+    if (!v || (principalId && v.principal_id !== principalId)) throw bad();
+    const given = sha256(`${v.id}:${String(code ?? '').trim()}`);
+    if (!timingSafeEqual(Buffer.from(given), Buffer.from(v.code_hash))) {
+      const left = L.maxCodeAttempts - v.attempts - 1;
+      if (left <= 0) {
+        this.m._run('DELETE FROM verifications WHERE id = ?', v.id);
+        throw err('code_invalid', '验证码错误次数过多，请重新获取验证码', 400, { attempts_left: 0 });
+      }
+      this.m._run('UPDATE verifications SET attempts = attempts + 1 WHERE id = ?', v.id);
+      throw err('code_invalid', `验证码错误，还可以再试 ${left} 次`, 400, { attempts_left: left });
+    }
+    const ticket = `amt_${randomBytes(24).toString('base64url')}`;
+    // The code is spent; from here on only the ticket works.
+    this.m._run('UPDATE verifications SET code_hash = NULL, ticket_hash = ?, ticket_expires_at = ? WHERE id = ?',
+      sha256(ticket), iso(t + L.ticketTtlMs), v.id);
+    return { ticket, email };
+  }
+
+  _peekTicket(purpose, ticket) {
+    const v = ticket && this.m._get('SELECT * FROM verifications WHERE purpose = ? AND ticket_hash = ? AND ticket_expires_at > ?',
+      purpose, sha256(String(ticket)), iso(Date.now()));
+    if (!v) throw err('ticket_invalid', '验证已过期，请重新获取验证码', 400);
+    return v;
+  }
+
+  // ---------- registration ----------
+  async registerStart({ email, invite_code } = {}) {
+    email = this.normalizeEmail(email);
+    // Check the invite first, so only invited people can learn whether an address is registered.
+    if (this.inviteCode && String(invite_code ?? '').trim() !== this.inviteCode) throw err('invalid_invite', '邀请码不正确', 403);
+    if (this._byEmail(email)) throw err('email_taken', '该邮箱已注册，请直接登录', 409, { email });
+    return this._issueCode('register', email);
+  }
+  registerVerify({ email, code } = {}) { return this._verifyCode('register', this.normalizeEmail(email), code); }
+  registerComplete({ ticket, password, password_confirm } = {}) {
+    this.checkPassword(password, password_confirm); // before spending the ticket, so a typo can be corrected
+    const v = this._peekTicket('register', ticket);
+    if (this._byEmail(v.email)) throw err('email_taken', '该邮箱已注册，请直接登录', 409, { email: v.email });
+    const handle = this._handleFor(v.email);
+    const { principal } = this.m._newPrincipal({ kind: 'human', handle, display_name: v.email.split('@')[0] });
+    // New accounts never get a usable legacy token.
+    this.m._run('UPDATE principals SET email = ?, password_hash = ?, token_hash = ? WHERE id = ?',
+      v.email, hashPassword(password), sha256(randomBytes(32).toString('hex')), principal.id);
+    this.m._run('DELETE FROM verifications WHERE id = ?', v.id);
+    const p = this.m._principal(principal.id);
+    this.m.audit(p, 'account.registered', p.id);
+    return { token: this.createSession(p), principal: this.selfView(p) };
+  }
+
+  // ---------- sign in ----------
+  login({ email, password } = {}) {
+    const L = this.limits, t = Date.now();
+    email = this.normalizeEmail(email);
+    const p = this._byEmail(email);
+    const wrong = (extra) => err('invalid_credentials', '邮箱或密码错误', 401, extra);
+    if (!p) { verifyPassword(String(password ?? ''), DUMMY_HASH); throw wrong(); }
+    if (p.locked_until && Date.parse(p.locked_until) > t) {
+      const minutes = Math.ceil((Date.parse(p.locked_until) - t) / 60_000);
+      throw err('account_locked', `密码错误次数过多，账号已暂时锁定，请 ${minutes} 分钟后再试，或使用“忘记密码”`, 429, { retry_after_minutes: minutes });
+    }
+    if (!verifyPassword(String(password ?? ''), p.password_hash)) {
+      const fails = p.failed_logins + 1;
+      if (fails >= L.maxLoginFailures) {
+        this.m._run('UPDATE principals SET failed_logins = 0, locked_until = ? WHERE id = ?', iso(t + L.loginLockMs), p.id);
+        this.m.audit(p, 'account.locked', p.id, { failures: fails });
+        const minutes = Math.round(L.loginLockMs / 60_000);
+        throw err('account_locked', `密码错误次数过多，账号已锁定 ${minutes} 分钟。可以使用“忘记密码”重置`, 429, { retry_after_minutes: minutes });
+      }
+      this.m._run('UPDATE principals SET failed_logins = ? WHERE id = ?', fails, p.id);
+      const left = L.maxLoginFailures - fails;
+      throw err('invalid_credentials', `邮箱或密码错误，还可以再试 ${left} 次`, 401, { attempts_left: left });
+    }
+    this.m._run('UPDATE principals SET failed_logins = 0, locked_until = NULL WHERE id = ?', p.id);
+    return { token: this.createSession(p), principal: this.selfView(p) };
+  }
+
+  // ---------- password reset ----------
+  async resetStart({ email } = {}) {
+    email = this.normalizeEmail(email);
+    const p = this._byEmail(email);
+    // Same answer whether or not the address has an account.
+    if (!p) return this._sent();
+    return this._issueCode('reset', email, p.id);
+  }
+  resetVerify({ email, code } = {}) { return this._verifyCode('reset', this.normalizeEmail(email), code); }
+  resetComplete({ ticket, password, password_confirm } = {}) {
+    this.checkPassword(password, password_confirm);
+    const v = this._peekTicket('reset', ticket);
+    const p = this.m._principal(v.principal_id);
+    if (!p || p.email !== v.email) throw err('ticket_invalid', '验证已过期，请重新获取验证码', 400);
+    this.m._run('UPDATE principals SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?', hashPassword(password), p.id);
+    this.m._run('DELETE FROM sessions WHERE principal_id = ?', p.id); // sign out everywhere else
+    this.m._run('DELETE FROM verifications WHERE id = ?', v.id);
+    this.m.audit(p, 'account.password_reset', p.id);
+    return { token: this.createSession(p), principal: this.selfView(this.m._principal(p.id)) };
+  }
+
+  // ---------- legacy login tokens ----------
+  // Accounts created before email sign-in hold a long-lived token. It no longer signs
+  // in; its only use is to prove ownership once while an email and password are attached.
+  // Nothing is stored on the account until the final step succeeds.
+  legacyStatus(token) {
+    const p = this._legacy(token);
+    return p ? { principal: p, bound: !!p.email } : null;
+  }
+  _legacyUnbound(token) {
+    const p = this._legacy(token);
+    if (!p) throw err('invalid_token', 'Token 无效，请检查是否完整粘贴', 401);
+    if (p.email) {
+      throw err('token_bound', `该 Token 已绑定邮箱 ${this.maskEmail(p.email)}，不再支持 Token 登录，请使用邮箱和密码登录`, 409,
+        { email_hint: this.maskEmail(p.email) });
+    }
+    return p;
+  }
+  legacyCheck({ token } = {}) {
+    const p = this._legacyUnbound(token);
+    return { ok: true, handle: p.handle, display_name: p.display_name };
+  }
+  async legacyStart({ token, email } = {}) {
+    const p = this._legacyUnbound(token);
+    email = this.normalizeEmail(email);
+    if (this._byEmail(email)) throw err('email_taken', '该邮箱已被其他账号使用，请换一个邮箱', 409);
+    return this._issueCode('bind', email, p.id);
+  }
+  legacyVerify({ token, email, code } = {}) {
+    const p = this._legacyUnbound(token);
+    return this._verifyCode('bind', this.normalizeEmail(email), code, p.id);
+  }
+  legacyComplete({ token, ticket, password, password_confirm } = {}) {
+    const p = this._legacyUnbound(token);
+    this.checkPassword(password, password_confirm);
+    const v = this._peekTicket('bind', ticket);
+    if (v.principal_id !== p.id) throw err('ticket_invalid', '验证已过期，请重新获取验证码', 400);
+    if (this._byEmail(v.email)) throw err('email_taken', '该邮箱已被其他账号使用，请换一个邮箱', 409);
+    this.m._run('UPDATE principals SET email = ?, password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?',
+      v.email, hashPassword(password), p.id);
+    this.m._run('DELETE FROM verifications WHERE id = ?', v.id);
+    const bound = this.m._principal(p.id);
+    this.m.audit(bound, 'account.token_bound', p.id);
+    return {
+      token: this.createSession(bound), principal: this.selfView(bound),
+      notice: '绑定成功。原 Token 今后不再支持登录，请使用邮箱和密码登录。',
+    };
+  }
+}

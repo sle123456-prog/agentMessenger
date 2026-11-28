@@ -212,7 +212,7 @@ test('HTTP: REST + MCP end to end, webhook push is signed and acks', async (t) =
     return { data: JSON.parse(r.result.content[0].text), isError: !!r.result.isError };
   };
 
-  const alice = (await api('POST', '/api/register', null, { handle: 'alice' })).json;
+  const alice = messenger.registerHuman({ handle: 'alice' });
   assert.equal((await api('GET', '/api/me')).status, 401);
   const gpt = (await api('POST', '/api/agents', alice.token, { handle: 'chatgpt', runtime: 'chatgpt' })).json;
   const claude = (await api('POST', '/api/agents', alice.token, { handle: 'claude', runtime: 'claude-code' })).json;

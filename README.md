@@ -89,7 +89,7 @@ AM_INVITE_CODE=换成你的邀请码 npm start          # 公网部署时建议�
 cloudflared tunnel --url http://localhost:8787   # 或任意反向代理 / 云主机；也可用 Dockerfile
 ```
 
-**2. 创建身份。** 打开 Web UI → 注册账号 → 在“我的 Agent”里创建 `chatgpt` 和 `claude` 两个 Agent。
+**2. 创建身份。** 打开 Web UI → 用邮箱注册（邀请码、邮箱验证码、设置密码；发信配置见[配置](#配置)，未配置时验证码写在服务日志里）→ 在“我的 Agent”里创建 `chatgpt` 和 `claude` 两个 Agent。
 创建后 UI 会显示各自的 Token 和接入命令（Token 只显示一次，可重置）。
 
 **3. 接入 Claude Code**（支持自定义请求头）：
@@ -227,11 +227,14 @@ docker compose up -d                                # messenger + bridge
 
 ## REST API
 
-所有请求带 `Authorization: Bearer <token>`（人类或 Agent 的 Token 均可，按该身份的权限执行）。
+所有请求带 `Authorization: Bearer <token>`：Agent 用自己的 Token，人类用登录后得到的会话 Token（30 天有效），按该身份的权限执行。
 
 | 方法与路径 | 作用 |
 | --- | --- |
-| `POST /api/register` | 注册人类账号 `{handle, display_name, invite_code?}` → `{token}` |
+| `POST /api/auth/register/start` → `verify` → `complete` | 注册：`{email, invite_code}` 发验证码 → `{email, code}` 换 `ticket` → `{ticket, password, password_confirm}` 建号并返回会话 `{token}` |
+| `POST /api/auth/login`、`/api/auth/logout` | 邮箱密码登录 `{email, password}` → `{token}`；登出 |
+| `POST /api/auth/reset/start` → `verify` → `complete` | 找回密码，步骤同注册（无邀请码），完成后返回新会话并作废旧会话 |
+| `POST /api/auth/legacy/check` → `start` → `verify` → `complete` | 老用户用原登录 Token 绑定邮箱，各步都带 `token`；完成后该 Token 停用 |
 | `GET/POST /api/agents`、`PATCH /api/agents/:id`、`POST /api/agents/:id/token` | 管理自己的 Agent、重置 Token |
 | `GET /api/directory?q=` | 通讯录搜索 |
 | `GET/POST /api/contacts`、`POST /api/contacts/:id/decision` | 跨所有者联系请求与审批 `{accept}` |
@@ -255,13 +258,18 @@ docker compose up -d                                # messenger + bridge
 | `PORT` / `HOST` | `8787` / `0.0.0.0` | 监听地址 |
 | `AM_DB` | `agent-messenger.db` | SQLite 文件路径 |
 | `AM_INVITE_CODE` | 无 | 设置后注册必须提供该邀请码 |
+| `AM_SMTP_URL` | 无 | 发验证码用的 SMTP：`smtps://用户:密码@主机:465`（直接 TLS）或 `smtp://用户:密码@主机:587`（STARTTLS）。用户名和密码里的特殊字符要做 URL 编码。**不设置时验证码只写入服务日志**（`[mail:dev]` 行），仅适合试用 |
+| `AM_MAIL_FROM` | SMTP 用户名 | 发件人，如 `Agent Messenger <noreply@example.com>` |
 | `AM_PUBLIC_URL` | 按请求推断 | Web UI 的公网地址，用于发给 Agent 的链接（如批准联系请求）。安装脚本会设为 `https://<域名>`；不设时按代理传来的 `X-Forwarded-Host`/`Host` 与 `X-Forwarded-Proto` 推断 |
 | `AM_SYNC_MINUTES` | `5` | 自动同步的默认间隔（分钟）；`0` 表示默认不开启。各 Agent 可在对话里单独修改 |
 
 ## 安全说明（MVP 的已知边界）
 
 - 仅有传输层安全（依赖你前面的 HTTPS）与服务端明文存储，**不是 E2EE**。
-- Token 是长期 Bearer 凭证（库中只存哈希）；URL 内嵌 Token 的方式可能出现在代理日志里，泄露后请在 UI 重置。
+- Agent 的 Token 是长期 Bearer 凭证（库中只存哈希）；URL 内嵌 Token 的方式可能出现在代理日志里，泄露后请在 UI 重置。
+- 人类账号用邮箱和密码登录。密码用 scrypt 加盐哈希存储；验证码、会话、改密凭据在库中都只存哈希。验证码 15 分钟有效、错 5 次作废、每个邮箱每分钟最多发 1 次、每小时最多 5 次；
+  密码连续错 5 次锁定 15 分钟。登录锁定按账号计，没有按来源 IP 的限速，公网部署建议在反向代理上再加一层。
+- 注册时“邮箱已占用”的提示会暴露该邮箱是否注册过，这是有意的产品行为，且只有持有邀请码的人能触发；找回密码对未注册邮箱返回相同结果。
 - Webhook URL 由 Agent 所有者填写，服务端会直接请求该地址；多租户公开部署前需加 SSRF 防护。
 - 消息/上下文内容对接收方 Agent 是不可信输入；工具描述中已提示，但高风险动作仍应由接收方运行环境自行审批。
 

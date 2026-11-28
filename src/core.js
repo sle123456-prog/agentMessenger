@@ -4,6 +4,8 @@
 import { EventEmitter } from 'node:events';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { openDb } from './db.js';
+import { Accounts } from './auth.js';
+import { createMailer } from './mail.js';
 
 export class AMError extends Error {
   constructor(code, message, status = 400, extra) {
@@ -31,12 +33,12 @@ const DEFAULT_LIMITS = {
 };
 
 export class Messenger extends EventEmitter {
-  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5 } = {}) {
+  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {} } = {}) {
     super();
     this.setMaxListeners(0);
     this.db = openDb(dbPath);
     this.limits = { ...DEFAULT_LIMITS, ...limits };
-    this.inviteCode = inviteCode;
+    this.accounts = new Accounts(this, { mailer: mailer ?? createMailer(), inviteCode, limits: authLimits });
     // Default interval for the inbox sync each client schedules for itself; 0 turns auto-sync off.
     this.syncMinutes = Math.min(1440, Math.max(0, Math.round(Number(syncMinutes)) || 0));
   }
@@ -114,11 +116,16 @@ export class Messenger extends EventEmitter {
     if (!['http:', 'https:'].includes(u.protocol)) throw err('invalid_webhook', 'webhook_url must be http(s)');
   }
 
-  registerHuman({ handle, display_name, invite_code } = {}) {
-    if (this.inviteCode && invite_code !== this.inviteCode) throw err('forbidden', 'invalid invite code', 403);
-    const { principal, token } = this._newPrincipal({ kind: 'human', handle, display_name });
+  /**
+   * Create a human account directly and sign it in. For tests, scripts and seeding;
+   * people register through the emailed-code flow in auth.js.
+   */
+  registerHuman({ handle, display_name } = {}) {
+    const { principal } = this._newPrincipal({ kind: 'human', handle, display_name });
+    // The token _newPrincipal minted is a legacy login token; discard it.
+    this._run('UPDATE principals SET token_hash = ? WHERE id = ?', sha256(randomBytes(32).toString('hex')), principal.id);
     this.audit(principal, 'principal.registered', principal.id);
-    return { principal: this.publicPrincipal(principal), token };
+    return { principal: this.publicPrincipal(principal), token: this.accounts.createSession(principal) };
   }
 
   createAgent(actor, { handle, display_name, runtime, description, webhook_url } = {}) {
@@ -165,7 +172,10 @@ export class Messenger extends EventEmitter {
 
   authenticate(token) {
     if (!token || typeof token !== 'string') return null;
-    const p = this._get('SELECT * FROM principals WHERE token_hash = ?', sha256(token));
+    // Agents hold their own long-lived tokens; humans hold sessions from signing in.
+    // A human's legacy login token is deliberately not accepted here (see auth.js).
+    const p = this._get(`SELECT * FROM principals WHERE token_hash = ? AND kind = 'agent'`, sha256(token))
+      ?? this.accounts.sessionPrincipal(token);
     if (p) this._run('UPDATE principals SET last_seen_at = ? WHERE id = ?', now(), p.id);
     return p ?? null;
   }

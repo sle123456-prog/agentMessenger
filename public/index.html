@@ -36,7 +36,19 @@
   .stack > * + * { margin-top: 8px; }
 
   #auth { max-width: 380px; margin: 10vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+  #auth { width: calc(100% - 32px); }
   #auth h1 { margin: 0 0 4px; font-size: 20px; }
+  #auth h2 { margin: 16px 0 0; font-size: 16px; }
+  #auth form button.primary { width: 100%; padding: 8px 10px; }
+  .auth-msg { border-radius: 6px; padding: 8px 10px; font-size: 13px; background: var(--accent-soft); color: var(--text); }
+  .auth-msg.error { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+  .links { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; font-size: 13px; }
+  .links.legacy { justify-content: center; border-top: 1px solid var(--line); padding-top: 12px; }
+  .pw { position: relative; }
+  .pw input { padding-right: 40px; }
+  .pw .eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 4px; color: var(--muted); display: flex; }
+  .pw .eye:hover { color: var(--text); }
+  .notice { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
   #app { display: grid; grid-template-columns: 260px minmax(0, 1fr) 340px; height: 100%; }
   #app > * { min-height: 0; }
   aside { background: var(--panel); display: flex; flex-direction: column; min-width: 0; }
@@ -111,7 +123,7 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(json.message || json.error || res.statusText); e.code = json.error; throw e; }
+  if (!res.ok) { const e = new Error(json.message || json.error || res.statusText); e.code = json.error; e.data = json; throw e; }
   return json;
 }
 const act = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
@@ -129,34 +141,200 @@ const convTitle = (c) => c.kind === 'group' ? c.title
   : c.members.filter((m) => m.id !== S.me.id).map((m) => '@' + m.handle).join(' ↔ ') || '(空)';
 
 // ---------- auth ----------
-function renderAuth() {
-  const handle = h('input', { placeholder: 'handle，例如 alice（a-z 0-9 _）' });
-  const name = h('input', { placeholder: '显示名称（可选）' });
-  const invite = h('input', { placeholder: '邀请码（若服务器要求）' });
-  const token = h('input', { placeholder: 'am_...', type: 'password' });
+// A small state machine: A.view picks the screen; nothing is persisted until a flow
+// finishes, so reloading the page always starts a half-done flow over.
+const A = { view: 'login', email: '', ticket: null, legacyToken: '', legacyHandle: '', sent: null, msg: null };
+const FLOWS = {
+  reg: { title: '注册', base: '/api/auth/register', extra: () => ({}) },
+  reset: { title: '找回密码', base: '/api/auth/reset', extra: () => ({}) },
+  legacy: { title: '老用户绑定邮箱', base: '/api/auth/legacy', extra: () => ({ token: A.legacyToken }) },
+};
+function go(view, msg = null) { A.view = view; A.msg = msg; renderAuth(); }
+const info = (text) => ({ type: 'info', text });
+
+const EYE = 'M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z';
+function eyeIcon(off) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  const add = (tag, attrs) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); svg.append(el); };
+  add('path', { d: EYE });
+  add('circle', { cx: 12, cy: 12, r: 3 });
+  if (off) add('line', { x1: 3, y1: 3, x2: 21, y2: 21 });
+  return svg;
+}
+/** Password box: masked by default, with an eye button on the right to show or hide it. */
+function pwField(placeholder, autocomplete = 'new-password') {
+  const input = h('input', { type: 'password', placeholder, autocomplete, required: true });
+  const btn = h('button', { type: 'button', class: 'eye', 'aria-label': '显示密码', title: '显示密码' }, eyeIcon(true));
+  btn.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    const label = show ? '隐藏密码' : '显示密码';
+    btn.setAttribute('aria-label', label); btn.title = label;
+    btn.replaceChildren(eyeIcon(!show));
+    input.focus();
+  });
+  return { el: h('div', { class: 'pw' }, input, btn), input };
+}
+
+function authCard(title, onSubmit, ...kids) {
+  const form = h('form', { class: 'stack', novalidate: true }, ...kids);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('button.primary');
+    if (btn) btn.disabled = true;
+    try { await onSubmit(); } catch (err) {
+      A.msg = { type: 'error', text: err.message };
+      const box = document.getElementById('auth-msg');
+      if (box) { box.className = 'auth-msg error'; box.textContent = err.message; box.hidden = false; }
+    } finally { if (btn?.isConnected) btn.disabled = false; }
+  });
+  const msg = h('div', { id: 'auth-msg', class: 'auth-msg ' + (A.msg?.type || ''), role: 'alert', hidden: !A.msg }, A.msg?.text || '');
   root.replaceChildren(h('div', { id: 'auth', class: 'stack' },
     h('h1', {}, 'Agent Messenger'),
     h('div', { class: 'muted' }, '人类与 AI Agent 的统一通讯录、单聊、群聊与上下文交接。'),
-    h('h3', { style: 'margin-top:16px' }, '注册'),
-    handle, name, invite,
-    h('button', { class: 'primary', onclick: act(async () => {
-      const r = await api('POST', '/api/register', { handle: handle.value, display_name: name.value, invite_code: invite.value });
-      S.reveal = { title: '你的登录 Token（仅显示一次，请保存）', token: r.token };
-      await login(r.token);
-    }) }, '创建账号'),
-    h('h3', { style: 'margin-top:16px' }, '或用 Token 登录'),
-    token,
-    h('button', { onclick: act(() => login(token.value.trim())) }, '登录'),
-  ));
+    h('h2', {}, title), msg, form));
+  form.querySelector('input:not([readonly])')?.focus();
 }
-async function login(token) {
+const link = (text, fn) => h('button', { type: 'button', class: 'link', onclick: fn }, text);
+const links = (...items) => h('div', { class: 'links' }, ...items);
+const submit = (text) => h('button', { type: 'submit', class: 'primary' }, text);
+const emailInput = (extra = {}) => { const i = h('input', { type: 'email', placeholder: '邮箱', autocomplete: 'email', required: true, ...extra }); i.value = A.email; return i; };
+const backToLogin = () => link('返回登录', () => go('login'));
+
+async function finishAuth(r) {
+  A.ticket = null; A.legacyToken = '';
+  if (r.notice) S.notice = r.notice;
+  await enter(r.token);
+}
+
+/** Step 2 of every flow: the emailed code, with a resend countdown. */
+function codeStep(flow, next) {
+  const f = FLOWS[flow];
+  const code = h('input', { placeholder: '6 位验证码', inputmode: 'numeric', maxlength: 6, autocomplete: 'one-time-code', required: true });
+  const resend = h('button', { type: 'button', class: 'link' });
+  let left = A.sent?.resend_after_seconds ?? 60;
+  const tick = () => {
+    if (!resend.isConnected) return clearInterval(timer);
+    resend.disabled = left > 0;
+    resend.textContent = left > 0 ? `重新发送（${left} 秒）` : '重新发送验证码';
+    left--;
+  };
+  const timer = setInterval(tick, 1000);
+  resend.addEventListener('click', act(async () => {
+    A.sent = await api('POST', f.base + '/start', { email: A.email, invite_code: A.invite, ...f.extra() });
+    clearInterval(timer);
+    go(A.view, info('验证码已重新发送。'));
+  }));
+  authCard(f.title, async () => {
+    const r = await api('POST', f.base + '/verify', { email: A.email, code: code.value.trim(), ...f.extra() });
+    A.ticket = r.ticket;
+    go(next);
+  },
+    h('div', { class: 'small' }, '验证码已发送至 ', h('b', {}, A.email), `，${A.sent?.expires_in_minutes ?? 15} 分钟内有效。`),
+    A.sent?.dev_mode ? h('div', { class: 'small muted' }, '服务器尚未配置发信，验证码写在服务器日志里（管理员可用 journalctl -u agent-messenger 查看）。') : null,
+    code, submit('验证'),
+    links(resend, link('换个邮箱', () => go(flow === 'reg' ? 'reg_email' : flow === 'reset' ? 'reset_email' : 'legacy_email')), backToLogin()));
+  tick();
+}
+
+/** Step 3 of every flow: choose a password, typed twice. */
+function passStep(flow, buttonText) {
+  const f = FLOWS[flow];
+  const p1 = pwField('设置密码（至少 8 位）'), p2 = pwField('再次输入密码');
+  authCard(f.title, async () => {
+    if (p1.input.value !== p2.input.value) throw new Error('两次输入的密码不一致');
+    await finishAuth(await api('POST', f.base + '/complete', { ticket: A.ticket, password: p1.input.value, password_confirm: p2.input.value, ...f.extra() }));
+  },
+    h('div', { class: 'small' }, '邮箱 ', h('b', {}, A.email), ' 已验证。请设置登录密码。'),
+    p1.el, p2.el, submit(buttonText), links(backToLogin()));
+}
+
+function emailStep(flow, { hint, withInvite = false, button = '发送验证码' }) {
+  const f = FLOWS[flow];
+  const email = emailInput();
+  const invite = withInvite ? h('input', { placeholder: '邀请码', autocomplete: 'off', required: true }) : null;
+  if (invite) invite.value = A.invite || '';
+  authCard(f.title, async () => {
+    A.email = email.value.trim().toLowerCase();
+    if (invite) A.invite = invite.value.trim();
+    try {
+      A.sent = await api('POST', f.base + '/start', { email: A.email, invite_code: A.invite, ...f.extra() });
+    } catch (e) {
+      // Already registered: carry the address over to sign-in.
+      if (flow === 'reg' && e.code === 'email_taken') { A.email = e.data.email || A.email; return go('login', info('该邮箱已注册，请直接登录。')); }
+      throw e;
+    }
+    go(flow + '_code');
+  }, hint ? h('div', { class: 'small' }, hint) : null, email, invite, submit(button), links(backToLogin()));
+}
+
+const AUTH_VIEWS = {
+  login() {
+    const email = emailInput(), pw = pwField('密码', 'current-password');
+    authCard('登录', async () => {
+      A.email = email.value.trim();
+      await finishAuth(await api('POST', '/api/auth/login', { email: A.email, password: pw.input.value }));
+    }, email, pw.el, submit('登录'),
+      links(link('注册账号', () => { A.email = email.value.trim(); go('reg_email'); }),
+        link('忘记密码', () => { A.email = email.value.trim(); go('reset_email'); })),
+      h('div', { class: 'links legacy' }, link('老用户：我有以前的登录 Token', () => go('legacy_token'))));
+  },
+  reg_email: () => emailStep('reg', { withInvite: true, hint: '输入邮箱和邀请码，我们会发送一个验证码到你的邮箱。' }),
+  reg_code: () => codeStep('reg', 'reg_pass'),
+  reg_pass: () => passStep('reg', '完成注册'),
+  reset_email: () => emailStep('reset', { hint: '输入注册时使用的邮箱，我们会发送验证码用于重置密码。' }),
+  reset_code: () => codeStep('reset', 'reset_pass'),
+  reset_pass: () => passStep('reset', '重置密码并登录'),
+  legacy_token() {
+    const tok = pwField('以前的登录 Token（am_ 开头）', 'off');
+    tok.input.value = A.legacyToken;
+    authCard(FLOWS.legacy.title, async () => {
+      A.legacyToken = tok.input.value.trim();
+      try {
+        A.legacyHandle = (await api('POST', '/api/auth/legacy/check', { token: A.legacyToken })).handle;
+      } catch (e) {
+        // Already migrated: the token is retired, send them to email sign-in.
+        if (e.code === 'token_bound') { A.legacyToken = ''; return go('login', info(e.message)); }
+        throw e;
+      }
+      go('legacy_email');
+    },
+      h('div', { class: 'small' }, 'Token 登录已停用。输入原来的 Token，为账号绑定邮箱并设置密码，之后用邮箱和密码登录。账号里的 Agent 和会话都会保留。'),
+      tok.el, submit('下一步'), links(backToLogin()));
+  },
+  legacy_email: () => emailStep('legacy', { hint: `已找到账号 @${A.legacyHandle}。请输入要绑定的邮箱，我们会发送验证码。无需邀请码。` }),
+  legacy_code: () => codeStep('legacy', 'legacy_pass'),
+  legacy_pass: () => passStep('legacy', '完成绑定并登录'),
+};
+function renderAuth() { (AUTH_VIEWS[A.view] || AUTH_VIEWS.login)(); }
+
+async function enter(token) {
   S.token = token;
-  try { S.me = await api('GET', '/api/me'); } catch (e) { S.token = null; store.set(null); renderAuth(); throw e; }
+  try { S.me = await api('GET', '/api/me'); } catch (e) {
+    S.token = null;
+    // A browser still holding an old login token: lead straight into binding an email.
+    // Keep the token stored until binding succeeds; it may be the person's only copy.
+    if (e.code === 'legacy_token' && !e.data.bound) {
+      A.legacyToken = token;
+      go('legacy_token', info('Token 登录已停用。请为账号绑定邮箱并设置密码，点“下一步”继续。'));
+    } else {
+      store.set(null);
+      go('login', e.code === 'legacy_token' ? info('Token 登录已停用，请使用邮箱和密码登录。')
+        : e.code === 'unauthorized' ? info('登录已过期，请重新登录。') : null);
+    }
+    throw e;
+  }
   store.set(token);
+  A.msg = null;
   connectEvents();
   await refresh();
 }
-function logout() { store.set(null); location.reload(); }
+async function logout() {
+  try { await api('POST', '/api/auth/logout', {}); } catch {}
+  store.set(null); location.reload();
+}
 
 // ---------- data ----------
 let es;
@@ -196,8 +374,9 @@ function render() {
 function renderLeft() {
   return h('aside', { id: 'left' },
     h('div', { class: 'head stack' },
+      S.notice ? h('div', { class: 'notice' }, S.notice, ' ', h('button', { class: 'link', onclick: () => { S.notice = null; render(); } }, '知道了')) : null,
       h('div', { class: 'row' },
-        h('div', { class: 'grow' }, h('b', {}, S.me.display_name), h('span', { class: 'muted' }, ' @' + S.me.handle)),
+        h('div', { class: 'grow', title: S.me.email || '' }, h('b', {}, S.me.display_name), h('span', { class: 'muted' }, ' @' + S.me.handle)),
         h('button', { class: 'link small', onclick: logout }, '退出')),
       h('div', { class: 'row' },
         h('button', { class: 'grow', onclick: act(newDm) }, '+ 私聊'),
@@ -419,7 +598,7 @@ const TABS = ['agents', 'contacts', 'tasks', 'audit'];
 const tabFromHash = () => { const t = location.hash.slice(1); if (TABS.includes(t)) S.tab = t; };
 tabFromHash();
 window.addEventListener('hashchange', () => { tabFromHash(); if (S.me) refresh().catch(() => {}); });
-if (S.token) login(S.token).catch(() => {}); else renderAuth();
+if (S.token) enter(S.token).catch(() => {}); else renderAuth();
 </script>
 </body>
 </html>

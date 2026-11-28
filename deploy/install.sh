@@ -97,12 +97,28 @@ AM_PUBLIC_URL=https://$DOMAIN
 AM_INVITE_CODE=$NEW_INVITE
 # Default minutes between the automatic inbox syncs each AI client schedules (0 = off by default)
 AM_SYNC_MINUTES=5
+# Outgoing mail for sign-up and password-reset codes. Until AM_SMTP_URL is set, codes are
+# only written to the service log (journalctl -u agent-messenger | grep 'mail:dev').
+#   smtps://USER:PASSWORD@smtp.example.com:465   or   smtp://USER:PASSWORD@smtp.example.com:587
+# URL-encode special characters in USER and PASSWORD (@ becomes %40).
+#AM_SMTP_URL=
+#AM_MAIL_FROM=Agent Messenger <noreply@$DOMAIN>
 EOF
   chmod 640 "$CONF_DIR/server.env"
   chown "root:$RUN_USER" "$CONF_DIR/server.env"
 fi
 # Configs written by earlier versions lack the public address; add it.
 grep -qE '^AM_PUBLIC_URL=' "$CONF_DIR/server.env" || printf '\n# Public address of the web UI, used in links given to agents\nAM_PUBLIC_URL=https://%s\n' "$DOMAIN" >> "$CONF_DIR/server.env"
+# Configs written before email sign-in existed get the mail settings as commented hints.
+grep -qE '^#?AM_SMTP_URL=' "$CONF_DIR/server.env" || cat >> "$CONF_DIR/server.env" <<EOF
+
+# Outgoing mail for sign-up and password-reset codes. Until AM_SMTP_URL is set, codes are
+# only written to the service log (journalctl -u agent-messenger | grep 'mail:dev').
+#   smtps://USER:PASSWORD@smtp.example.com:465   or   smtp://USER:PASSWORD@smtp.example.com:587
+# URL-encode special characters in USER and PASSWORD (@ becomes %40).
+#AM_SMTP_URL=
+#AM_MAIL_FROM=Agent Messenger <noreply@$DOMAIN>
+EOF
 # Use the port from the existing config so proxy and service always agree.
 PORT="$(grep -E '^PORT=' "$CONF_DIR/server.env" | cut -d= -f2 || echo "$PORT")"
 
@@ -306,6 +322,13 @@ if [ -n "$INVITE" ]; then
   echo "Invite code  : $INVITE   (needed to register; stored in $CONF_DIR/server.env)"
 else
   echo "Invite code  : none set, registration is open"
+fi
+if grep -qE '^AM_SMTP_URL=.+' "$CONF_DIR/server.env"; then
+  echo "Mail         : verification codes are sent over SMTP"
+else
+  echo "Mail         : NOT CONFIGURED. Sign-up and password-reset codes are only written to the log:"
+  echo "                 journalctl -u agent-messenger | grep 'mail:dev'"
+  echo "               Set AM_SMTP_URL in $CONF_DIR/server.env, then: systemctl restart agent-messenger"
 fi
 if [ "$WITH_BRIDGE" -eq 1 ]; then
   echo "Bridge       : fill in $CONF_DIR/bridge.env, then: systemctl enable --now agent-messenger-bridge"

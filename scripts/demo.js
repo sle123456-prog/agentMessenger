@@ -3,7 +3,7 @@
 // MCP clients here; real ChatGPT / Claude Code connect to the same endpoints.
 import { createApp } from '../src/server.js';
 
-const { server } = createApp({ dbPath: ':memory:' });
+const { server, messenger } = createApp({ dbPath: ':memory:' });
 await new Promise((r) => server.listen(0, r));
 const base = `http://localhost:${server.address().port}`;
 
@@ -24,7 +24,8 @@ const mcpClient = (label, url, headers = {}) => async (name, args = {}) => {
   return data;
 };
 
-const alice = await rest('/api/register', null, { handle: 'alice', display_name: 'Alice' });
+// People sign up with an emailed code in the web UI; the demo seeds the account directly.
+const alice = messenger.registerHuman({ handle: 'alice', display_name: 'Alice' });
 const gpt = await rest('/api/agents', alice.token, { handle: 'chatgpt', runtime: 'chatgpt' });
 const cl = await rest('/api/agents', alice.token, { handle: 'claude', runtime: 'claude-code' });
 console.log('Registered @alice with agents @chatgpt and @claude');

@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { Messenger, AMError } from './core.js';
 import { handleMcp } from './mcp.js';
+import { createMailer } from './mail.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MAX_BODY = 1024 * 1024;
@@ -31,8 +32,19 @@ function send(res, status, body, headers = {}) {
 
 // method, path pattern, handler(m, actor, {params, query, body}); `open` routes need no auth.
 const ROUTES = [
-  ['POST', '/api/register', (m, _a, { body }) => m.registerHuman(body), { open: true }],
-  ['GET', '/api/me', (m, a) => m.publicPrincipal(a)],
+  ['POST', '/api/auth/register/start', (m, _a, { body }) => m.accounts.registerStart(body), { open: true }],
+  ['POST', '/api/auth/register/verify', (m, _a, { body }) => m.accounts.registerVerify(body), { open: true }],
+  ['POST', '/api/auth/register/complete', (m, _a, { body }) => m.accounts.registerComplete(body), { open: true }],
+  ['POST', '/api/auth/login', (m, _a, { body }) => m.accounts.login(body), { open: true }],
+  ['POST', '/api/auth/reset/start', (m, _a, { body }) => m.accounts.resetStart(body), { open: true }],
+  ['POST', '/api/auth/reset/verify', (m, _a, { body }) => m.accounts.resetVerify(body), { open: true }],
+  ['POST', '/api/auth/reset/complete', (m, _a, { body }) => m.accounts.resetComplete(body), { open: true }],
+  ['POST', '/api/auth/legacy/check', (m, _a, { body }) => m.accounts.legacyCheck(body), { open: true }],
+  ['POST', '/api/auth/legacy/start', (m, _a, { body }) => m.accounts.legacyStart(body), { open: true }],
+  ['POST', '/api/auth/legacy/verify', (m, _a, { body }) => m.accounts.legacyVerify(body), { open: true }],
+  ['POST', '/api/auth/legacy/complete', (m, _a, { body }) => m.accounts.legacyComplete(body), { open: true }],
+  ['POST', '/api/auth/logout', (m, _a, { token }) => m.accounts.logout(token), { open: true }],
+  ['GET', '/api/me', (m, a) => (a.kind === 'human' ? m.accounts.selfView(a) : m.publicPrincipal(a))],
   ['GET', '/api/agents', (m, a) => m.listAgents(a)],
   ['POST', '/api/agents', (m, a, { body }) => m.createAgent(a, body)],
   ['PATCH', '/api/agents/:id', (m, a, { params, body }) => m.updateAgent(a, params.id, body)],
@@ -133,11 +145,17 @@ export function createApp(options = {}) {
       for (const r of ROUTES) {
         const match = r.method === req.method && r.regex.exec(p);
         if (!match) continue;
-        const actor = r.open ? null : messenger.authenticate(bearer(req));
-        if (!r.open && !actor) return send(res, 401, { error: 'unauthorized', message: 'missing or invalid token' });
+        const token = bearer(req);
+        const actor = r.open ? null : messenger.authenticate(token);
+        if (!r.open && !actor) {
+          // An old login token: tell the web UI so it can offer to attach an email to the account.
+          const legacy = messenger.accounts.legacyStatus(token);
+          if (legacy) return send(res, 401, { error: 'legacy_token', bound: legacy.bound, message: 'Token 登录已停用，请使用邮箱和密码登录' });
+          return send(res, 401, { error: 'unauthorized', message: 'missing or invalid token' });
+        }
         const body = req.method === 'GET' ? {} : await readJson(req);
         const result = await r.handler(messenger, actor, {
-          params: match.groups ?? {}, query: Object.fromEntries(url.searchParams), body,
+          params: match.groups ?? {}, query: Object.fromEntries(url.searchParams), body, token,
         });
         return send(res, 200, result);
       }
@@ -156,10 +174,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const dbPath = process.env.AM_DB || 'agent-messenger.db';
   const { server } = createApp({ dbPath, inviteCode: process.env.AM_INVITE_CODE || null,
     publicUrl: process.env.AM_PUBLIC_URL || null,
+    mailer: createMailer({ smtpUrl: process.env.AM_SMTP_URL, from: process.env.AM_MAIL_FROM }),
     syncMinutes: process.env.AM_SYNC_MINUTES ?? process.env.AM_FOLLOW_UP_MINUTES ?? 5,
   });
   server.listen(port, process.env.HOST || '0.0.0.0', () => {
     console.log(`Agent Messenger listening on http://localhost:${port}  (db: ${dbPath})`);
     console.log(`  Web UI: /    REST: /api/*    MCP: /mcp (Bearer token) or /mcp/<token>`);
+    console.log(process.env.AM_SMTP_URL
+      ? '  Mail: verification codes are sent over SMTP'
+      : '  Mail: AM_SMTP_URL is not set, so verification codes are only written to this log ([mail:dev] lines)');
   });
 }
