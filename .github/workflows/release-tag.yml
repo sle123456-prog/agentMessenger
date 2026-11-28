@@ -1,6 +1,7 @@
 # Publishing a release = changing "version" in package.json on main.
 # When main carries a version that has no tag yet, this runs the tests and, if they
-# pass, creates the tag vX.Y.Z and a GitHub release for it. Servers installed with
+# pass, creates the tag vX.Y.Z and a GitHub release for it. The release text is that
+# version's section of CHANGELOG.md; a version without a section cannot be released. Servers installed with
 # --auto-upgrade pick the new tag up within a few minutes.
 name: Tag release
 
@@ -38,6 +39,8 @@ jobs:
           else
             echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Take the release notes from CHANGELOG.md
+        run: node scripts/release-notes.js > "$RUNNER_TEMP/notes.md"
       - name: Run the tests
         if: steps.version.outputs.needed == 'true'
         run: npm test
@@ -46,4 +49,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "Agent Messenger ${TAG#v}" --generate-notes
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "Agent Messenger ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Keep the text of an existing release in step with CHANGELOG.md
+        if: steps.version.outputs.needed == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        # Wording fixes to a published version's notes reach the release page; the tag itself never moves.
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            echo "$TAG has a tag but no release page; leaving it alone."
+          fi

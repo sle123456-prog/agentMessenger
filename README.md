@@ -77,6 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 - 新版本启动后健康检查不通过，就自动换回原来的代码并重启；失败的那个标签不会反复重试，等下一个更高的标签。
 - 升级会重启服务，中断几秒钟，而且随时可能发生（打标签后几分钟内）。想避开使用高峰，就挑合适的时间打标签。
 - 发布一个版本：把 `package.json` 里的 `version` 改成新版本号并合并到 `main`。`.github/workflows/release-tag.yml` 发现这个版本还没有标签时，会先跑测试，通过后自动创建标签 `vX.Y.Z` 和对应的 GitHub Release；测试不过就不打标签。
+  发布页上的说明取自 [CHANGELOG.md](CHANGELOG.md) 里这个版本的那一节，所以改版本号的同时要写好这一节，否则测试不通过。之后再修改已发布版本的那一节，发布页会跟着更新，标签不会动。
   也可以手动打标签（`git tag v1.2.3 && git push origin v1.2.3`）。能改 `main` 上的版本号或推送标签的人就能让服务器升级，请相应地管好仓库权限。
 - 记录：`journalctl -u agent-messenger-upgrade`；当前版本：打开 `https://你的域名/healthz`，或 `cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
   关闭：带 `--no-auto-upgrade` 重新执行安装命令。
@@ -354,6 +355,8 @@ deploy/install.sh  一键安装与升级；deploy/auto-upgrade.sh 按版本标�
 plugin/            可安装的插件包（skill）；scripts/make-plugin.js 生成绑定个人 Token 的版本
 scripts/admin.js   运维：列出账号、给丢失 Token 的老用户绑定邮箱
 docs/使用手册.md   面向使用者和管理员的手册
+scripts/release-notes.js  取出 CHANGELOG.md 里某个版本的说明，发布时使用
+CHANGELOG.md       每个版本的更新说明
 scripts/demo.js    模拟一次完整交接
 test/              自动化测试（npm test）
 ```
