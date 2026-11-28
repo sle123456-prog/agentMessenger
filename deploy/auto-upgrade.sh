@@ -21,14 +21,22 @@ log() { echo "[auto-upgrade] $*"; }
 PORT="$(grep -E '^PORT=' "$CONF_DIR/server.env" | cut -d= -f2 || echo 8787)"
 
 latest_tag() {
-  git -C "$APP_DIR" ls-remote --tags --refs origin 'v*' \
+  git -C "$APP_DIR" ls-remote --tags --refs origin 'v*' 2>/dev/null \
     | sed -n 's#.*refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -V | tail -1
 }
 
 # This runs every few minutes, so a repository that cannot be reached right now is not an
 # error worth a failed unit: say so and let the next run try again.
 if ! LATEST="$(latest_tag)"; then log "could not reach the repository; will try again"; exit 0; fi
-if [ -z "$LATEST" ]; then log "no release tags in the repository yet"; exit 0; fi
+if [ -z "$LATEST" ]; then
+  # Nothing to follow yet. When enabling, start from "below every release" so that the
+  # first tag ever published is installed; say so once, not on every check.
+  if [ "${1:-}" = "--init" ]; then
+    echo "v0.0.0" > "$STATE"
+    log "no release tags in the repository yet; the first one published will be installed"
+  fi
+  exit 0
+fi
 
 # First run after enabling: remember where we are, do not install anything. Only tags
 # published from now on cause an upgrade.
