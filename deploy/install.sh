@@ -6,7 +6,7 @@
 #
 # Options: --domain <host> (required)  --ref <git branch or tag, default main>  --with-bridge
 #          --email <address for Let's Encrypt notices>  --port <local port, default 8787>
-#          --auto-upgrade      check nightly for a new release tag (vX.Y.Z) and upgrade to it;
+#          --auto-upgrade      check every 5 minutes for a new release tag (vX.Y.Z) and upgrade to it;
 #                              commits on branches never trigger an upgrade
 #          --no-auto-upgrade   turn that off again
 #
@@ -245,12 +245,12 @@ ExecStart=/bin/bash $APP_DIR/deploy/auto-upgrade.sh
 EOF
   cat > /etc/systemd/system/agent-messenger-upgrade.timer <<EOF
 [Unit]
-Description=Check nightly for a new Agent Messenger release
+Description=Check every 5 minutes for a new Agent Messenger release
 
 [Timer]
-OnCalendar=*-*-* 04:00:00
-RandomizedDelaySec=20min
-Persistent=true
+OnCalendar=*:0/5
+RandomizedDelaySec=30s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target
@@ -258,7 +258,7 @@ EOF
   systemctl daemon-reload
   systemctl enable --quiet --now agent-messenger-upgrade.timer
   # Start watching from the newest tag that exists now; only later tags cause an upgrade.
-  [ -f "$CONF_DIR/auto-upgrade.tag" ] || bash "$APP_DIR/deploy/auto-upgrade.sh" --init || echo "WARNING: could not read release tags yet; the nightly check will try again"
+  [ -f "$CONF_DIR/auto-upgrade.tag" ] || bash "$APP_DIR/deploy/auto-upgrade.sh" --init || echo "WARNING: could not read release tags yet; the next check will try again"
 elif [ "$AUTO_UPGRADE" = off ]; then
   say "Disabling automatic upgrades"
   systemctl disable --quiet --now agent-messenger-upgrade.timer 2>/dev/null || true
@@ -372,7 +372,7 @@ echo "Data         : $DATA_DIR/agent-messenger.db"
 echo "Logs         : journalctl -u agent-messenger -f"
 echo "Version      : $VERSION"
 if [ -f /etc/systemd/system/agent-messenger-upgrade.timer ]; then
-  echo "Auto-upgrade : ON, nightly, only when a release tag newer than $(cat "$CONF_DIR/auto-upgrade.tag" 2>/dev/null || echo '(none yet)') is published"
+  echo "Auto-upgrade : ON, checked every 5 minutes, only when a release tag newer than $(cat "$CONF_DIR/auto-upgrade.tag" 2>/dev/null || echo '(none yet)') is published"
   echo "               log: journalctl -u agent-messenger-upgrade   turn off: re-run with --no-auto-upgrade"
 else
   echo "Auto-upgrade : off (re-run with --auto-upgrade to follow release tags)"

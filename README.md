@@ -71,15 +71,16 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
   | sudo bash -s -- --domain am.example.com --auto-upgrade
 ```
 
-- 每天凌晨 4 点左右（服务器时间）检查一次仓库里形如 `v1.2.3` 的标签。出现比上次更高的标签才升级；**分支上的提交，包括合并到 `main`，都不会触发**。
+- 每 5 分钟检查一次仓库里形如 `v1.2.3` 的标签，所以打标签后几分钟内就会升级。出现比上次更高的标签才升级；**分支上的提交，包括合并到 `main`，都不会触发**。
 - 开启时只记下当前最高的标签，不会立刻升级；之后新打的标签才生效。
 - 升级前先停服务并把数据库复制到 `/var/lib/agent-messenger/backups/`（保留最近 5 个版本的副本）。
-- 新版本启动后健康检查不通过，就自动换回原来的代码并重启；失败的那个标签不会每晚重试，等下一个更高的标签。
+- 新版本启动后健康检查不通过，就自动换回原来的代码并重启；失败的那个标签不会反复重试，等下一个更高的标签。
+- 升级会重启服务，中断几秒钟，而且随时可能发生（打标签后几分钟内）。想避开使用高峰，就挑合适的时间打标签。
 - 发布一个版本：`git tag v0.2.0 && git push origin v0.2.0`。能向仓库推送标签的人就能让服务器升级，请相应地管好仓库权限。
 - 记录：`journalctl -u agent-messenger-upgrade`；当前版本：`cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
   关闭：带 `--no-auto-upgrade` 重新执行安装命令。
 
-整个流程（不触发、升级、回滚、不重试、关闭）在容器里用本地仓库和模拟的 systemd 实测过；没有在真实的 systemd 定时器下运行过。
+整个流程（不触发、升级、回滚、不重试、关闭）在容器里用本地仓库和模拟的 systemd 实测过；没有在真实的 systemd 定时器下运行过。没有新版本时检查不写日志，日志里只有升级、失败和连不上仓库这几类记录。
 
 ### 配置发信
 

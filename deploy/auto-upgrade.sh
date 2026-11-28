@@ -25,7 +25,9 @@ latest_tag() {
     | sed -n 's#.*refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -V | tail -1
 }
 
-LATEST="$(latest_tag)"
+# This runs every few minutes, so a repository that cannot be reached right now is not an
+# error worth a failed unit: say so and let the next run try again.
+if ! LATEST="$(latest_tag)"; then log "could not reach the repository; will try again"; exit 0; fi
 if [ -z "$LATEST" ]; then log "no release tags in the repository yet"; exit 0; fi
 
 # First run after enabling: remember where we are, do not install anything. Only tags
@@ -38,7 +40,7 @@ fi
 
 SEEN="$(cat "$STATE")"
 if [ "$LATEST" = "$SEEN" ] || [ "$(printf '%s\n%s\n' "$SEEN" "$LATEST" | sort -V | tail -1)" != "$LATEST" ]; then
-  log "nothing newer than $SEEN; running $(cat "$CONF_DIR/version" 2>/dev/null || echo unknown)"
+  # The usual outcome, many times a day: stay quiet so the log only shows real events.
   exit 0
 fi
 
@@ -80,6 +82,6 @@ if curl -fsS -m 10 "http://127.0.0.1:$PORT/healthz" >/dev/null; then
 else
   log "previous version did NOT come back up; see: journalctl -u agent-messenger -n 50"
 fi
-# Remember the failed tag so the same release is not retried every night; a newer tag will be tried.
+# Remember the failed tag so the same release is not retried on every check; a newer tag will be tried.
 echo "$LATEST" > "$STATE"
 exit 1
