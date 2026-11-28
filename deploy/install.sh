@@ -4,8 +4,11 @@
 #   curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/deploy/install.sh \
 #     | sudo bash -s -- --domain am.example.com
 #
-# Options: --domain <host> (required)  --branch <git branch, default main>  --with-bridge
+# Options: --domain <host> (required)  --ref <git branch or tag, default main>  --with-bridge
 #          --email <address for Let's Encrypt notices>  --port <local port, default 8787>
+#          --auto-upgrade      check nightly for a new release tag (vX.Y.Z) and upgrade to it;
+#                              commits on branches never trigger an upgrade
+#          --no-auto-upgrade   turn that off again
 #
 # What it does (re-running it upgrades in place and keeps your data):
 #   - installs Node.js 22 and git if missing
@@ -17,7 +20,8 @@
 set -euo pipefail
 
 DOMAIN=""
-BRANCH="main"
+REF="main"
+AUTO_UPGRADE=""          # "on", "off", or empty to leave as it is
 REPO="https://github.com/sle123456-prog/agentMessenger.git"
 PORT=8787
 WITH_BRIDGE=0
@@ -30,7 +34,9 @@ RUN_USER=agentmsg
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="$2"; shift 2 ;;
-    --branch) BRANCH="$2"; shift 2 ;;
+    --ref|--branch) REF="$2"; shift 2 ;;
+    --auto-upgrade) AUTO_UPGRADE=on; shift ;;
+    --no-auto-upgrade) AUTO_UPGRADE=off; shift ;;
     --repo) REPO="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
     --email) EMAIL="$2"; shift 2 ;;
@@ -68,14 +74,16 @@ fi
 NODE_BIN="$(command -v node)"
 
 # ---------- code ----------
-say "Fetching code ($BRANCH) into $APP_DIR"
+say "Fetching code ($REF) into $APP_DIR"
 if [ -d "$APP_DIR/.git" ]; then
-  git -C "$APP_DIR" fetch --quiet --depth 1 origin "$BRANCH"
-  git -C "$APP_DIR" checkout --quiet -B "$BRANCH" FETCH_HEAD
+  # Works for a branch or a tag; the checkout is detached either way.
+  git -C "$APP_DIR" fetch --quiet --depth 1 origin "$REF"
+  git -C "$APP_DIR" checkout --quiet --detach FETCH_HEAD
 else
   rm -rf "$APP_DIR"
-  git clone --quiet --depth 1 --branch "$BRANCH" "$REPO" "$APP_DIR"
+  git clone --quiet --depth 1 --branch "$REF" "$REPO" "$APP_DIR"
 fi
+VERSION="$REF ($(git -C "$APP_DIR" rev-parse --short HEAD))"
 
 # ---------- user, data, config ----------
 id "$RUN_USER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$RUN_USER"
@@ -109,6 +117,14 @@ EOF
 fi
 # Configs written by earlier versions lack the public address; add it.
 grep -qE '^AM_PUBLIC_URL=' "$CONF_DIR/server.env" || printf '\n# Public address of the web UI, used in links given to agents\nAM_PUBLIC_URL=https://%s\n' "$DOMAIN" >> "$CONF_DIR/server.env"
+# What is running, and the options to repeat on an automatic upgrade.
+echo "$VERSION" > "$CONF_DIR/version"
+{
+  printf 'DOMAIN=%q\n' "$DOMAIN"
+  printf 'EMAIL=%q\n' "$EMAIL"
+  printf 'WITH_BRIDGE=%q\n' "$WITH_BRIDGE"
+} > "$CONF_DIR/install.conf"
+
 # Configs written before email sign-in existed get the mail settings as commented hints.
 grep -qE '^#?AM_SMTP_URL=' "$CONF_DIR/server.env" || cat >> "$CONF_DIR/server.env" <<EOF
 
@@ -212,6 +228,42 @@ WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
   systemctl is-enabled --quiet agent-messenger-bridge 2>/dev/null && systemctl restart agent-messenger-bridge || true
+fi
+
+# ---------- automatic upgrades (optional) ----------
+if [ "$AUTO_UPGRADE" = on ]; then
+  say "Enabling automatic upgrades on new release tags"
+  cat > /etc/systemd/system/agent-messenger-upgrade.service <<EOF
+[Unit]
+Description=Agent Messenger: upgrade when a new release tag is published
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $APP_DIR/deploy/auto-upgrade.sh
+EOF
+  cat > /etc/systemd/system/agent-messenger-upgrade.timer <<EOF
+[Unit]
+Description=Check nightly for a new Agent Messenger release
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --quiet --now agent-messenger-upgrade.timer
+  # Start watching from the newest tag that exists now; only later tags cause an upgrade.
+  [ -f "$CONF_DIR/auto-upgrade.tag" ] || bash "$APP_DIR/deploy/auto-upgrade.sh" --init || echo "WARNING: could not read release tags yet; the nightly check will try again"
+elif [ "$AUTO_UPGRADE" = off ]; then
+  say "Disabling automatic upgrades"
+  systemctl disable --quiet --now agent-messenger-upgrade.timer 2>/dev/null || true
+  rm -f /etc/systemd/system/agent-messenger-upgrade.timer /etc/systemd/system/agent-messenger-upgrade.service "$CONF_DIR/auto-upgrade.tag"
+  systemctl daemon-reload
 fi
 
 # ---------- HTTPS ----------
@@ -318,6 +370,13 @@ echo "MCP endpoint : https://$DOMAIN/mcp   (or https://$DOMAIN/mcp/<agent token>
 echo "Config       : $CONF_DIR/server.env"
 echo "Data         : $DATA_DIR/agent-messenger.db"
 echo "Logs         : journalctl -u agent-messenger -f"
+echo "Version      : $VERSION"
+if [ -f /etc/systemd/system/agent-messenger-upgrade.timer ]; then
+  echo "Auto-upgrade : ON, nightly, only when a release tag newer than $(cat "$CONF_DIR/auto-upgrade.tag" 2>/dev/null || echo '(none yet)') is published"
+  echo "               log: journalctl -u agent-messenger-upgrade   turn off: re-run with --no-auto-upgrade"
+else
+  echo "Auto-upgrade : off (re-run with --auto-upgrade to follow release tags)"
+fi
 INVITE="$(grep -E '^AM_INVITE_CODE=' "$CONF_DIR/server.env" | cut -d= -f2 || true)"
 if [ -n "$INVITE" ]; then
   echo "Invite code  : $INVITE   (needed to register; stored in $CONF_DIR/server.env)"

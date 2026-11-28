@@ -62,6 +62,25 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 | `/var/lib/agent-messenger/agent-messenger.db` | 全部数据，停服务后备份这个文件即可 |
 | `journalctl -u agent-messenger -f` | 日志 |
 
+### 按版本标签自动升级（可选）
+
+默认情况下服务器只在你手动执行安装命令时升级。加上 `--auto-upgrade` 重新执行一次安装命令，可以让它跟随**版本标签**自动升级：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/deploy/install.sh \
+  | sudo bash -s -- --domain am.example.com --auto-upgrade
+```
+
+- 每天凌晨 4 点左右（服务器时间）检查一次仓库里形如 `v1.2.3` 的标签。出现比上次更高的标签才升级；**分支上的提交，包括合并到 `main`，都不会触发**。
+- 开启时只记下当前最高的标签，不会立刻升级；之后新打的标签才生效。
+- 升级前先停服务并把数据库复制到 `/var/lib/agent-messenger/backups/`（保留最近 5 个版本的副本）。
+- 新版本启动后健康检查不通过，就自动换回原来的代码并重启；失败的那个标签不会每晚重试，等下一个更高的标签。
+- 发布一个版本：`git tag v0.2.0 && git push origin v0.2.0`。能向仓库推送标签的人就能让服务器升级，请相应地管好仓库权限。
+- 记录：`journalctl -u agent-messenger-upgrade`；当前版本：`cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
+  关闭：带 `--no-auto-upgrade` 重新执行安装命令。
+
+整个流程（不触发、升级、回滚、不重试、关闭）在容器里用本地仓库和模拟的 systemd 实测过；没有在真实的 systemd 定时器下运行过。
+
 ### 配置发信
 
 注册和找回密码要给用户发验证码邮件，所以正式使用前必须配置 SMTP。在 `server.env` 里设置 `AM_SMTP_URL` 和 `AM_MAIL_FROM` 后重启。
@@ -329,7 +348,7 @@ src/server.js      HTTP：REST、/mcp、SSE、静态文件
 src/bridge.js      可选的 Bridge 服务（独立进程）
 src/db.js          SQLite 表结构与就地升级
 public/            Web UI（单文件，无构建）；agent-messenger-skill.md 是给 AI 读的接入说明
-deploy/install.sh  一键安装与升级
+deploy/install.sh  一键安装与升级；deploy/auto-upgrade.sh 按版本标签自动升级
 plugin/            可安装的插件包（skill）；scripts/make-plugin.js 生成绑定个人 Token 的版本
 scripts/admin.js   运维：列出账号、给丢失 Token 的老用户绑定邮箱
 docs/使用手册.md   面向使用者和管理员的手册
