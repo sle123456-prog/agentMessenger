@@ -76,7 +76,8 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 - 升级前先停服务并把数据库复制到 `/var/lib/agent-messenger/backups/`（保留最近 5 个版本的副本）。
 - 新版本启动后健康检查不通过，就自动换回原来的代码并重启；失败的那个标签不会反复重试，等下一个更高的标签。
 - 升级会重启服务，中断几秒钟，而且随时可能发生（打标签后几分钟内）。想避开使用高峰，就挑合适的时间打标签。
-- 发布一个版本：`git tag v0.2.0 && git push origin v0.2.0`。能向仓库推送标签的人就能让服务器升级，请相应地管好仓库权限。
+- 发布一个版本：把 `package.json` 里的 `version` 改成新版本号并合并到 `main`。`.github/workflows/release-tag.yml` 发现这个版本还没有标签时，会先跑测试，通过后自动创建标签 `vX.Y.Z` 和对应的 GitHub Release；测试不过就不打标签。
+  也可以手动打标签（`git tag v1.2.3 && git push origin v1.2.3`）。能改 `main` 上的版本号或推送标签的人就能让服务器升级，请相应地管好仓库权限。
 - 记录：`journalctl -u agent-messenger-upgrade`；当前版本：打开 `https://你的域名/healthz`，或 `cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
   关闭：带 `--no-auto-upgrade` 重新执行安装命令。
 
