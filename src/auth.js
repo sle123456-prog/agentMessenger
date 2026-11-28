@@ -121,7 +121,7 @@ export class Accounts {
   }
 
   // ---------- verification codes ----------
-  async _issueCode(purpose, email, principalId = null, handle = null) {
+  async _issueCode(purpose, email, principalId = null, handle = null, displayName = null) {
     const L = this.limits, t = Date.now();
     this.m._run('DELETE FROM mail_log WHERE sent_at < ?', iso(t - 3600_000));
     this.m._run('DELETE FROM verifications WHERE expires_at < ? AND (ticket_expires_at IS NULL OR ticket_expires_at < ?)', iso(t), iso(t));
@@ -138,8 +138,8 @@ export class Accounts {
     // Only the newest code for an address and purpose is valid.
     this.m._run('DELETE FROM verifications WHERE purpose = ? AND email = ?', purpose, email);
     this.m._run(
-      'INSERT INTO verifications(id, purpose, email, principal_id, handle, code_hash, attempts, expires_at, created_at) VALUES (?,?,?,?,?,?,0,?,?)',
-      id, purpose, email, principalId, handle, sha256(`${id}:${code}`), iso(t + L.codeTtlMs), iso(t),
+      'INSERT INTO verifications(id, purpose, email, principal_id, handle, display_name, code_hash, attempts, expires_at, created_at) VALUES (?,?,?,?,?,?,?,0,?,?)',
+      id, purpose, email, principalId, handle, displayName, sha256(`${id}:${code}`), iso(t + L.codeTtlMs), iso(t),
     );
     this.m._run('INSERT INTO mail_log(email, sent_at) VALUES (?,?)', email, iso(t));
     const minutes = Math.round(L.codeTtlMs / 60_000);
@@ -197,14 +197,22 @@ export class Accounts {
   }
 
   // ---------- registration ----------
-  async registerStart({ email, handle, invite_code } = {}) {
+  /** The optional nickname shown next to the username; empty means "use the username". */
+  normalizeDisplayName(name) {
+    const n = String(name ?? '').replace(/\s+/g, ' ').trim();
+    if (n.length > 40) throw err('invalid_display_name', '昵称不能超过 40 个字');
+    return n || null;
+  }
+
+  async registerStart({ email, handle, display_name, invite_code } = {}) {
     email = this.normalizeEmail(email);
     // Check the invite first, so only invited people can learn whether an address or name is in use.
     if (this.inviteCode && String(invite_code ?? '').trim() !== this.inviteCode) throw err('invalid_invite', '邀请码不正确', 403);
     const hd = this.normalizeHandle(handle);
     if (this._byEmail(email)) throw err('email_taken', '该邮箱已注册，请直接登录', 409, { email });
+    const nickname = this.normalizeDisplayName(display_name);
     this._requireFreeHandle(hd);
-    return this._issueCode('register', email, null, hd);
+    return this._issueCode('register', email, null, hd, nickname);
   }
   registerVerify({ email, code } = {}) { return this._verifyCode('register', this.normalizeEmail(email), code); }
   registerComplete({ ticket, password, password_confirm, handle } = {}) {
@@ -214,7 +222,7 @@ export class Accounts {
     // The name was free when the code was sent; someone may have taken it since. The
     // ticket survives that, and the person can finish with another name passed here.
     const hd = this._requireFreeHandle(handle ?? v.handle);
-    const { principal } = this.m._newPrincipal({ kind: 'human', handle: hd, display_name: hd });
+    const { principal } = this.m._newPrincipal({ kind: 'human', handle: hd, display_name: v.display_name || hd });
     // New accounts never get a usable legacy token.
     this.m._run('UPDATE principals SET email = ?, password_hash = ?, token_hash = ? WHERE id = ?',
       v.email, hashPassword(password), sha256(randomBytes(32).toString('hex')), principal.id);

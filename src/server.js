@@ -135,7 +135,7 @@ export function createApp(options = {}) {
     try {
       const data = await readFile(path.join(PUBLIC_DIR, file));
       const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
-      res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-cache' });
+      res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store, max-age=0', pragma: 'no-cache', expires: '0' });
       res.end(data);
     } catch { send(res, 404, { error: 'not_found' }); }
   }
@@ -159,6 +159,17 @@ export function createApp(options = {}) {
         if (!r.open && !actor) {
           // An old login token: tell the web UI so it can offer to attach an email to the account.
           const legacy = messenger.accounts.legacyStatus(token);
+          // Pages cached from before email sign-in delete the stored token when /api/me
+          // fails, and it may be the person's only copy. So for a token that still has to
+          // be migrated, /api/me answers 200 with a marker instead: the old page keeps
+          // the token (and can do nothing else with it), the current page starts the
+          // bind-an-email flow. Every other endpoint still refuses the token.
+          if (legacy && !legacy.bound && req.method === 'GET' && p === '/api/me') {
+            return send(res, 200, {
+              ...messenger.publicPrincipal(legacy.principal), legacy_token: true, bound: false,
+              message: 'Token 登录已停用，请为账号绑定邮箱并设置密码',
+            });
+          }
           if (legacy) return send(res, 401, { error: 'legacy_token', bound: legacy.bound, message: 'Token 登录已停用，请使用邮箱和密码登录' });
           return send(res, 401, { error: 'unauthorized', message: 'missing or invalid token' });
         }

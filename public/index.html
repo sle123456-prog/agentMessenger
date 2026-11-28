@@ -145,7 +145,7 @@ const convTitle = (c) => c.kind === 'group' ? c.title
 // ---------- auth ----------
 // A small state machine: A.view picks the screen; nothing is persisted until a flow
 // finishes, so reloading the page always starts a half-done flow over.
-const A = { view: 'login', email: '', login: '', handle: '', needHandle: false, ticket: null, legacyToken: '', legacyHandle: '', sent: null, msg: null };
+const A = { view: 'login', email: '', login: '', handle: '', nickname: '', needHandle: false, ticket: null, legacyToken: '', legacyHandle: '', sent: null, msg: null };
 // The same shape the server accepts for usernames; used only to suggest one from the mailbox name.
 const handleFromEmail = (email) => {
   let base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 28);
@@ -231,7 +231,7 @@ function codeStep(flow, next) {
   };
   const timer = setInterval(tick, 1000);
   resend.addEventListener('click', act(async () => {
-    A.sent = await api('POST', f.base + '/start', { email: A.email, handle: A.handle || undefined, invite_code: A.invite, ...f.extra() });
+    A.sent = await api('POST', f.base + '/start', { email: A.email, handle: A.handle || undefined, display_name: A.nickname || undefined, invite_code: A.invite, ...f.extra() });
     clearInterval(timer);
     go(A.view, info('验证码已重新发送。'));
   }));
@@ -279,6 +279,8 @@ function emailStep(flow, { hint, withInvite = false, withHandle = false, button 
   const f = FLOWS[flow];
   const email = emailInput();
   const handle = withHandle ? handleInput() : null;
+  const nickname = withHandle ? h('input', { placeholder: '昵称（可选，显示给别人看的名字）', autocomplete: 'nickname', maxlength: 40 }) : null;
+  if (nickname) nickname.value = A.nickname;
   if (handle) {
     handle.value = A.handle;
     // Only a suggestion: offered once the email is filled in and the username is still empty.
@@ -292,6 +294,7 @@ function emailStep(flow, { hint, withInvite = false, withHandle = false, button 
     A.email = email.value.trim().toLowerCase();
     if (invite) A.invite = invite.value.trim();
     if (!A.email) { email.focus(); throw new Error('请输入邮箱'); }
+    if (nickname) A.nickname = nickname.value.trim();
     if (handle) {
       // Submitted straight from the email box: show the suggested name first instead of using it unseen.
       if (!handle.value.trim() && A.email.includes('@')) {
@@ -302,7 +305,7 @@ function emailStep(flow, { hint, withInvite = false, withHandle = false, button 
       if (!A.handle) { handle.focus(); throw new Error('请填写用户名'); }
     }
     try {
-      A.sent = await api('POST', f.base + '/start', { email: A.email, handle: A.handle || undefined, invite_code: A.invite, ...f.extra() });
+      A.sent = await api('POST', f.base + '/start', { email: A.email, handle: A.handle || undefined, display_name: A.nickname || undefined, invite_code: A.invite, ...f.extra() });
     } catch (e) {
       // Already registered: carry the address over to sign-in.
       if (flow === 'reg' && e.code === 'email_taken') { A.email = A.login = e.data.email || A.email; return go('login', info('该邮箱已注册，请直接登录。')); }
@@ -310,7 +313,8 @@ function emailStep(flow, { hint, withInvite = false, withHandle = false, button 
     }
     go(flow + '_code');
   }, hint ? h('div', { class: 'small' }, hint) : null, email, handle,
-    handle ? h('div', { class: 'small muted' }, '用户名是别人找到你、@你 时用的名字，注册后不能和别人重复。') : null,
+    handle ? h('div', { class: 'small muted' }, '用户名是别人找到你、@你 时用的名字，不能和别人重复。') : null,
+    nickname,
     invite, submit(button), links(backToLogin()));
 }
 
@@ -360,7 +364,11 @@ function renderAuth() { (AUTH_VIEWS[A.view] || AUTH_VIEWS.login)(); }
 
 async function enter(token) {
   S.token = token;
-  try { S.me = await api('GET', '/api/me'); } catch (e) {
+  try {
+    S.me = await api('GET', '/api/me');
+    // An account still on a legacy login token: not signed in, it has to bind an email first.
+    if (S.me.legacy_token) { S.me = null; throw Object.assign(new Error('legacy token'), { code: 'legacy_token', data: { bound: false } }); }
+  } catch (e) {
     S.token = null;
     // A browser still holding an old login token: lead straight into binding an email.
     // Keep the token stored until binding succeeds; it may be the person's only copy.

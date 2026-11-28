@@ -118,6 +118,16 @@ test('username: required, unique with a suggestion, and usable to sign in', asyn
   const bob = await api('/api/auth/register/complete', { ticket, password: 'correct horse', password_confirm: 'correct horse', handle: 'bobby2' });
   assert.equal(bob.principal.handle, 'bobby2');
 
+  // Nickname: optional, shown as the display name; without one the username is used.
+  assert.equal((await start('nick@example.com', 'nick', 'letmein')).sent, true);
+  assert.equal((await api('/api/auth/register/start', { email: 'long@example.com', handle: 'longname', display_name: '名'.repeat(41), invite_code: 'letmein' })).error, 'invalid_display_name');
+  await api('/api/auth/register/start', { email: 'cn@example.com', handle: 'xiaoming', display_name: '  小明   同学 ', invite_code: 'letmein' });
+  const named = await finish('cn@example.com');
+  assert.deepEqual([named.principal.handle, named.principal.display_name], ['xiaoming', '小明 同学']);
+  // Two people may share a nickname; only usernames are unique.
+  await api('/api/auth/register/start', { email: 'cn2@example.com', handle: 'xiaoming_b', display_name: '小明 同学', invite_code: 'letmein' });
+  assert.equal((await finish('cn2@example.com')).principal.display_name, '小明 同学');
+
   // Sign in with either the email or the username.
   const byName = await api('/api/auth/login', { login: 'captain_alex', password: 'correct horse' });
   const byAt = await api('/api/auth/login', { login: ' @Captain_Alex ', password: 'correct horse' });
@@ -235,9 +245,17 @@ test('legacy token: no longer signs in; binds an email once, then is refused', a
   const agentToken = m.createAgent(old, { handle: 'muse' }).token;
   await register('taken@example.com');
 
-  // The token is not a login any more, but the UI can tell it is a legacy one.
+  // The token is not a login any more: every endpoint refuses it...
+  for (const path of ['/api/agents', '/api/conversations', '/api/contacts', '/api/inbox', '/api/audit']) {
+    const r = await api(path, null, legacy, 'GET');
+    assert.deepEqual([path, r.status, r.error, r.bound], [path, 401, 'legacy_token', false]);
+  }
+  assert.equal((await api('/api/agents', { handle: 'sneaky' }, legacy)).error, 'legacy_token');
+  // ...except /api/me, which answers 200 with a marker and no private data. Pages cached
+  // from before the change wipe the stored token on a failed /api/me, and that copy may
+  // be the only one the person has.
   const me = await api('/api/me', null, legacy, 'GET');
-  assert.deepEqual([me.status, me.error, me.bound], [401, 'legacy_token', false]);
+  assert.deepEqual([me.status, me.legacy_token, me.bound, me.handle, me.email], [200, true, false, 'alex', undefined]);
   assert.equal((await api('/api/auth/legacy/check', { token: 'am_bogus' })).error, 'invalid_token');
   assert.equal((await api('/api/auth/legacy/check', { token: agentToken })).error, 'invalid_token'); // agent tokens are not logins
   assert.deepEqual((await api('/api/auth/legacy/check', { token: ` ${legacy} ` })).handle, 'alex');
@@ -270,7 +288,8 @@ test('legacy token: no longer signs in; binds an email once, then is refused', a
   const bound = await api('/api/auth/legacy/check', { token: legacy });
   assert.deepEqual([bound.status, bound.error, bound.email_hint], [409, 'token_bound', 'a***@example.com']);
   assert.equal((await api('/api/auth/legacy/start', { token: legacy, email: 'x@example.com' })).error, 'token_bound');
-  assert.equal((await api('/api/me', null, legacy, 'GET')).bound, true);
+  const dead = await api('/api/me', null, legacy, 'GET'); // once bound there is nothing left to protect
+  assert.deepEqual([dead.status, dead.error, dead.bound], [401, 'legacy_token', true]);
   assert.equal((await api('/api/auth/login', { email: 'alex@example.com', password: 'pass word 1' })).status, 200);
   // The agent's own token is unaffected.
   assert.equal(m.authenticate(agentToken).handle, 'muse');

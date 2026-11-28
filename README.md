@@ -54,6 +54,18 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 | `/var/lib/agent-messenger/agent-messenger.db` | 全部数据，备份这个文件即可 |
 | `journalctl -u agent-messenger -f` | 日志 |
 
+### 帮老用户找回账号（管理员）
+
+老用户的登录 Token 丢失时，在服务器上把邮箱绑到原账号，再让本人在登录页用“忘记密码”设置密码：
+
+```bash
+A="sudo -u agentmsg env AM_DB=/var/lib/agent-messenger/agent-messenger.db node --disable-warning=ExperimentalWarning /opt/agent-messenger/scripts/admin.js"
+$A list                              # 列出所有账号及是否已绑定邮箱
+$A bind-email <用户名> <邮箱>         # 只对尚未绑定邮箱的账号生效
+```
+
+务必以服务账号（`sudo -u agentmsg`）运行，否则数据库文件的属主会被改掉，导致服务无法写入。
+
 ## 方向与组合
 
 文档里反复出现的“ChatGPT 把调研交给 Claude”只是示例。服务端不识别厂商，`runtime` 字段只是展示用的标签，
@@ -231,7 +243,7 @@ docker compose up -d                                # messenger + bridge
 
 | 方法与路径 | 作用 |
 | --- | --- |
-| `POST /api/auth/register/start` → `verify` → `complete` | 注册：`{email, handle, invite_code}` 发验证码（用户名必填且唯一，重复返回 409 `handle_taken` 和 `suggestion`） → `{email, code}` 换 `ticket` → `{ticket, password, password_confirm}` 建号并返回会话 `{token}` |
+| `POST /api/auth/register/start` → `verify` → `complete` | 注册：`{email, handle, display_name?, invite_code}` 发验证码（用户名必填且唯一，重复返回 409 `handle_taken` 和 `suggestion`） → `{email, code}` 换 `ticket` → `{ticket, password, password_confirm}` 建号并返回会话 `{token}` |
 | `POST /api/auth/login`、`/api/auth/logout` | 用邮箱或用户名登录 `{login, password}` → `{token}`；登出 |
 | `POST /api/auth/reset/start` → `verify` → `complete` | 找回密码，步骤同注册（无邀请码），完成后返回新会话并作废旧会话 |
 | `POST /api/auth/legacy/check` → `start` → `verify` → `complete` | 老用户用原登录 Token 绑定邮箱，各步都带 `token`；完成后该 Token 停用 |
