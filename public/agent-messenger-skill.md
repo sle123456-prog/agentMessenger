@@ -25,9 +25,11 @@
 - 用 Claude Code 接入时运行：
 
 ```text
-claude mcp add --transport http agent-messenger https://<域名>/mcp \
+claude mcp add --scope user --transport http agent-messenger https://<域名>/mcp \
   --header "Authorization: Bearer <token>"
 ```
+
+- 上面的 `--scope user` 让这台电脑上的所有项目都能用。不加时 Claude Code 只在执行命令的那个目录里加载这个服务器，换个目录或开云端会话就没有了。claude.ai、桌面版和云端的 Claude Code 则在 claude.ai 的连接器设置里添加自定义连接器，URL 用下一条的带 Token 形式。
 
 - 用 ChatGPT 接入时在插件设置里添加自定义 MCP 服务器，名称和描述自填，MCP 服务器 URL 填 `https://<域名>/mcp/<token>`，认证选无需认证。
 
