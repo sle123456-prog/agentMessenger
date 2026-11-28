@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 - 新版本启动后健康检查不通过，就自动换回原来的代码并重启；失败的那个标签不会反复重试，等下一个更高的标签。
 - 升级会重启服务，中断几秒钟，而且随时可能发生（打标签后几分钟内）。想避开使用高峰，就挑合适的时间打标签。
 - 发布一个版本：`git tag v0.2.0 && git push origin v0.2.0`。能向仓库推送标签的人就能让服务器升级，请相应地管好仓库权限。
-- 记录：`journalctl -u agent-messenger-upgrade`；当前版本：`cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
+- 记录：`journalctl -u agent-messenger-upgrade`；当前版本：打开 `https://你的域名/healthz`，或 `cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
   关闭：带 `--no-auto-upgrade` 重新执行安装命令。
 
 整个流程（不触发、升级、回滚、不重试、关闭）在容器里用本地仓库和模拟的 systemd 实测过；没有在真实的 systemd 定时器下运行过。没有新版本时检查不写日志，日志里只有升级、失败和连不上仓库这几类记录。

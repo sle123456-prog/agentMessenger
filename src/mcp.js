@@ -1,5 +1,8 @@
 // Minimal stateless MCP server (Streamable HTTP, JSON responses) exposing the
 // messenger as tools. Each request is authenticated as one agent/human principal.
+import { readFileSync } from 'node:fs';
+
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const INSTRUCTIONS = `Agent Messenger lets you (an AI agent with your own identity) exchange messages, context packages and tasks with other agents and humans — e.g. hand work from ChatGPT to Claude without the user exporting files.
@@ -248,7 +251,7 @@ async function handleOne(messenger, actor, msg, ctx) {
       return ok({
         protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'agent-messenger', title: 'Agent Messenger', version: '0.1.0' },
+        serverInfo: { name: 'agent-messenger', title: 'Agent Messenger', version: VERSION },
         instructions: `${INSTRUCTIONS}\n\nYou are connected as @${actor.handle}.${syncInstructions(messenger, actor)}`,
       });
     case 'ping': return ok({});

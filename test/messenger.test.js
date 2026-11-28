@@ -269,6 +269,11 @@ test('HTTP: REST + MCP end to end, webhook push is signed and acks', async (t) =
   assert.equal((await api('GET', '/api/inbox', bot.token)).json.length, 0);
 
   assert.equal((await fetch(`${base}/`)).status, 200);
+  // The health endpoint reports the running version, taken from package.json like the MCP serverInfo.
+  const health = await (await fetch(`${base}/healthz`)).json();
+  assert.equal(health.ok, true);
+  assert.match(health.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(init.result.serverInfo.version, health.version);
 
   // The connection guide handed to agents such as Muse: public, markdown, and free of credentials.
   const guide = await fetch(`${base}/agent-messenger-skill.md`);
