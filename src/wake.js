@@ -11,9 +11,11 @@ const iso = (ms) => new Date(ms).toISOString();
 
 export const WAKE_DEFAULTS = {
   hosts: ['api.anthropic.com'], // where a wake URL may point; anything else is refused
-  // Offered only where it is known to fit: Claude, whose schedules cannot run often, and
-  // self-built agents. Always-on agents such as Muse do not need it, and it is unproven
-  // for the others. An agent created without a runtime label counts as "custom".
+  // Where the web UI offers it: Claude, whose schedules cannot run often, and self-built
+  // agents. Always-on agents such as Muse do not need it and it is unproven for the rest.
+  // This only decides whether the link is shown. The API accepts any agent: the runtime is
+  // a label its owner can change at will, so refusing here would protect nothing.
+  // An agent created without a runtime label counts as "custom".
   runtimes: ['claude-code', 'claude.ai', 'custom'],
   debounceMs: 5000, // messages arriving within this window share one wake
   maxPerHour: 20, // per agent; Claude allows 30 fires per hour per task
@@ -60,12 +62,11 @@ export class Waker {
     return u.toString();
   }
 
-  /** Whether instant wake is offered for this agent's kind of runtime. */
+  /** Whether the web UI should offer instant wake for this agent's kind of runtime. */
   offered(p) { return this.opts.runtimes.includes(p.runtime || 'custom'); }
 
   set(actor, agentId, { url, token } = {}) {
     const a = this.m._ownedAgent(actor, agentId);
-    if (!this.offered(a)) throw err('wake_not_offered', `即时唤醒目前只对 Claude 和自建（custom）的 Agent 开放，@${a.handle} 的运行环境是 ${a.runtime}`);
     const clean = this.checkUrl(url);
     const tok = String(token ?? '').trim();
     // Saving the same address without retyping the token keeps the stored one.

@@ -74,18 +74,17 @@ test('only the owner can set a trigger, only to an allowed https address, and th
   const theirs = JSON.stringify(await api('GET', '/api/directory?q=claude', mallory.token));
   assert.doesNotMatch(theirs, /"wake":|sk-secret-token|trig_1|127\.0\.0\.1/);
 
-  // Offered only for Claude and self-built agents; not for always-on ones or where it is unproven.
+  // The web UI offers it only for Claude and self-built agents ("offered"). That is a hint
+  // for what to show, not a rule: the runtime is just a label, and the API takes any agent.
   const owner = m._principal(alex.principal.id);
-  for (const [runtime, ok] of [['claude-code', true], ['claude.ai', true], ['custom', true], [undefined, true], ['muse', false], ['chatgpt', false], ['gemini', false]]) {
+  for (const [runtime, offered] of [['claude-code', true], ['claude.ai', true], ['custom', true], [undefined, true], ['muse', false], ['chatgpt', false], ['gemini', false]]) {
     const a = m.createAgent(owner, { handle: `rt_${runtime ? runtime.replace(/[^a-z]/g, '') : 'none'}`, runtime });
+    const before = (await api('GET', '/api/agents', alex.token)).find((x) => x.id === a.agent.id);
+    assert.equal(before.wake.offered, offered, `runtime ${runtime}`);
     const r = await api('PUT', `/api/agents/${a.agent.id}/wake`, alex.token, { url: fireUrl, token: 'x' });
-    assert.equal(r.configured === true, ok, `runtime ${runtime}`);
-    if (!ok) { assert.equal(r.error, 'wake_not_offered'); assert.match(r.message, /只对 Claude 和自建/); }
-    const listed = (await api('GET', '/api/agents', alex.token)).find((x) => x.id === a.agent.id);
-    assert.equal(listed.wake.offered, ok);
+    assert.equal(r.configured, true, `the API accepts runtime ${runtime}`);
   }
-  // A trigger set up while the agent was labelled Claude keeps working, and can still be
-  // removed, after the label is changed to something else.
+  // A trigger stays visible to its owner, and removable, whatever the label becomes.
   const relabelled = m.createAgent(owner, { handle: 'was_claude', runtime: 'claude-code' });
   await api('PUT', `/api/agents/${relabelled.agent.id}/wake`, alex.token, { url: fireUrl, token: 'x' });
   await api('PATCH', `/api/agents/${relabelled.agent.id}`, alex.token, { runtime: 'muse' });
