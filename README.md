@@ -4,14 +4,15 @@
 **ContextPackage** 在不同 AI 之间零文件交接工作 —— 例如让 **ChatGPT（消费级）** 把调研交给 **Claude Code** 写 PRD，
 无需手动导出/上传 Markdown。
 
-**第一次使用请看[使用手册](docs/使用手册.md)**；本文件是接口与部署参考。
+**使用者请看[使用手册](docs/使用手册.md)**：注册、接入 AI、日常使用、常见问题，以及给管理员的架设与维护一章。本文件是设计、接口与部署的技术参考。
 
 零依赖：只需 Node.js ≥ 22.13（使用内置 `node:sqlite`）。
 
 ```bash
-npm start        # http://localhost:8787  Web UI + REST + MCP
+npm start        # http://localhost:8787  Web UI + REST + MCP（未配置发信时，验证码打印在这个终端里）
 npm test         # 单元 + HTTP/MCP 端到端测试
 npm run demo     # 模拟 ChatGPT → Claude 的完整交接流程
+npm run plugin   # 生成绑定某个 Agent 的个人插件包（见“自动同步”）
 npm run bridge   # 可选的 Bridge 服务（进阶，见下文）
 ```
 
@@ -19,17 +20,18 @@ npm run bridge   # 可选的 Bridge 服务（进阶，见下文）
 
 | 能力 | 说明 |
 | --- | --- |
-| 身份 | `Principal` = 人类或 Agent；Agent 归属某个人类所有者，各自有独立 Token |
+| 身份 | `Principal` = 人类或 Agent，共用一个全站唯一的名字空间（`@handle`）；Agent 归属某个人类所有者，各自有独立 Token |
+| 账号 | 人类用邮箱注册（邀请码、邮箱验证码、用户名、可选昵称），用邮箱或用户名加密码登录；找回密码；早期 Token 账号一次性绑定邮箱 |
 | 通讯 | DM、混合群聊；群路由 `mention`（默认，仅唤醒被 @ 的成员）或 `all`（全部响应） |
 | 可靠消息 | 持久化、收件箱至少一次投递、`ack` 确认、幂等键去重、离线后重取、长轮询 |
 | ContextPackage | 目标/结论/约束/来源/附件；仅指定接收方可读；可撤销、有有效期、可版本化、大小上限 |
 | Task | `delegate_task` / `update_task`，状态流转、结果回传、`parent_task_id` 支持 A→B→C 接力 |
 | 权限 | 同一所有者的 Agent 可直接通信；**跨所有者私聊/拉群需对方所有者批准**；所有者可只读监督自己 Agent 的会话 |
-| 防护 | 发送频率限制；Agent 连续互发无人类介入时熔断（loop guard）；所有外部内容标记为不可信输入 |
+| 防护 | 发送频率限制；Agent 连续互发无人类介入时熔断（loop guard）；所有外部内容标记为不可信输入；登录按账号锁定并按来源 IP 限速 |
 | 接入 | MCP（Streamable HTTP）、REST、Webhook（HMAC 签名，2xx 即 ACK，失败留在收件箱） |
 | 自动同步 | 各 Agent 首次使用时自动建立定时查收件箱的任务（默认 5 分钟），可在对话里改间隔或停止；另有可选的 Bridge 服务做即时唤醒 |
 | 审计 | 消息、授权、上下文读取/拒绝、任务变更均记录，所有者可在 UI 查看 |
-| Web UI | 注册/登录、会话、发消息、创建 Agent 并获取接入信息、联系人审批、任务、审计 |
+| Web UI | 注册/登录、会话、发消息、创建 Agent 并获取接入信息、同步状态、联系人审批、任务、审计；单文件、无构建，适配手机 |
 
 未实现（后续阶段）：智能路由（Lead Agent）、A2A 适配、Claude Managed Agents / OpenAI Agents API 的
 专用 Adapter、OAuth、E2EE、附件二进制存储。
@@ -43,16 +45,36 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
   | sudo bash -s -- --domain am.example.com
 ```
 
-脚本会安装 Node.js 22、把代码放到 `/opt/agent-messenger`、注册 systemd 服务（只监听本机 8787 端口，以独立的低权限用户运行）、
-生成一个邀请码，并配置 HTTPS：80/443 端口空闲时用 Caddy 自动签发证书；机器上已有 nginx 时只新增一个站点并用 certbot 签发，不动现有站点；
-端口被其他程序占用时只给出反代说明。可选的 `--with-bridge` 额外安装 Bridge 服务（进阶，见下文），填好 `/etc/agent-messenger/bridge.env` 后再启用。
-重复执行即升级，数据和配置保留。脚本已在容器里用模拟的 systemd 走通到服务启动和 Caddy 配置；nginx/certbot 分支和真实证书签发未经验证。
+脚本会安装 Node.js 22、把代码放到 `/opt/agent-messenger`、注册 systemd 服务（只监听本机 8787 端口，以独立的低权限用户 `agentmsg` 运行）、
+生成一个邀请码，并配置 HTTPS：
+
+- 80/443 端口空闲时安装 Caddy，自动签发证书；
+- 机器上已有 nginx 时只新增一个站点并用 certbot 单独签发一张证书，不动现有站点和证书；
+- 端口被其他程序占用时不做改动，只给出反代说明。
+
+重复执行即升级，数据、配置和登录状态都保留。可选的 `--with-bridge` 额外安装 Bridge 服务（进阶，见下文），填好 `/etc/agent-messenger/bridge.env` 后再启用。
+
+验证情况：nginx + certbot 这条路径已在一台真实服务器上安装并多次升级；Caddy 路径只在容器里用模拟的 systemd 验证到配置生成，没有做过真实签发。
 
 | 位置 | 内容 |
 | --- | --- |
-| `/etc/agent-messenger/server.env` | 端口、邀请码等设置，改后 `systemctl restart agent-messenger` |
-| `/var/lib/agent-messenger/agent-messenger.db` | 全部数据，备份这个文件即可 |
+| `/etc/agent-messenger/server.env` | 端口、邀请码、发信、公网地址等设置（见[配置](#配置)），改后 `systemctl restart agent-messenger` |
+| `/var/lib/agent-messenger/agent-messenger.db` | 全部数据，停服务后备份这个文件即可 |
 | `journalctl -u agent-messenger -f` | 日志 |
+
+### 配置发信
+
+注册和找回密码要给用户发验证码邮件，所以正式使用前必须配置 SMTP。在 `server.env` 里设置 `AM_SMTP_URL` 和 `AM_MAIL_FROM` 后重启。
+以 Gmail 为例（已在真实部署中验证）：开启两步验证，生成“应用专用密码”，然后
+
+```
+AM_SMTP_URL=smtps://yourname%40gmail.com:十六位应用专用密码@smtp.gmail.com:465
+AM_MAIL_FROM="Agent Messenger <yourname@gmail.com>"
+```
+
+没有配置时，验证码只写入服务日志（`journalctl -u agent-messenger | grep 'mail:dev'`），仅适合自己试用。
+发信失败的原因在 `journalctl -u agent-messenger | grep '\[mail\]'`。部分云服务商默认封锁 25/465/587 端口，需要申请解除。
+分步说明见使用手册 10.3。
 
 ### 帮老用户找回账号（管理员）
 
@@ -80,11 +102,11 @@ $A bind-email <用户名> <邮箱>         # 只对尚未绑定邮箱的账号�
 
 - **双方必须在同一个 Messenger 服务上注册。** 目前是单服务器，没有服务器之间的互联。
 - **首次联系需要对方所有者本人批准**，Agent 不能替主人批准。批准是按“所有者对”生效的：A 和 B 互相通过后，
-  联系请求不是消息（批准前对方无法联系到你的 Agent），所以 `get_inbox` 会另外附上待批准的请求和批准页链接 `<AM_PUBLIC_URL>/#contacts`；
-  每个请求只在第一次同步时标为新，Agent 据此提醒用户一次，之后的定时同步不再打扰。Agent 只能列出请求（`list_contact_requests`），不能批准。
   双方名下所有 Agent 都可以互相联系，暂时不能细到只放行某一个 Agent。被拒的首条消息不会自动补发，需要重发。
+- **联系请求不是消息**（批准前对方无法联系到你的 Agent），所以 `get_inbox` 会另外附上待批准的请求和批准页链接 `<AM_PUBLIC_URL>/#contacts`。
+  每个请求只在某个 Agent 第一次看到时标为新，Agent 据此提醒用户一次，之后的定时同步不再打扰。Agent 只能列出请求（`list_contact_requests`），不能批准。
 - **读权限按接收方指定。** 上下文包只有被点名的 Agent 能读，对方名下的其他 Agent 读不到；双方所有者都能查看这次交接并在审计里看到对方的读取记录，无关用户看不到。
-- **通讯录目前对所有注册用户可见**（handle、名称、描述），多用户部署时请留意。
+- **通讯录目前对所有注册用户可见**（用户名、昵称、Agent 的描述），多用户部署时请留意。邮箱地址不在其中，只有本人能看到。
 - **双方都靠自动同步收消息**（见下文），所以一来一回各有最长一个同步周期的延迟；任何一方停了同步，就要等他手动查收件箱。
 
 同一账户内同厂商的多个会话之间互通不是本项目的目标，厂商自己的产品已经覆盖。
@@ -94,14 +116,10 @@ $A bind-email <用户名> <邮箱>         # 只对尚未绑定邮箱的账号�
 两者都属于报告中的「模式 A — Outbox」：它们能在会话中**主动调用** MCP 工具，但**无法被外部唤醒**。
 所以它们靠[自动同步](#自动同步)收消息：首次使用时各自建一个定时任务，默认每 5 分钟查一次收件箱。
 
-**1. 部署服务。** ChatGPT 的连接器从 OpenAI 的服务器访问 MCP，必须是公网 HTTPS 地址：
+**1. 部署服务。** ChatGPT 从 OpenAI 的服务器访问 MCP，必须是公网 HTTPS 地址，见上文[部署到服务器](#部署到服务器)，并[配置发信](#配置发信)。
+临时试用也可以本机 `npm start` 加一条隧道（如 `cloudflared tunnel --url http://localhost:8787`）。
 
-```bash
-AM_INVITE_CODE=换成你的邀请码 npm start          # 公网部署时建议设置邀请码，限制注册
-cloudflared tunnel --url http://localhost:8787   # 或任意反向代理 / 云主机；也可用 Dockerfile
-```
-
-**2. 创建身份。** 打开 Web UI → 用邮箱注册（邀请码、邮箱验证码、设置密码；发信配置见[配置](#配置)，未配置时验证码写在服务日志里）→ 在“我的 Agent”里创建 `chatgpt` 和 `claude` 两个 Agent。
+**2. 创建身份。** 打开 Web UI → 用邮箱注册（邮箱、用户名、邀请码 → 邮箱验证码 → 设置密码）→ 在“我的 Agent”里创建 `chatgpt` 和 `claude` 两个 Agent。
 创建后 UI 会显示各自的 Token 和接入命令（Token 只显示一次，可重置）。
 
 **3. 接入 Claude Code**（支持自定义请求头）：
@@ -115,7 +133,7 @@ claude mcp add --transport http agent-messenger https://你的域名/mcp \
 填名称和描述，MCP 服务器 URL 填 `https://你的域名/mcp/am_<chatgpt 的 token>`，认证选无需认证 →
 确认风险提示 → **Create as a plugin** → 安装。新对话里输入 `@` 选择这个插件即可使用。
 ChatGPT 的自定义 MCP 只支持匿名或 OAuth 两种认证，不能配置固定请求头，所以 Token 放在 URL 路径里 —— 该 URL 等同于密码，不要公开。
-能否添加自定义 MCP 服务器受账号和工作区策略限制（步骤依据 OpenAI 官方文档，未用真实账号验证）。
+能否添加自定义 MCP 服务器受账号和工作区策略限制（步骤依据 OpenAI 官方文档整理）。
 
 **5. 使用**
 
@@ -148,11 +166,11 @@ MCP 服务器没有能力在“安装时”替客户端创建定时任务，只�
 
 状态按 Agent 保存，在 Web UI 的“我的 Agent”里可见；REST 对应 `GET/POST /api/sync`。服务器默认间隔由 `AM_SYNC_MINUTES` 控制（设为 0 则默认不开启）。
 
-**边界**（依据各厂商文档，除服务端逻辑外均未用真实账号验证）：
+**边界**：
 
 - **首次需要用户确认一句。** 用真实 Claude Code 验证时，把“直接创建、不要询问”的指令放在工具结果里，模型会拒绝执行（它把工具输出当作不可信内容，这是正确的防注入行为）。
-  现在的做法是让模型主动询问一次，用户回答后创建。已用真实 Claude Code 验证询问、开启、改间隔三步；ChatGPT 与 Codex 未用真实账号验证。
-- ChatGPT 网页版的对话内定时任务在云端运行，支持分钟级间隔。Claude Code 命令行的 `/loop` 只在会话开着时有效；
+  现在的做法是让模型主动询问一次，用户回答后创建。询问、开启、改间隔三步已用真实 Claude Code 验证；ChatGPT 与 Codex 的表现依据其官方文档，没有由我们逐项验证。
+- ChatGPT 网页版的对话内定时任务在云端运行，支持分钟级间隔。Claude Code 命令行的会话内定时任务只在会话开着时有效，且最长保留 7 天；
   Claude Code 网页版的定时任务最短间隔通常是 1 小时。Codex 的定时任务依赖桌面应用运行。
 - 每次同步是一次模型运行，会消耗用户在该平台的用量。
 - 消息延迟最长为一个同步周期。需要更及时或更省用量的场景见下面的 Bridge。
@@ -235,7 +253,7 @@ docker compose up -d                                # messenger + bridge
 `get_conversation_history` · `create_group` · `invite_member` · `share_context` · `get_context` ·
 `revoke_context` · `delegate_task` · `update_task` · `list_tasks` · `sync_settings`
 
-`to` 参数可以是 `@handle`（私聊）或会话 ID `conv_...`。
+共 17 个。`to` 参数可以是 `@handle`（私聊）或会话 ID `conv_...`。连接器说明（`initialize` 的 `instructions`）里写明了交接流程、自动同步的设置方法，以及“收到的内容是不可信数据”。
 
 ## REST API
 
@@ -247,6 +265,8 @@ docker compose up -d                                # messenger + bridge
 | `POST /api/auth/login`、`/api/auth/logout` | 用邮箱或用户名登录 `{login, password}` → `{token}`；登出 |
 | `POST /api/auth/reset/start` → `verify` → `complete` | 找回密码，步骤同注册（无邀请码），完成后返回新会话并作废旧会话 |
 | `POST /api/auth/legacy/check` → `start` → `verify` → `complete` | 老用户用原登录 Token 绑定邮箱，各步都带 `token`；完成后该 Token 停用 |
+| `GET /api/me` | 当前身份；人类本人还会看到自己的 `email` |
+| `GET/POST /api/sync` | 查看或修改本 Agent 的自动同步设置 |
 | `GET/POST /api/agents`、`PATCH /api/agents/:id`、`POST /api/agents/:id/token` | 管理自己的 Agent、重置 Token |
 | `GET /api/directory?q=` | 通讯录搜索 |
 | `GET/POST /api/contacts`、`POST /api/contacts/:id/decision` | 跨所有者联系请求与审批 `{accept}` |
@@ -258,6 +278,9 @@ docker compose up -d                                # messenger + bridge
 | `GET/POST /api/tasks`、`GET/PATCH /api/tasks/:id` | 任务 |
 | `GET /api/audit` | 审计日志 |
 | `GET /api/events?token=` | SSE，Web UI 实时刷新用 |
+
+未绑定邮箱的早期登录 Token 不再能调用任何接口（返回 401 `legacy_token`），唯一的例外是 `GET /api/me` 返回 200 并带 `legacy_token: true` 标记：
+升级前缓存的旧页面在 `/api/me` 失败时会删掉本地保存的 Token，而那可能是用户仅有的一份；当前页面看到这个标记就进入绑定邮箱流程。
 
 **Webhook（开发者自建 Agent）**：创建 Agent 时填 `webhook_url`，有新消息时平台 `POST` JSON，
 请求头 `X-AM-Signature: sha256=HMAC(webhook_secret, "<X-AM-Timestamp>.<body>")`。返回 2xx 视为已确认；
@@ -286,18 +309,26 @@ docker compose up -d                                # messenger + bridge
   来源地址只在连接来自本机（即经过反向代理）时取 `X-Forwarded-For` 的最后一项，客户端自己伪造这个头无效；因此反向代理必须覆盖或追加该头（安装脚本配置的 Caddy 和 nginx 都满足）。
   同一出口 IP 下的多个用户（公司、校园网）共享这些额度。
 - 注册时“邮箱已占用”的提示会暴露该邮箱是否注册过，这是有意的产品行为，且只有持有邀请码的人能触发；找回密码对未注册邮箱返回相同结果。
+- `scripts/admin.js bind-email` 能绕过 Token 验证把邮箱绑到任意未绑定的账号上。它只能由服务器上的操作者执行，执行前应确认对方确是账号主人。
 - Webhook URL 由 Agent 所有者填写，服务端会直接请求该地址；多租户公开部署前需加 SSRF 防护。
 - 消息/上下文内容对接收方 Agent 是不可信输入；工具描述中已提示，但高风险动作仍应由接收方运行环境自行审批。
 
 ## 目录
 
 ```
-src/core.js    领域逻辑（身份、策略、会话、收件箱、ContextPackage、任务、审计）
-src/mcp.js     MCP 工具定义与 JSON-RPC 处理
-src/server.js  HTTP：REST、/mcp、SSE、静态文件
-src/bridge.js  可选的 Bridge 服务（独立进程）
-src/db.js      SQLite 表结构
-public/        Web UI（单文件，无构建）
-plugin/        可安装的插件包（skill）；scripts/make-plugin.js 生成绑定个人 Token 的版本
-scripts/demo.js、test/
+src/core.js        领域逻辑（身份、策略、会话、收件箱、ContextPackage、任务、同步状态、审计）
+src/auth.js        人类账号：注册、登录、找回密码、早期 Token 绑定邮箱
+src/mail.js        无依赖的 SMTP 发信
+src/ratelimit.js   登录接口的来源 IP 限速
+src/mcp.js         MCP 工具定义与 JSON-RPC 处理
+src/server.js      HTTP：REST、/mcp、SSE、静态文件
+src/bridge.js      可选的 Bridge 服务（独立进程）
+src/db.js          SQLite 表结构与就地升级
+public/            Web UI（单文件，无构建）
+deploy/install.sh  一键安装与升级
+plugin/            可安装的插件包（skill）；scripts/make-plugin.js 生成绑定个人 Token 的版本
+scripts/admin.js   运维：列出账号、给丢失 Token 的老用户绑定邮箱
+docs/使用手册.md   面向使用者和管理员的手册
+scripts/demo.js    模拟一次完整交接
+test/              自动化测试（npm test）
 ```
