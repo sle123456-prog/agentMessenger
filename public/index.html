@@ -461,10 +461,12 @@ async function enter(token) {
   store.set(token);
   A.msg = null;
   connectEvents();
+  S.sheet = pendingConnect.restore(); // back from pasting into another app, after a reload
   await refresh();
 }
 async function logout() {
   try { await api('POST', '/api/auth/logout', {}); } catch {}
+  pendingConnect.clear();
   store.set(null); location.reload();
 }
 
@@ -640,7 +642,25 @@ const openSheet = (type, data = {}) => act(async () => {
   if (type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
   render();
 });
-const closeSheet = () => { S.sheet = null; render(); };
+const closeSheet = () => { if (S.sheet?.type === 'connect') pendingConnect.clear(); S.sheet = null; render(); };
+
+// The steps for connecting an AI are shown once, and following them means leaving this page
+// for another app. A phone often reloads the page on the way back, so the open steps are
+// kept in this browser until the person says they are done, or for half an hour at most.
+const pendingConnect = {
+  KEY: 'am_connect', MAX_MS: 30 * 60_000,
+  save(sheet) { try { localStorage.setItem(this.KEY, JSON.stringify({ sheet, user: S.me.id, at: Date.now() })); } catch {} },
+  clear() { try { localStorage.removeItem(this.KEY); } catch {} },
+  restore() {
+    try {
+      const v = JSON.parse(localStorage.getItem(this.KEY) || 'null');
+      if (v && v.user === S.me.id && Date.now() - v.at < this.MAX_MS && v.sheet?.type === 'connect') return v.sheet;
+      if (v) this.clear();
+    } catch {}
+    return null;
+  },
+};
+function showConnect(sheet) { S.sheet = { type: 'connect', ...sheet }; pendingConnect.save(S.sheet); }
 
 function render() {
   const restore = keepFields();
@@ -840,7 +860,8 @@ function renderChat() {
 
 // ---------- sheets ----------
 function sheetBox(title, ...kids) {
-  return h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget) closeSheet(); } },
+  // The connect steps cannot be brought back once closed, so a stray tap outside must not close them.
+  return h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget && S.sheet.type !== 'connect') closeSheet(); } },
     h('div', { id: 'sheet', class: 'sheet stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, 'data-type': S.sheet.type },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), h('button', { class: 'round', 'aria-label': '关闭', onclick: closeSheet }, ico('close'))),
       ...kids));
@@ -886,7 +907,7 @@ function connectSteps(r) {
     r.webhook_secret ? step(3, 'Webhook 签名密钥：', copyable(r.webhook_secret)) : null,
   ];
   return [
-    h('div', { class: 'notice' }, '下面的地址和密钥只显示这一次，等同于密码，不要发给别人。弄丢了可以在这个 AI 的页面里重新获取。'),
+    h('div', { class: 'notice' }, '下面的地址和密钥等同于密码，不要发给别人。切到别的 App 去粘贴再回来，这一页还在；点“我弄好了”或过 30 分钟后就不再显示，之后弄丢了可以在这个 AI 的页面里重新获取。'),
     byKind[r.runtime] || generic,
     byKind[r.runtime] ? h('details', {}, h('summary', {}, '其他接入方式'), h('div', { class: 'stack' }, generic)) : null,
     h('button', { class: 'primary wide', onclick: closeSheet }, '我弄好了'),
@@ -967,7 +988,7 @@ const SHEETS = {
           handle: handle.value.trim().replace(/^@/, '').toLowerCase() || auto, display_name: name.value.trim() || kind.label,
           runtime: s.runtime, webhook_url: hook?.value.trim() || undefined,
         });
-        S.sheet = { type: 'connect', title: `把 ${r.agent.display_name} 接上`, token: r.token, handle: r.agent.handle, runtime: s.runtime, webhook_secret: hook?.value.trim() ? r.webhook_secret : null };
+        showConnect({ title: `把 ${r.agent.display_name} 接上`, token: r.token, handle: r.agent.handle, runtime: s.runtime, webhook_secret: hook?.value.trim() ? r.webhook_secret : null });
         await refresh();
       }) }, '下一步'));
   },
@@ -991,7 +1012,7 @@ const SHEETS = {
       h('button', { class: 'wide', onclick: act(async () => {
         if (!confirm(`重新获取 ${a.display_name} 的接入信息？原来的地址和密钥会立即失效，需要重新接一次。`)) return;
         const r = await api('POST', `/api/agents/${a.id}/token`);
-        S.sheet = { type: 'connect', title: `把 ${a.display_name} 接上`, token: r.token, handle: a.handle, runtime: a.runtime || 'custom' };
+        showConnect({ title: `把 ${a.display_name} 接上`, token: r.token, handle: a.handle, runtime: a.runtime || 'custom' });
         render();
       }) }, '重新获取接入信息'),
       a.wake.offered || a.wake.configured ? wakePanel(a) : null);
@@ -1095,7 +1116,7 @@ const viewFromHash = () => { const v = HASH_VIEWS[location.hash.slice(1)]; if (v
 viewFromHash();
 findLogos();
 window.addEventListener('hashchange', () => { viewFromHash(); if (S.me) render(); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.sheet) closeSheet(); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.sheet && S.sheet.type !== 'connect') closeSheet(); });
 if (S.token) enter(S.token).catch(() => {}); else renderAuth();
 </script>
 </body>
