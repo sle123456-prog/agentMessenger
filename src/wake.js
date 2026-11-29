@@ -36,7 +36,7 @@ const REASONS = {
   http_401: () => say('Token 不正确', 'the token is not correct'),
   http_403: () => say('没有权限调用这个地址', 'not allowed to call this address'),
   http_404: () => say('触发地址不存在', 'the trigger address does not exist'),
-  http_429: () => say('触发次数超过对方的限制', 'triggered more often than the other side allows'),
+  http_429: () => say('触发次数超过对方的限制', 'the trigger limit on the other side was exceeded'),
 };
 export function wakeReason(code) {
   if (!code) return code ?? null;
@@ -80,7 +80,7 @@ export class Waker {
         `触发地址的域名 ${u.hostname} 不在允许范围内（当前允许：${this.opts.hosts.join('、')}）。需要其他域名请联系管理员`,
         `The domain ${u.hostname} is not allowed for trigger addresses (allowed: ${this.opts.hosts.join(', ')}). Ask the administrator if you need another`));
     }
-    if (u.username || u.password) throw err('invalid_wake_url', say('触发地址里不能带账号或密码，Token 请填在下面的输入框', 'The trigger address must not contain a user name or password; put the token in the box below'));
+    if (u.username || u.password) throw err('invalid_wake_url', say('触发地址里不能带账号或密码，Token 请填在下面的输入框', 'The trigger address must not contain a username or password; put the token in the box below'));
     return u.toString();
   }
 

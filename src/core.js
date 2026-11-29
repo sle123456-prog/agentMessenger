@@ -102,7 +102,7 @@ export class Messenger extends EventEmitter {
   _newPrincipal({ kind, handle, display_name, owner_id = null, runtime = null, description = null, webhook_url = null }) {
     handle = String(handle || '').replace(/^@/, '').toLowerCase();
     if (!HANDLE_RE.test(handle) || handle === 'all') {
-      throw err('invalid_handle', sayEn('handle must be 2-32 chars of a-z, 0-9, _', '用户名需为 2 到 32 位的小写字母、数字或下划线'));
+      throw err('invalid_handle', sayEn('handle must be 2–32 characters (a–z, 0–9, _)', '用户名需为 2 到 32 位的小写字母、数字或下划线'));
     }
     if (this._get('SELECT 1 FROM principals WHERE handle = ?', handle)) {
       throw err('handle_taken', sayEn(`@${handle} is already taken`, `用户名 @${handle} 已被占用，请换一个`), 409);
@@ -527,7 +527,7 @@ export class Messenger extends EventEmitter {
     text = String(text ?? '').trim();
     if (!text) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
     if (text.length > this.limits.maxTextChars) {
-      throw err('too_large', sayEn(`message exceeds ${this.limits.maxTextChars} chars; send a shorter message or use share_context`, `消息超过 ${this.limits.maxTextChars} 字，请缩短`), 413);
+      throw err('too_large', sayEn(`message exceeds ${this.limits.maxTextChars} characters; send a shorter message or use share_context`, `消息超过 ${this.limits.maxTextChars} 字，请缩短`), 413);
     }
     if (idempotency_key) {
       const dup = this._get('SELECT * FROM messages WHERE sender_id = ? AND idempotency_key = ?', actor.id, String(idempotency_key));

@@ -99,7 +99,7 @@ export class Accounts {
     const hd = String(handle ?? '').trim().replace(/^@/, '').toLowerCase();
     if (!hd) throw err('invalid_handle', say('请填写用户名', 'Please enter a username'));
     if (!/^[a-z0-9_]{2,32}$/.test(hd) || hd === 'all') {
-      throw err('invalid_handle', say('用户名需为 2 到 32 位的小写字母、数字或下划线', 'A username is 2 to 32 lowercase letters, digits or underscores'));
+      throw err('invalid_handle', say('用户名需为 2 到 32 位的小写字母、数字或下划线', 'A username must be 2 to 32 lowercase letters, digits or underscores'));
     }
     return hd;
   }
@@ -157,7 +157,7 @@ export class Accounts {
       this.m._run('DELETE FROM verifications WHERE id = ?', id);
       this.m._run('DELETE FROM mail_log WHERE email = ? AND sent_at = ?', email, iso(t));
       console.error('[mail] send failed:', e.message);
-      throw err('mail_failed', say('验证码邮件发送失败，请稍后再试或联系管理员', 'The code could not be mailed; try again later or contact the administrator'), 502);
+      throw err('mail_failed', say('验证码邮件发送失败，请稍后再试或联系管理员', 'The code email could not be sent; try again later or contact the administrator'), 502);
     }
     return this._sent();
   }
@@ -204,14 +204,14 @@ export class Accounts {
   /** The optional nickname shown next to the username; empty means "use the username". */
   normalizeDisplayName(name) {
     const n = String(name ?? '').replace(/\s+/g, ' ').trim();
-    if (n.length > 40) throw err('invalid_display_name', say('昵称不能超过 40 个字', 'A name cannot be longer than 40 characters'));
+    if (n.length > 40) throw err('invalid_display_name', say('昵称不能超过 40 个字', 'A nickname cannot be longer than 40 characters'));
     return n || null;
   }
 
   async registerStart({ email, handle, display_name, invite_code } = {}) {
     email = this.normalizeEmail(email);
     // Check the invite first, so only invited people can learn whether an address or name is in use.
-    if (this.inviteCode && String(invite_code ?? '').trim() !== this.inviteCode) throw err('invalid_invite', say('邀请码不正确', 'The invite code is not correct'), 403);
+    if (this.inviteCode && String(invite_code ?? '').trim() !== this.inviteCode) throw err('invalid_invite', say('邀请码不正确', 'The invite code is incorrect'), 403);
     const hd = this.normalizeHandle(handle);
     if (this._byEmail(email)) throw err('email_taken', say('该邮箱已注册，请直接登录', 'This email is already registered; please sign in'), 409, { email });
     const nickname = this.normalizeDisplayName(display_name);
@@ -302,7 +302,7 @@ export class Accounts {
   }
   _legacyUnbound(token) {
     const p = this._legacy(token);
-    if (!p) throw err('invalid_token', say('Token 无效，请检查是否完整粘贴', 'The token is not valid; check that it was pasted in full'), 401);
+    if (!p) throw err('invalid_token', say('Token 无效，请检查是否完整粘贴', 'The token is invalid; check that you pasted it in full'), 401);
     if (p.email) {
       throw err('token_bound', say(`该 Token 已绑定邮箱 ${this.maskEmail(p.email)}，不再支持 Token 登录，请使用邮箱和密码登录`, `This token is already bound to ${this.maskEmail(p.email)} and no longer signs you in; use your email and password`), 409,
         { email_hint: this.maskEmail(p.email) });
