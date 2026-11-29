@@ -35,6 +35,7 @@
   button.round { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); display: inline-flex; align-items: center; justify-content: center; flex: none; }
   button.sm { min-height: 44px; padding: 0 16px; font-size: 13px; border-radius: 22px; }
   button.wide { width: 100%; }
+  button.pen { background: none; color: var(--muted); }
   /* Hover only where there is a pointer that hovers: on a touch screen it would stick after a tap. */
   @media (hover: hover) {
     button:hover:not(:disabled) { background: var(--soft); }
@@ -562,7 +563,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 const ICONS = {
   chat: 'M4 5h16v11H9l-5 4z', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   people: 'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.2 2.5 3.5 5.5',
-  back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
+  back: 'M15 5l-7 7 7 7', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
   box: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8', list: 'M5 6h14M5 12h14M5 18h9', check: 'M5 12.5l4.5 4.5L19 7.5',
 };
 function ico(name, size = 22) {
@@ -663,7 +664,8 @@ const openSheet = (type, data = {}) => act(async () => {
   if (type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
   render();
 });
-const closeSheet = () => { if (S.sheet?.type === 'connect') pendingConnect.clear(); S.sheet = null; render(); };
+// A sheet opened from another one (it carries "back") returns there when it is dismissed.
+const closeSheet = () => { if (S.sheet?.type === 'connect') pendingConnect.clear(); S.sheet = S.sheet?.back ?? null; render(); };
 
 // The steps for connecting an AI are shown once, and following them means leaving this page
 // for another app. A phone often reloads the page on the way back, so the open steps are
@@ -1089,25 +1091,16 @@ const SHEETS = {
     const kindSel = h('select', { 'aria-label': '它是哪一种 AI' }, [...KINDS, ...(KINDS.some((k) => k.runtime === (a.runtime || 'custom')) ? [] : [{ runtime: a.runtime, label: a.runtime }])]
       .map((k) => h('option', { value: k.runtime, selected: k.runtime === (a.runtime || 'custom') }, k.label)));
     kindSel.addEventListener('change', act(async () => { await api('PATCH', `/api/agents/${a.id}`, { runtime: kindSel.value }); toast.ok('已修改'); await refresh(); }));
-    const nameBox = field('ai-name-' + a.id, { maxlength: 40, 'aria-label': '显示的名字' });
-    nameBox.value = a.display_name; // what is being typed is put back over this when the page is rebuilt
-    const rename = act(async () => {
-      const name = nameBox.value.replace(/\s+/g, ' ').trim();
-      if (!name) throw new Error('名字不能为空');
-      if (name === a.display_name) return;
-      await api('PATCH', `/api/agents/${a.id}`, { display_name: name });
-      nameBox.value = name; toast.ok(`已改名为 ${name}`); await refresh();
-    });
-    nameBox.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); rename(); } });
     return sheetBox(a.display_name,
       h('div', { class: 'card row', style: `background:color-mix(in srgb, ${toneOf(a)} 18%, var(--panel))` }, sq(a),
-        h('div', { class: 'grow' }, h('div', { class: 'b cut' }, a.display_name), h('div', { class: 'muted small cut' }, '@' + a.handle),
+        h('div', { class: 'grow' },
+          h('div', { class: 'row', style: 'gap:2px' }, h('span', { class: 'b cut', style: 'min-width:0' }, a.display_name),
+            h('button', { class: 'round pen', 'aria-label': '修改名字', title: '修改名字', onclick: openSheet('rename', { id: a.id, back: s }) }, ico('pen', 18))),
+          h('div', { class: 'muted small cut' }, '@' + a.handle),
           h('div', { class: 'small row', style: 'gap:6px' }, st.online ? [h('span', { class: 'on-dot' }), '在线 · '] : null, st.text))),
       a.wake.configured && a.wake.state === 'failed' ? h('div', { class: 'notice' }, `即时唤醒已停用：${a.wake.error || '触发失败'}`) : null,
       !a.last_seen_at ? h('div', { class: 'notice' }, '它还没有连上来。点下面的“重新获取接入信息”，按步骤把它接上。') : null,
       h('button', { class: 'primary wide', onclick: dm ? openConv(dm.id) : openSheet('newchat', { to: a.handle }) }, '和它聊天'),
-      h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, '显示的名字（用户名 @' + a.handle + ' 不会变）'),
-        h('div', { class: 'row' }, h('div', { class: 'grow' }, nameBox), h('button', { onclick: rename }, '改名'))),
       h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, '它是哪一种 AI'), kindSel),
       h('button', { class: 'wide', onclick: act(async () => {
         if (!confirm(`重新获取 ${a.display_name} 的接入信息？原来的地址和密钥会立即失效，需要重新接一次。`)) return;
@@ -1121,6 +1114,27 @@ const SHEETS = {
         S.sheet = null; toast.ok(`已删除 ${a.display_name}`); await refresh();
       }) }, '删除这个 AI'),
       a.wake.offered || a.wake.configured ? wakePanel(a) : null);
+  },
+  rename(s) {
+    const a = S.agents.find((x) => x.id === s.id);
+    if (!a) return null;
+    const box = field('rename-' + a.id, { maxlength: 40, 'aria-label': '显示的名字', placeholder: '显示的名字' });
+    box.value = a.display_name; // what is being typed is put back over this when the page is rebuilt
+    const save = act(async () => {
+      const name = box.value.replace(/\s+/g, ' ').trim();
+      if (!name) throw new Error('名字不能为空');
+      if (name !== a.display_name) { await api('PATCH', `/api/agents/${a.id}`, { display_name: name }); toast.ok(`已改名为 ${name}`); }
+      S.sheet = s.back ?? null; await refresh();
+    });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
+    // Open with the box ready to type in, once.
+    if (!s.focused) { s.focused = true; setTimeout(() => { const el = document.querySelector(`[data-keep="rename-${a.id}"]`); if (el) { el.focus(); el.select(); } }, 0); }
+    return sheetBox('修改名字',
+      box,
+      h('div', { class: 'small muted' }, `只改显示的名字。用户名 @${a.handle} 不会变，别人照旧能用它找到这个 AI。`),
+      h('div', { class: 'row' },
+        h('button', { class: 'grow', onclick: closeSheet }, '取消'),
+        h('button', { class: 'grow primary', onclick: save }, '保存')));
   },
   newchat(s) {
     const to = field('chat-to', { placeholder: '对方的用户名', autocapitalize: 'none', spellcheck: 'false' });
