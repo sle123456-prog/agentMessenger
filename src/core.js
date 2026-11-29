@@ -87,6 +87,7 @@ export class Messenger extends EventEmitter {
       owner_handle: owner?.handle ?? null, runtime: p.runtime, description: p.description,
       has_webhook: !!p.webhook_url, last_seen_at: p.last_seen_at,
       sync: p.kind === 'agent' ? this.syncStatus(p) : undefined,
+      deleted: p.deleted_at ? true : undefined,
     };
   }
 
@@ -142,7 +143,7 @@ export class Messenger extends EventEmitter {
 
   _ownedAgent(actor, agentId) {
     const a = this._principal(agentId);
-    if (!a || a.kind !== 'agent' || a.owner_id !== actor.id) throw err('not_found', 'agent not found', 404);
+    if (!a || a.kind !== 'agent' || a.owner_id !== actor.id || a.deleted_at) throw err('not_found', 'agent not found', 404);
     return a;
   }
 
@@ -167,8 +168,37 @@ export class Messenger extends EventEmitter {
     return { agent: this.publicPrincipal(a), token };
   }
 
+  /**
+   * Delete an agent for good. Its token stops working at once and its username becomes free
+   * to use again. What it already said stays readable: the record is kept, marked deleted,
+   * so old messages still show who sent them. It leaves every group; its private chats stay
+   * in place as read-only history; work still assigned to it is cancelled.
+   */
+  deleteAgent(actor, agentId) {
+    if (actor.kind !== 'human') throw err('forbidden', 'only the owner can delete an agent', 403);
+    const a = this._ownedAgent(actor, agentId);
+    // Everyone who shares a conversation with it needs their page refreshed.
+    const convs = this._all('SELECT conversation_id AS id FROM members WHERE principal_id = ?', a.id).map((r) => r.id);
+    const audience = new Set([actor.id]);
+    for (const id of convs) for (const o of this._audience(id)) audience.add(o);
+    const t = now();
+    this._run(
+      `UPDATE principals SET deleted_at = ?, handle = ?, token_hash = ?, webhook_url = NULL, webhook_secret = NULL,
+         wake_url = NULL, wake_token = NULL, wake_state = NULL, wake_error = NULL, wake_last_at = NULL, sync_state = 'stopped'
+       WHERE id = ?`,
+      t, `deleted_${randomBytes(6).toString('hex')}`, sha256(randomBytes(32).toString('hex')), a.id,
+    );
+    this.waker._forget(a.id);
+    this._run(`DELETE FROM members WHERE principal_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE kind = 'group')`, a.id);
+    this._run(`DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked'`, a.id);
+    this._run(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE assignee_id = ? AND status IN ('pending','accepted','in_progress','needs_input')`, t, a.id);
+    this.audit(actor, 'agent.deleted', a.id, { handle: a.handle });
+    this.emit('activity', { audience });
+    return { deleted: true, id: a.id, handle: a.handle };
+  }
+
   listAgents(actor) {
-    return this._all('SELECT * FROM principals WHERE owner_id = ? ORDER BY created_at', this._ownerId(actor))
+    return this._all('SELECT * FROM principals WHERE owner_id = ? AND deleted_at IS NULL ORDER BY created_at', this._ownerId(actor))
       // Only the owner sees how an agent is woken; the trigger's token is never returned.
       .map((p) => ({ ...this.publicPrincipal(p), wake: this.waker.view(p) }));
   }
@@ -188,13 +218,13 @@ export class Messenger extends EventEmitter {
     const p = /^(usr|agt)_/.test(s)
       ? this._principal(s)
       : this._get('SELECT * FROM principals WHERE handle = ?', s.replace(/^@/, '').toLowerCase());
-    if (!p) throw err('not_found', `no such principal: ${s}`, 404);
+    if (!p || p.deleted_at) throw err('not_found', `no such principal: ${s}`, 404);
     return p;
   }
 
   directory({ q = '' } = {}) {
     return this._all(
-      'SELECT * FROM principals WHERE handle LIKE ? OR display_name LIKE ? ORDER BY handle LIMIT 100',
+      'SELECT * FROM principals WHERE deleted_at IS NULL AND (handle LIKE ? OR display_name LIKE ?) ORDER BY handle LIMIT 100',
       `%${q}%`, `%${q}%`,
     ).map((p) => this.publicPrincipal(p));
   }
@@ -432,7 +462,7 @@ export class Messenger extends EventEmitter {
     const s = this._principal(m.sender_id);
     const v = {
       id: m.id, seq: m.seq, conversation_id: m.conversation_id, kind: m.kind,
-      sender: { id: s.id, handle: s.handle, kind: s.kind, display_name: s.display_name },
+      sender: { id: s.id, handle: s.handle, kind: s.kind, display_name: s.display_name, runtime: s.runtime, deleted: s.deleted_at ? true : undefined },
       text: m.text, reply_to: m.reply_to, created_at: m.created_at,
     };
     if (m.context_id) {
@@ -484,6 +514,10 @@ export class Messenger extends EventEmitter {
     if (idempotency_key) {
       const dup = this._get('SELECT * FROM messages WHERE sender_id = ? AND idempotency_key = ?', actor.id, String(idempotency_key));
       if (dup) return { ...this.messageView(dup), duplicate: true };
+    }
+    // A private chat with a deleted agent is history only.
+    if (conv.kind === 'dm' && this._memberRows(conv.id).some((p) => p.deleted_at)) {
+      throw err('gone', 'the other side of this chat has been deleted', 410);
     }
     if (!bypassGuards) this._guards(actor, conv);
 

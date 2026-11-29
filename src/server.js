@@ -52,6 +52,7 @@ const ROUTES = [
   ['GET', '/api/agents', (m, a) => m.listAgents(a)],
   ['POST', '/api/agents', (m, a, { body }) => m.createAgent(a, body)],
   ['PATCH', '/api/agents/:id', (m, a, { params, body }) => m.updateAgent(a, params.id, body)],
+  ['DELETE', '/api/agents/:id', (m, a, { params }) => m.deleteAgent(a, params.id)],
   ['POST', '/api/agents/:id/token', (m, a, { params }) => m.rotateAgentToken(a, params.id)],
   ['PUT', '/api/agents/:id/wake', (m, a, { params, body }) => m.waker.set(a, params.id, body)],
   ['DELETE', '/api/agents/:id/wake', (m, a, { params }) => m.waker.clear(a, params.id)],

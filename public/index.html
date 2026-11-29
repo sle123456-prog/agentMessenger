@@ -603,7 +603,7 @@ function sq(p, cls = '') {
   const tone = toneOf(p);
   return h('span', { class: `sq ${cls}${tone ? '' : ' human'}`, style: tone ? `--tone:${tone}` : null, 'aria-hidden': 'true' }, initial(p.display_name || p.handle));
 }
-const nameOf = (p) => p.display_name || '@' + p.handle;
+const nameOf = (p) => (p.display_name || '@' + p.handle) + (p.deleted ? '（已删除）' : '');
 const others = (c) => c.members.filter((m) => m.id !== S.me.id);
 const convAvatar = (c, cls = 'md') => (c.kind === 'dm' && others(c).length ? sq(others(c)[0], cls) : h('span', { class: `sq human ${cls}`, 'aria-hidden': 'true' }, '群'));
 const shortTime = (iso) => {
@@ -820,7 +820,8 @@ function renderChat() {
   const c = S.convs.find((x) => x.id === S.current);
   if (!c) return h('main', { id: 'chat' }, h('div', { class: 'empty', style: 'margin:auto' }, '选一个对话，或者从首页接入一个 AI。'));
   const isMember = c.members.some((m) => m.id === S.me.id);
-  const canPost = isMember || c.kind === 'group';
+  const gone = c.kind === 'dm' && c.members.some((m) => m.deleted);
+  const canPost = (isMember || c.kind === 'group') && !gone;
   const input = field('draft-' + c.id, { rows: 1, placeholder: '说点什么…', 'aria-label': '输入消息', title: 'Enter 发送，Shift+Enter 换行' });
   const sendNow = act(async () => {
     const text = input.value.trim();
@@ -855,7 +856,7 @@ function renderChat() {
         ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, '交给 ' + nameOf(m))),
         others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, '派个任务') : null),
       h('div', { id: 'composer' }, input, h('button', { class: 'round send', 'aria-label': '发送', onclick: sendNow }, ico('send'))),
-    ] : h('div', { id: 'readonly' }, '这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。'));
+    ] : h('div', { id: 'readonly' }, gone ? '这个 AI 已被删除，这里只保留以前的聊天记录。' : '这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。'));
 }
 
 // ---------- sheets ----------
@@ -1015,6 +1016,11 @@ const SHEETS = {
         showConnect({ title: `把 ${a.display_name} 接上`, token: r.token, handle: a.handle, runtime: a.runtime || 'custom' });
         render();
       }) }, '重新获取接入信息'),
+      h('button', { class: 'link', style: 'color:var(--bad);display:block;margin-left:auto;margin-right:auto', onclick: act(async () => {
+        if (!confirm(`删除 ${a.display_name}（@${a.handle}）？\n\n删除后它立刻无法再收发消息，会退出所有群，交给它还没做完的任务会被取消。以前的聊天记录保留，但无法恢复这个 AI。用户名 @${a.handle} 会空出来，可以重新使用。`)) return;
+        await api('DELETE', `/api/agents/${a.id}`);
+        S.sheet = null; toast.ok(`已删除 ${a.display_name}`); await refresh();
+      }) }, '删除这个 AI'),
       a.wake.offered || a.wake.configured ? wakePanel(a) : null);
   },
   newchat(s) {
