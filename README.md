@@ -80,7 +80,7 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 - 发布一个版本：把 `package.json` 里的 `version` 改成新版本号并合并到 `main`。`.github/workflows/release-tag.yml` 发现这个版本还没有标签时，会先跑测试，通过后自动创建标签 `vX.Y.Z` 和对应的 GitHub Release；测试不过就不打标签。
   发布页上的说明取自 [CHANGELOG.md](CHANGELOG.md) 里这个版本的那一节，所以改版本号的同时要写好这一节，否则测试不通过。之后再修改已发布版本的那一节，发布页会跟着更新，标签不会动。
   也可以手动打标签（`git tag v1.2.3 && git push origin v1.2.3`）。能改 `main` 上的版本号或推送标签的人就能让服务器升级，请相应地管好仓库权限。
-- 记录：`journalctl -u agent-messenger-upgrade`；当前版本：打开 `https://你的域名/healthz`，或 `cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
+- 记录：`journalctl -u agent-messenger-upgrade`；当前版本和提交号：打开 `https://你的域名/healthz`，或 `cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
   关闭：带 `--no-auto-upgrade` 重新执行安装命令。
 
 **同机再装一份（测试服）。** 加 `--name beta` 会装出完全独立的一份（服务 `agent-messenger-beta`，目录 `/opt`、`/etc`、`/var/lib` 下的 `agent-messenger-beta`，默认端口 8788，单独的系统用户和数据库），需要给它一个自己的 `--domain`。

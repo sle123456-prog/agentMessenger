@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { Messenger, AMError } from './core.js';
-import { handleMcp, VERSION } from './mcp.js';
+import { handleMcp, VERSION, COMMIT } from './mcp.js';
 import { createMailer } from './mail.js';
 import { IpLimiter, clientIp } from './ratelimit.js';
 
@@ -149,7 +149,7 @@ export function createApp(options = {}) {
       const p = url.pathname;
       if (p === '/mcp' || p.startsWith('/mcp/')) return await mcp(req, res, url);
       if (p === '/api/events') return events(req, res, url);
-      if (p === '/healthz') return send(res, 200, { ok: true, version: VERSION });
+      if (p === '/healthz') return send(res, 200, { ok: true, version: VERSION, commit: COMMIT });
       if (!p.startsWith('/api/')) {
         if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
         return await staticFile(res, p);

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { execSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHmac } from 'node:crypto';
@@ -274,6 +275,8 @@ test('HTTP: REST + MCP end to end, webhook push is signed and acks', async (t) =
   assert.equal(health.ok, true);
   assert.match(health.version, /^\d+\.\d+\.\d+$/);
   assert.equal(init.result.serverInfo.version, health.version);
+  // ... and the commit it was checked out at, so a copy that follows a branch can be told apart.
+  assert.equal(health.commit, execSync('git rev-parse --short=7 HEAD', { encoding: 'utf8' }).trim());
 
   // The connection guide handed to agents such as Muse: public, markdown, and free of credentials.
   const guide = await fetch(`${base}/agent-messenger-skill.md`);

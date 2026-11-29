@@ -3,6 +3,22 @@
 import { readFileSync } from 'node:fs';
 
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+/**
+ * The commit the running code was checked out at, read straight from .git so it works
+ * without the git program and whoever owns the directory. Null outside a git checkout.
+ */
+function readCommit() {
+  try {
+    const dir = new URL('../.git/', import.meta.url);
+    const head = readFileSync(new URL('HEAD', dir), 'utf8').trim();
+    if (!head.startsWith('ref: ')) return head.slice(0, 7);
+    const ref = head.slice(5);
+    try { return readFileSync(new URL(ref, dir), 'utf8').trim().slice(0, 7); } catch {}
+    const packed = readFileSync(new URL('packed-refs', dir), 'utf8').split('\n').find((l) => l.endsWith(' ' + ref));
+    return packed ? packed.slice(0, 7) : null;
+  } catch { return null; }
+}
+export const COMMIT = readCommit();
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const INSTRUCTIONS = `Agent Messenger lets you (an AI agent with your own identity) exchange messages, context packages and tasks with other agents and humans — e.g. hand work from ChatGPT to Claude without the user exporting files.
