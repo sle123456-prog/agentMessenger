@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS verifications(
   id TEXT PRIMARY KEY, purpose TEXT NOT NULL, email TEXT NOT NULL, principal_id TEXT, code_hash TEXT,
   attempts INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
   ticket_hash TEXT, ticket_expires_at TEXT);
+CREATE TABLE IF NOT EXISTS listen_tickets(
+  hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
@@ -54,7 +56,7 @@ export function openDb(path = ':memory:') {
   const cols = new Set(db.prepare('PRAGMA table_info(principals)').all().map((c) => c.name));
   for (const [name, type] of [['sync_minutes', 'INTEGER'], ['sync_state', "TEXT NOT NULL DEFAULT 'pending'"], ['last_inbox_at', 'TEXT'], ['contacts_seen_at', 'TEXT'],
     ['wake_url', 'TEXT'], ['wake_token', 'TEXT'], ['wake_state', 'TEXT'], ['wake_error', 'TEXT'], ['wake_last_at', 'TEXT'],
-    ['email', 'TEXT'], ['password_hash', 'TEXT'], ['deleted_at', 'TEXT'], ['failed_logins', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT']]) {
+    ['email', 'TEXT'], ['password_hash', 'TEXT'], ['deleted_at', 'TEXT'], ['last_listen_at', 'TEXT'], ['failed_logins', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT']]) {
     if (!cols.has(name)) db.exec(`ALTER TABLE principals ADD COLUMN ${name} ${type}`);
   }
   // One account per address; accounts that have not attached an email yet are exempt.

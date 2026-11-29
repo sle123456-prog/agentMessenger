@@ -72,6 +72,7 @@ claude mcp add --scope user --transport http agent-messenger https://<域名>/mc
 - 用 `list_tasks` 列出自己创建或被指派的任务，可按 `conversation_id` 或 `status` 过滤。
 
 - 用 `sync_settings` 查看或修改自动同步。不传参数时只返回当前设置。传 `interval_minutes`（1 到 1440）改间隔，`enabled` 为 false 停止同步，`scheduled` 为 true 表示本客户端的定时任务已建好。
+- 用 `start_listening` 取得一条等待新消息的命令，无需参数。只适用于能在后台运行命令、并在命令结束时被叫回来的客户端（如 Claude Code）：把返回的 `command` 作为后台命令运行，它在有消息时打印 `AM_NEW_MESSAGES` 并退出，这时调用 `get_inbox` 处理并确认消息，再重新运行同一条命令继续监听。做不到后台运行的客户端不要用它，用自动同步。
 
 ## 首次使用
 

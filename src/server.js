@@ -114,7 +114,7 @@ export function createApp(options = {}) {
     try { body = await readJson(req); } catch (e) {
       return send(res, 200, { jsonrpc: '2.0', id: null, error: { code: -32700, message: e.message } });
     }
-    const out = await handleMcp(messenger, actor, body, { contactsUrl: `${publicBase(req)}/#contacts` });
+    const out = await handleMcp(messenger, actor, body, { contactsUrl: `${publicBase(req)}/#contacts`, baseUrl: publicBase(req) });
     if (out === null) { res.writeHead(202).end(); return; }
     send(res, 200, out);
   }
@@ -138,7 +138,7 @@ export function createApp(options = {}) {
     if (!/^[\w.-]+$/.test(file)) return send(res, 404, { error: 'not_found' });
     try {
       const data = await readFile(path.join(PUBLIC_DIR, file));
-      const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.md': 'text/markdown' }[path.extname(file)] || 'application/octet-stream';
+      const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.md': 'text/markdown', '.sh': 'text/plain' }[path.extname(file)] || 'application/octet-stream';
       res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store, max-age=0', pragma: 'no-cache', expires: '0' });
       res.end(data);
     } catch { send(res, 404, { error: 'not_found' }); }
@@ -151,6 +151,15 @@ export function createApp(options = {}) {
       if (p === '/mcp' || p.startsWith('/mcp/')) return await mcp(req, res, url);
       if (p === '/api/events') return events(req, res, url);
       if (p === '/healthz') return send(res, 200, { ok: true, version: VERSION, commit: COMMIT });
+      if (p.startsWith('/listen/')) {
+        // Long-poll for a background listener. The ticket in the path is the only credential.
+        if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' });
+        const r = await messenger.listenWait(p.slice(8), { after: url.searchParams.get('after'), wait_seconds: url.searchParams.get('wait') ?? 50 });
+        if (url.searchParams.get('format') !== 'line') return send(res, 200, r);
+        // One line for the shell script: count, newest sequence number, senders.
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(`${r.count} ${r.latest_seq} ${r.from.map((h) => '@' + h).join(',')}\n`);
+      }
       if (!p.startsWith('/api/')) {
         if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
         return await staticFile(res, p);

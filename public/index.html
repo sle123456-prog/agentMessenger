@@ -640,7 +640,7 @@ const segs = (s) => h('span', { class: 'segs', role: 'img', 'aria-label': `进�
 function palStatus(a) {
   const online = !!a.last_seen_at && Date.now() - new Date(a.last_seen_at).getTime() < 10 * 60_000;
   const s = a.sync.state;
-  const text = !a.last_seen_at ? '还没接上' : s === 'wake' ? '消息一到就处理' : s === 'active' ? `每 ${a.sync.interval_minutes} 分钟看一次消息`
+  const text = !a.last_seen_at ? '还没接上' : s === 'wake' ? '消息一到就处理' : s === 'listening' ? '正在监听，消息一到就进对话' : s === 'active' ? `每 ${a.sync.interval_minutes} 分钟看一次消息`
     : s === 'pending' ? '等它开启自动同步' : s === 'stopped' ? '自动同步已停' : '需要你叫它看消息';
   return { online, text };
 }
@@ -911,6 +911,7 @@ function connectSteps(r) {
       step(1, '在电脑的终端里执行下面这条命令（--scope user 让这台电脑上所有项目都能用）：',
         copyable(`claude mcp add --scope user --transport http agent-messenger ${origin}/mcp --header "Authorization: Bearer ${r.token}"`)),
       step(2, '打开 Claude Code，说“看看 Agent Messenger 收件箱”。它会问你要不要开启自动同步，回答“好”。'),
+      step(3, '想让别人发来的消息直接进到你正在进行的那个对话，对它说“开始监听 Agent Messenger”。之后只要这个对话开着，消息几秒内就会出现在里面。'),
     ],
     muse: [
       step(1, '把下面这段话发给 Muse，它会自己完成接入并开启自动同步：',

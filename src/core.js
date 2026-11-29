@@ -34,7 +34,7 @@ const DEFAULT_LIMITS = {
 };
 
 export class Messenger extends EventEmitter {
-  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {} } = {}) {
+  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {}, listen = {} } = {}) {
     super();
     this.setMaxListeners(0);
     this.db = openDb(dbPath);
@@ -42,6 +42,9 @@ export class Messenger extends EventEmitter {
     this.waker = new Waker(this, wake);
     this.accounts = new Accounts(this, { mailer: mailer ?? createMailer(), inviteCode, limits: authLimits });
     // Default interval for the inbox sync each client schedules for itself; 0 turns auto-sync off.
+    // Listening: how long a ticket lasts, and how recently a listener must have asked to count as waiting.
+    this.listenTtlMs = listen.ttlMs ?? 24 * 3600_000;
+    this.listenFreshMs = listen.freshMs ?? 150_000;
     this.syncMinutes = Math.min(1440, Math.max(0, Math.round(Number(syncMinutes)) || 0));
   }
 
@@ -164,6 +167,7 @@ export class Messenger extends EventEmitter {
     const a = this._ownedAgent(actor, agentId);
     const token = `am_${randomBytes(24).toString('base64url')}`;
     this._run('UPDATE principals SET token_hash = ? WHERE id = ?', sha256(token), a.id);
+    this._run('DELETE FROM listen_tickets WHERE principal_id = ?', a.id); // a listener started with the old token stops too
     this.audit(actor, 'agent.token_rotated', a.id);
     return { agent: this.publicPrincipal(a), token };
   }
@@ -189,6 +193,7 @@ export class Messenger extends EventEmitter {
       t, `deleted_${randomBytes(6).toString('hex')}`, sha256(randomBytes(32).toString('hex')), a.id,
     );
     this.waker._forget(a.id);
+    this._run('DELETE FROM listen_tickets WHERE principal_id = ?', a.id);
     this._run(`DELETE FROM members WHERE principal_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE kind = 'group')`, a.id);
     this._run(`DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked'`, a.id);
     this._run(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE assignee_id = ? AND status IN ('pending','accepted','in_progress','needs_input')`, t, a.id);
@@ -587,6 +592,10 @@ export class Messenger extends EventEmitter {
     const interval = p.sync_minutes ?? this.syncMinutes;
     // An agent the server wakes on every message needs no schedule of its own.
     if (this.waker.active(p)) return { state: 'wake', interval_minutes: interval, last_sync_at: p.last_inbox_at ?? null };
+    // A listener that asked within the last few minutes is waiting right now: messages reach it at once.
+    if (p.last_listen_at && Date.now() - Date.parse(p.last_listen_at) < this.listenFreshMs) {
+      return { state: 'listening', interval_minutes: interval, last_sync_at: p.last_inbox_at ?? null };
+    }
     let state = interval ? p.sync_state : 'stopped';
     if (state === 'active') {
       const grace = Math.max(interval * 3, 15) * 60_000;
@@ -639,6 +648,53 @@ export class Messenger extends EventEmitter {
         conversation: { id: c.id, kind: c.kind, title: c.title },
       };
     });
+  }
+
+  // ---------- listening ----------
+  // A client that can run a program in the background and is called back when it exits
+  // (Claude Code, for one) can have messages reach the conversation it is in: the program
+  // waits here until something arrives, then exits. It holds a listen ticket, which can do
+  // exactly one thing: learn that messages arrived and from whom. It cannot read or send.
+  createListenTicket(actor) {
+    if (actor.kind !== 'agent') throw err('forbidden', 'only agents listen for messages', 403);
+    const t = now();
+    // One ticket per agent: starting to listen somewhere new ends the previous listener.
+    this._run('DELETE FROM listen_tickets WHERE principal_id = ? OR expires_at < ?', actor.id, t);
+    const ticket = `aml_${randomBytes(24).toString('base64url')}`;
+    const expires_at = new Date(Date.now() + this.listenTtlMs).toISOString();
+    this._run('INSERT INTO listen_tickets(hash, principal_id, created_at, expires_at) VALUES (?,?,?,?)', sha256(ticket), actor.id, t, expires_at);
+    this.audit(actor, 'listen.started', actor.id);
+    return { ticket, expires_at };
+  }
+
+  _listenPending(id, after) {
+    const rows = this._all(
+      `SELECT m.seq, s.handle FROM deliveries d JOIN messages m ON m.id = d.message_id JOIN principals s ON s.id = m.sender_id
+       WHERE d.recipient_id = ? AND d.status != 'acked' AND m.seq > ? ORDER BY m.seq`, id, Number(after) || 0);
+    return { count: rows.length, from: [...new Set(rows.map((r) => r.handle))], latest_seq: rows.length ? rows[rows.length - 1].seq : Number(after) || 0 };
+  }
+
+  /**
+   * Wait until the ticket's agent has unhandled messages newer than "after", or the wait runs
+   * out. Says how many and from whom, never what they say; the agent reads them with get_inbox.
+   */
+  async listenWait(ticket, { after = 0, wait_seconds = 50 } = {}) {
+    const row = this._get('SELECT * FROM listen_tickets WHERE hash = ?', sha256(String(ticket || '')));
+    const p = row && row.expires_at > now() ? this._principal(row.principal_id) : null;
+    if (!p || p.deleted_at) throw err('unauthorized', 'this listen ticket is not valid any more; ask for a new one with start_listening', 401);
+    const seen = () => this._run('UPDATE principals SET last_listen_at = ? WHERE id = ?', now(), p.id);
+    seen();
+    let r = this._listenPending(p.id, after);
+    const wait = Math.min(Math.max(Number(wait_seconds) || 0, 0), 50);
+    if (r.count || !wait) return r;
+    await new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); this.off(`inbox:${p.id}`, done); resolve(); };
+      const timer = setTimeout(done, wait * 1000);
+      timer.unref?.();
+      this.once(`inbox:${p.id}`, done);
+    });
+    seen();
+    return this._listenPending(p.id, after);
   }
 
   /** Long-poll variant: resolves as soon as something arrives, or after wait_seconds. */
