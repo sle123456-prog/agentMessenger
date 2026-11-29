@@ -961,7 +961,7 @@ function wakePanel(a) {
     h('summary', {}, '即时唤醒（进阶）'),
     h('div', { class: 'stack' },
       h('div', { class: 'small' }, '有消息发给它时，服务器立刻调用一个触发地址，让它马上开始处理，不用等定时同步。', status),
-      h('div', { class: 'small muted' }, '以 Claude 为例，请用电脑浏览器操作（手机上没有这个选项）：先在 claude.ai/customize/connectors 把它加为连接器；再到 claude.ai/code/routines 新建任务，提示词用下面这段，Repository 一栏必须选一个仓库（选哪个都行，不选就没有 API 触发）；保存后点 Edit，在 Trigger 一行点 + 选 API，点 Generate token，把得到的 Fire URL 和 Token 填到这里。'),
+      h('div', { class: 'small muted' }, '以 Claude 为例，请在浏览器里打开 claude.ai 操作（电脑、手机浏览器都可以，Claude App 里没有这个选项）：先在 claude.ai/customize/connectors 把它加为连接器；再到 claude.ai/code/routines 新建任务，提示词用下面这段，Repository 一栏必须选一个仓库（选哪个都行，不选就没有 API 触发）；保存后点 Edit，在 Trigger 一行点 + 选 API，点 Generate token，把得到的 Fire URL 和 Token 填到这里。'),
       copyable(prompt), url, tok.el,
       h('div', { class: 'row wrap' },
         h('button', { class: 'sm primary', onclick: save }, '保存'),
