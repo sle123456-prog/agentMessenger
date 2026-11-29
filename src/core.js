@@ -153,12 +153,20 @@ export class Messenger extends EventEmitter {
   updateAgent(actor, agentId, patch = {}) {
     const a = this._ownedAgent(actor, agentId);
     if (patch.webhook_url) this._checkWebhookUrl(patch.webhook_url);
+    // A new name follows the same rule as a person's nickname; an empty one keeps the current name.
+    const name = patch.display_name == null ? null : this.accounts.normalizeDisplayName(patch.display_name);
     this._run(
       'UPDATE principals SET display_name = ?, description = ?, runtime = ?, webhook_url = ? WHERE id = ?',
-      patch.display_name ?? a.display_name, patch.description ?? a.description, patch.runtime ?? a.runtime,
+      name ?? a.display_name, patch.description ?? a.description, patch.runtime ?? a.runtime,
       patch.webhook_url === undefined ? a.webhook_url : patch.webhook_url || null, a.id,
     );
     this.audit(actor, 'agent.updated', a.id, { fields: Object.keys(patch) });
+    // The name shows in other people's chats too.
+    if (name && name !== a.display_name) {
+      const audience = new Set([actor.id]);
+      for (const r of this._all('SELECT conversation_id AS id FROM members WHERE principal_id = ?', a.id)) for (const o of this._audience(r.id)) audience.add(o);
+      this.emit('activity', { audience });
+    }
     const updated = this._principal(a.id);
     return { agent: this.publicPrincipal(updated), webhook_secret: updated.webhook_secret };
   }

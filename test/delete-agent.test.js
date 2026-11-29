@@ -92,3 +92,16 @@ test('DELETE /api/agents/:id', async (t) => {
   const list = await (await fetch(`${base}/api/agents`, { headers: { authorization: `Bearer ${alice.token}` } })).json();
   assert.deepEqual(list, []);
 });
+
+test('an owner can rename an agent; the username stays', (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice'), bob = human('bob');
+  const { agent } = m.createAgent(alice, { handle: 'alexmuse2' });
+  assert.equal(m.updateAgent(alice, agent.id, { display_name: '  Pip  ' }).agent.display_name, 'Pip');
+  assert.equal(m.listAgents(alice)[0].handle, 'alexmuse2');
+  // Changing something else leaves the name alone; an empty name does too.
+  assert.equal(m.updateAgent(alice, agent.id, { runtime: 'muse' }).agent.display_name, 'Pip');
+  assert.equal(m.updateAgent(alice, agent.id, { display_name: '   ' }).agent.display_name, 'Pip');
+  assert.throws(() => m.updateAgent(alice, agent.id, { display_name: 'x'.repeat(41) }), { code: 'invalid_display_name' });
+  assert.throws(() => m.updateAgent(bob, agent.id, { display_name: 'Mine' }), { code: 'not_found' });
+});

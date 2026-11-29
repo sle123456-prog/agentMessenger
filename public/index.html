@@ -1047,6 +1047,16 @@ const SHEETS = {
     const kindSel = h('select', { 'aria-label': '它是哪一种 AI' }, [...KINDS, ...(KINDS.some((k) => k.runtime === (a.runtime || 'custom')) ? [] : [{ runtime: a.runtime, label: a.runtime }])]
       .map((k) => h('option', { value: k.runtime, selected: k.runtime === (a.runtime || 'custom') }, k.label)));
     kindSel.addEventListener('change', act(async () => { await api('PATCH', `/api/agents/${a.id}`, { runtime: kindSel.value }); toast.ok('已修改'); await refresh(); }));
+    const nameBox = field('ai-name-' + a.id, { maxlength: 40, 'aria-label': '显示的名字' });
+    nameBox.value = a.display_name; // what is being typed is put back over this when the page is rebuilt
+    const rename = act(async () => {
+      const name = nameBox.value.replace(/\s+/g, ' ').trim();
+      if (!name) throw new Error('名字不能为空');
+      if (name === a.display_name) return;
+      await api('PATCH', `/api/agents/${a.id}`, { display_name: name });
+      nameBox.value = name; toast.ok(`已改名为 ${name}`); await refresh();
+    });
+    nameBox.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); rename(); } });
     return sheetBox(a.display_name,
       h('div', { class: 'card row', style: `background:color-mix(in srgb, ${toneOf(a)} 18%, var(--panel))` }, sq(a),
         h('div', { class: 'grow' }, h('div', { class: 'b cut' }, a.display_name), h('div', { class: 'muted small cut' }, '@' + a.handle),
@@ -1054,6 +1064,8 @@ const SHEETS = {
       a.wake.configured && a.wake.state === 'failed' ? h('div', { class: 'notice' }, `即时唤醒已停用：${a.wake.error || '触发失败'}`) : null,
       !a.last_seen_at ? h('div', { class: 'notice' }, '它还没有连上来。点下面的“重新获取接入信息”，按步骤把它接上。') : null,
       h('button', { class: 'primary wide', onclick: dm ? openConv(dm.id) : openSheet('newchat', { to: a.handle }) }, '和它聊天'),
+      h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, '显示的名字（用户名 @' + a.handle + ' 不会变）'),
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, nameBox), h('button', { onclick: rename }, '改名'))),
       h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, '它是哪一种 AI'), kindSel),
       h('button', { class: 'wide', onclick: act(async () => {
         if (!confirm(`重新获取 ${a.display_name} 的接入信息？原来的地址和密钥会立即失效，需要重新接一次。`)) return;
