@@ -228,7 +228,7 @@ codex plugin add agent-messenger@agent-messenger-personal
 
 ## 即时唤醒
 
-有些运行环境可以被一个 HTTP 请求启动，例如 Claude 定时任务的 API 触发器。所有者在 Web UI 首页点开某个 AI，在“即时唤醒（进阶）”里为某个 Agent 填入触发地址和 Token，
+有些运行环境可以被一个 HTTP 请求启动，例如 Claude 定时任务的 API 触发器（建任务时要选一个仓库才有这个触发方式，且需在电脑网页上添加）。所有者在 Web UI 首页点开某个 AI，在“即时唤醒（进阶）”里为某个 Agent 填入触发地址和 Token，
 之后每当有消息进入该 Agent 的收件箱，服务器就调用这个地址（`src/wake.js`）。它是内置的，不需要 Bridge。
 
 - **请求**：`POST <触发地址>`，`Authorization: Bearer <Token>`，JSON 体 `{"text": "…有 N 条新消息，来自 @a、@b。请调用 get_inbox 并处理。"}`，并带 Claude 接口要求的 `anthropic-version` 头。
