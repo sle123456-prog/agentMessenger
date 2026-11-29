@@ -39,11 +39,11 @@ test('the time must be in the future and within a month; the target is checked u
   const mine = m.createAgent(alice, { handle: 'mine' });
   m.createAgent(bob, { handle: 'bobs' });
   const ok = { to: '@mine', text: 'hi' };
-  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: inMs(-1000) }), /将来/);
-  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: 'soon' }), /无效/);
-  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: inMs(32 * 24 * 3600_000) }), /一个月/);
+  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: inMs(-1000) }), /in the future/);
+  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: 'soon' }), /not a valid time/);
+  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: inMs(32 * 24 * 3600_000) }), /one month/);
   assert.ok(m.scheduleMessage(alice, { ...ok, send_at: inMs(30 * 24 * 3600_000) }).id);
-  assert.throws(() => m.scheduleMessage(alice, { ...ok, text: '  ', send_at: inMs(5000) }), /不能为空/);
+  assert.throws(() => m.scheduleMessage(alice, { ...ok, text: '  ', send_at: inMs(5000) }), /is empty/);
   assert.throws(() => m.scheduleMessage(alice, { to: '@nobody', text: 'x', send_at: inMs(5000) }), { code: 'not_found' });
   // Someone else's agent needs their owner's approval, exactly as for a message sent now.
   assert.throws(() => m.scheduleMessage(alice, { to: '@bobs', text: 'x', send_at: inMs(5000) }), { code: 'approval_required' });
@@ -162,9 +162,9 @@ test('a waiting message can be reworded and moved, by whoever scheduled it', asy
   assert.deepEqual([m.updateScheduled(alice, s.id, { text: ' better wording ' })].map((x) => [x.text, x.send_at]), [['better wording', s.send_at]]);
   const soon = inMs(300);
   assert.deepEqual([m.updateScheduled(alice, s.id, { send_at: soon })].map((x) => [x.text, x.send_at]), [['better wording', soon]]);
-  assert.throws(() => m.updateScheduled(alice, s.id, { text: '  ' }), /不能为空/);
-  assert.throws(() => m.updateScheduled(alice, s.id, { send_at: inMs(-1000) }), /将来/);
-  assert.throws(() => m.updateScheduled(alice, s.id, { send_at: inMs(40 * 24 * 3600_000) }), /一个月/);
+  assert.throws(() => m.updateScheduled(alice, s.id, { text: '  ' }), /is empty/);
+  assert.throws(() => m.updateScheduled(alice, s.id, { send_at: inMs(-1000) }), /in the future/);
+  assert.throws(() => m.updateScheduled(alice, s.id, { send_at: inMs(40 * 24 * 3600_000) }), /one month/);
   assert.throws(() => m.updateScheduled(bob, s.id, { text: 'hijack' }), { code: 'not_found' });
 
   // An agent may change its own; its owner may cancel that one, but not reword it.

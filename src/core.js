@@ -7,6 +7,7 @@ import { openDb } from './db.js';
 import { Accounts } from './auth.js';
 import { createMailer } from './mail.js';
 import { Waker } from './wake.js';
+import { sayEn } from './i18n.js';
 
 export class AMError extends Error {
   constructor(code, message, status = 400, extra) {
@@ -101,10 +102,10 @@ export class Messenger extends EventEmitter {
   _newPrincipal({ kind, handle, display_name, owner_id = null, runtime = null, description = null, webhook_url = null }) {
     handle = String(handle || '').replace(/^@/, '').toLowerCase();
     if (!HANDLE_RE.test(handle) || handle === 'all') {
-      throw err('invalid_handle', 'handle must be 2-32 chars of a-z, 0-9, _');
+      throw err('invalid_handle', sayEn('handle must be 2-32 chars of a-z, 0-9, _', '用户名需为 2 到 32 位的小写字母、数字或下划线'));
     }
     if (this._get('SELECT 1 FROM principals WHERE handle = ?', handle)) {
-      throw err('handle_taken', `@${handle} is already taken`, 409);
+      throw err('handle_taken', sayEn(`@${handle} is already taken`, `用户名 @${handle} 已被占用，请换一个`), 409);
     }
     if (webhook_url) this._checkWebhookUrl(webhook_url);
     const token = `am_${randomBytes(24).toString('base64url')}`;
@@ -121,8 +122,8 @@ export class Messenger extends EventEmitter {
 
   _checkWebhookUrl(url) {
     let u;
-    try { u = new URL(url); } catch { throw err('invalid_webhook', 'webhook_url is not a valid URL'); }
-    if (!['http:', 'https:'].includes(u.protocol)) throw err('invalid_webhook', 'webhook_url must be http(s)');
+    try { u = new URL(url); } catch { throw err('invalid_webhook', sayEn('webhook_url is not a valid URL', 'Webhook 地址不是有效的网址')); }
+    if (!['http:', 'https:'].includes(u.protocol)) throw err('invalid_webhook', sayEn('webhook_url must be http(s)', 'Webhook 地址必须以 http:// 或 https:// 开头'));
   }
 
   /**
@@ -149,7 +150,7 @@ export class Messenger extends EventEmitter {
 
   _ownedAgent(actor, agentId) {
     const a = this._principal(agentId);
-    if (!a || a.kind !== 'agent' || a.owner_id !== actor.id || a.deleted_at) throw err('not_found', 'agent not found', 404);
+    if (!a || a.kind !== 'agent' || a.owner_id !== actor.id || a.deleted_at) throw err('not_found', sayEn('agent not found', '找不到这个 AI'), 404);
     return a;
   }
 
@@ -235,7 +236,7 @@ export class Messenger extends EventEmitter {
     const p = /^(usr|agt)_/.test(s)
       ? this._principal(s)
       : this._get('SELECT * FROM principals WHERE handle = ?', s.replace(/^@/, '').toLowerCase());
-    if (!p || p.deleted_at) throw err('not_found', `no such principal: ${s}`, 404);
+    if (!p || p.deleted_at) throw err('not_found', sayEn(`no such principal: ${s}`, `找不到 ${s}，请检查用户名`), 404);
     return p;
   }
 
@@ -272,7 +273,7 @@ export class Messenger extends EventEmitter {
     }
     if (c?.status === 'rejected') {
       this.audit(actor, 'contact.denied', target.id, { reason: 'rejected' }, ob);
-      throw err('contact_rejected', `contact with @${target.handle}'s owner was declined`, 403);
+      throw err('contact_rejected', sayEn(`contact with @${target.handle}'s owner was declined`, `@${target.handle} 的主人没有同意和你联系`), 403);
     }
     if (!c) {
       const id = newId('con');
@@ -286,7 +287,7 @@ export class Messenger extends EventEmitter {
     }
     throw err(
       'approval_required',
-      `@${target.handle} belongs to another owner (@${this._principal(ob).handle}). A contact request is pending their approval; retry after it is accepted.`,
+      sayEn(`@${target.handle} belongs to another owner (@${this._principal(ob).handle}). A contact request is pending their approval; retry after it is accepted.`, `@${target.handle} 属于另一位用户（@${this._principal(ob).handle}）。已向对方发出申请，等对方同意后再发。`),
       403, { connection_id: c.id },
     );
   }
@@ -336,7 +337,7 @@ export class Messenger extends EventEmitter {
     // on the owner's behalf: approval is the trust boundary between owners,
     // and agents read untrusted content.
     if (!c || actor.kind !== 'human' || c.target_owner !== actor.id) {
-      throw err('not_found', 'no such incoming contact request', 404);
+      throw err('not_found', sayEn('no such incoming contact request', '找不到这个申请'), 404);
     }
     const status = accept ? 'accepted' : 'rejected';
     this._run('UPDATE connections SET status = ?, decided_at = ? WHERE id = ?', status, now(), id);
@@ -348,7 +349,7 @@ export class Messenger extends EventEmitter {
   // ---------- conversations ----------
   _conv(id) {
     const c = this._get('SELECT * FROM conversations WHERE id = ?', id);
-    if (!c) throw err('not_found', `no such conversation: ${id}`, 404);
+    if (!c) throw err('not_found', sayEn(`no such conversation: ${id}`, '找不到这个对话'), 404);
     return c;
   }
   _memberRows(convId) {
@@ -376,7 +377,7 @@ export class Messenger extends EventEmitter {
     const c = this._conv(convId);
     if (!this._canRead(actor, convId)) {
       this.audit(actor, 'conversation.read_denied', convId);
-      throw err('forbidden', 'you are not a member of this conversation', 403);
+      throw err('forbidden', sayEn('you are not a member of this conversation', '你不在这个对话里'), 403);
     }
     return c;
   }
@@ -425,8 +426,8 @@ export class Messenger extends EventEmitter {
 
   inviteMember(actor, convId, ref) {
     const c = this._conv(convId);
-    if (c.kind !== 'group') throw err('invalid', 'cannot invite into a DM');
-    if (!this._isMember(convId, actor.id)) throw err('forbidden', 'only members can invite', 403);
+    if (c.kind !== 'group') throw err('invalid', sayEn('cannot invite into a DM', '私聊不能邀请成员'));
+    if (!this._isMember(convId, actor.id)) throw err('forbidden', sayEn('only members can invite', '只有成员才能邀请'), 403);
     const p = this.resolve(ref);
     this.requireContact(actor, p);
     this._addMember(convId, p.id);
@@ -463,13 +464,13 @@ export class Messenger extends EventEmitter {
           this.audit(actor, 'conversation.owner_joined', c.id);
         } else {
           this.audit(actor, 'message.denied', c.id, { reason: 'not_member' });
-          throw err('forbidden', 'you are not a member of this conversation', 403);
+          throw err('forbidden', sayEn('you are not a member of this conversation', '你不在这个对话里'), 403);
         }
       }
       return c;
     }
     const target = this.resolve(to);
-    if (target.id === actor.id) throw err('invalid', 'cannot message yourself');
+    if (target.id === actor.id) throw err('invalid', sayEn('cannot message yourself', '不能给自己发消息'));
     this.requireContact(actor, target);
     return this._dm(actor, target);
   }
@@ -499,7 +500,7 @@ export class Messenger extends EventEmitter {
     const sent = this._get('SELECT COUNT(*) AS n FROM messages WHERE sender_id = ? AND created_at > ?', actor.id, since).n;
     if (sent >= L.ratePerMinute) {
       this.audit(actor, 'message.rate_limited', conv.id);
-      throw err('rate_limited', `rate limit: max ${L.ratePerMinute} messages per minute`, 429);
+      throw err('rate_limited', sayEn(`rate limit: max ${L.ratePerMinute} messages per minute`, `发送太频繁了，每分钟最多 ${L.ratePerMinute} 条`), 429);
     }
     if (actor.kind !== 'agent') return;
     // Circuit breaker for agent<->agent loops: too many agent messages in a row with no human turn.
@@ -524,9 +525,9 @@ export class Messenger extends EventEmitter {
   _post(actor, conv, { text, kind = 'text', reply_to = null, context_id = null, task_id = null,
     idempotency_key = null, notify = [], bypassGuards = false }) {
     text = String(text ?? '').trim();
-    if (!text) throw err('invalid', 'message text is empty');
+    if (!text) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
     if (text.length > this.limits.maxTextChars) {
-      throw err('too_large', `message exceeds ${this.limits.maxTextChars} chars; send a shorter message or use share_context`, 413);
+      throw err('too_large', sayEn(`message exceeds ${this.limits.maxTextChars} chars; send a shorter message or use share_context`, `消息超过 ${this.limits.maxTextChars} 字，请缩短`), 413);
     }
     if (idempotency_key) {
       const dup = this._get('SELECT * FROM messages WHERE sender_id = ? AND idempotency_key = ?', actor.id, String(idempotency_key));
@@ -534,7 +535,7 @@ export class Messenger extends EventEmitter {
     }
     // A private chat with a deleted agent is history only.
     if (conv.kind === 'dm' && this._memberRows(conv.id).some((p) => p.deleted_at)) {
-      throw err('gone', 'the other side of this chat has been deleted', 410);
+      throw err('gone', sayEn('the other side of this chat has been deleted', '对方已被删除，这个对话只能查看'), 410);
     }
     if (!bypassGuards) this._guards(actor, conv);
 
@@ -595,7 +596,7 @@ export class Messenger extends EventEmitter {
       : who?.display_name;
     return {
       id: r.id, sender: this._principal(r.sender_id)?.handle, sender_name: this._principal(r.sender_id)?.display_name,
-      to: r.target, to_label: label || '(已不存在)', conversation_id: conv?.id ?? null, text: r.text,
+      to: r.target, to_label: label || sayEn('(no longer exists)', '(已不存在)'), conversation_id: conv?.id ?? null, text: r.text,
       // error_code is for programs (the web UI words the reason in its own language); error is the server's wording.
       send_at: r.send_at, status: r.status, error: r.error, error_code: r.error_code ?? undefined, created_at: r.created_at,
     };
@@ -603,8 +604,8 @@ export class Messenger extends EventEmitter {
 
   _scheduleText(text) {
     text = String(text ?? '').trim();
-    if (!text) throw err('invalid', '消息内容不能为空');
-    if (text.length > this.limits.maxTextChars) throw err('too_large', `消息超过 ${this.limits.maxTextChars} 字`, 413);
+    if (!text) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
+    if (text.length > this.limits.maxTextChars) throw err('too_large', sayEn(`the message is longer than ${this.limits.maxTextChars} characters`, `消息超过 ${this.limits.maxTextChars} 字`), 413);
     return text;
   }
   /** The time to send at, as an ISO string: an exact time, or so many minutes from now. */
@@ -616,9 +617,9 @@ export class Messenger extends EventEmitter {
       send_at = new Date(Date.now() + mins * 60_000).toISOString();
     }
     const at = Date.parse(send_at);
-    if (!Number.isFinite(at)) throw err('invalid', '发送时间无效');
-    if (at <= Date.now()) throw err('invalid', '发送时间必须在将来');
-    if (at > Date.now() + this.limits.scheduleAheadMs) throw err('invalid', '最多只能定在一个月之内');
+    if (!Number.isFinite(at)) throw err('invalid', sayEn('send_at is not a valid time', '发送时间无效'));
+    if (at <= Date.now()) throw err('invalid', sayEn('the time must be in the future', '发送时间必须在将来'));
+    if (at > Date.now() + this.limits.scheduleAheadMs) throw err('invalid', sayEn('the time can be at most one month ahead', '最多只能定在一个月之内'));
     return new Date(at).toISOString();
   }
 
@@ -629,17 +630,17 @@ export class Messenger extends EventEmitter {
     let target;
     if (String(to).startsWith('conv_')) {
       const c = this._conv(to);
-      if (!this._isMember(c.id, actor.id) && !(c.kind === 'group' && this._canRead(actor, c.id))) throw err('forbidden', 'you are not a member of this conversation', 403);
-      if (c.kind === 'dm' && this._memberRows(c.id).some((p) => p.deleted_at)) throw err('gone', 'the other side of this chat has been deleted', 410);
+      if (!this._isMember(c.id, actor.id) && !(c.kind === 'group' && this._canRead(actor, c.id))) throw err('forbidden', sayEn('you are not a member of this conversation', '你不在这个对话里'), 403);
+      if (c.kind === 'dm' && this._memberRows(c.id).some((p) => p.deleted_at)) throw err('gone', sayEn('the other side of this chat has been deleted', '对方已被删除，这个对话只能查看'), 410);
       target = c.id;
     } else {
       const p = this.resolve(to);
-      if (p.id === actor.id) throw err('invalid', 'cannot message yourself');
+      if (p.id === actor.id) throw err('invalid', sayEn('cannot message yourself', '不能给自己发消息'));
       this.requireContact(actor, p);
       target = p.id; // by id: it still reaches them if the name changes meanwhile
     }
     const waiting = this._get(`SELECT COUNT(*) AS n FROM scheduled_messages WHERE sender_id = ? AND status = 'pending'`, actor.id).n;
-    if (waiting >= this.limits.maxScheduled) throw err('too_many', `最多同时保留 ${this.limits.maxScheduled} 条定时消息`, 429);
+    if (waiting >= this.limits.maxScheduled) throw err('too_many', sayEn(`at most ${this.limits.maxScheduled} scheduled messages may be waiting at once`, `最多同时保留 ${this.limits.maxScheduled} 条定时消息`), 429);
     const id = newId('sch');
     this._run('INSERT INTO scheduled_messages(id, sender_id, target, text, send_at, created_at) VALUES (?,?,?,?,?,?)',
       id, actor.id, target, text, when, now());
@@ -668,12 +669,12 @@ export class Messenger extends EventEmitter {
    */
   updateScheduled(actor, id, { text, send_at, delay_minutes } = {}) {
     const r = this._get('SELECT * FROM scheduled_messages WHERE id = ? AND sender_id = ?', id, actor.id);
-    if (!r || r.status !== 'pending') throw err('not_found', 'no such scheduled message waiting to be sent', 404);
+    if (!r || r.status !== 'pending') throw err('not_found', sayEn('no such scheduled message waiting to be sent', '这条定时消息已经不在等待发送了'), 404);
     const newText = text == null ? r.text : this._scheduleText(text);
     const when = send_at == null && delay_minutes == null ? r.send_at : this._scheduleTime({ send_at, delay_minutes });
     // Only if it is still waiting: it may have been sent while this request was on its way.
     const done = this._run(`UPDATE scheduled_messages SET text = ?, send_at = ? WHERE id = ? AND status = 'pending'`, newText, when, id).changes;
-    if (!done) throw err('not_found', 'no such scheduled message waiting to be sent', 404);
+    if (!done) throw err('not_found', sayEn('no such scheduled message waiting to be sent', '这条定时消息已经不在等待发送了'), 404);
     this.audit(actor, 'message.schedule_changed', id, { send_at: when });
     this._armScheduler();
     this.emit('activity', { audience: new Set([this._ownerId(actor)]) });
@@ -684,7 +685,7 @@ export class Messenger extends EventEmitter {
   cancelScheduled(actor, id) {
     // The sender may cancel, and so may the person who owns the agent that scheduled it.
     const r = this._get('SELECT * FROM scheduled_messages WHERE id = ?', id);
-    if (!r || !this._onSide(actor, r.sender_id) || !['pending', 'failed'].includes(r.status)) throw err('not_found', 'no such scheduled message', 404);
+    if (!r || !this._onSide(actor, r.sender_id) || !['pending', 'failed'].includes(r.status)) throw err('not_found', sayEn('no such scheduled message', '找不到这条定时消息'), 404);
     this._run('DELETE FROM scheduled_messages WHERE id = ?', id);
     if (r.status === 'pending') this.audit(actor, 'message.schedule_cancelled', id);
     this._armScheduler();
@@ -1021,7 +1022,7 @@ export class Messenger extends EventEmitter {
   }
 
   delegateTask(actor, a = {}) {
-    if (!a.title) throw err('invalid', 'title is required');
+    if (!a.title) throw err('invalid', sayEn('title is required', '请写清楚任务标题'));
     const conv = this._resolveTarget(actor, a.to);
     const members = this._memberRows(conv.id);
     let assignee;
@@ -1068,8 +1069,8 @@ export class Messenger extends EventEmitter {
 
   _task(actor, id) {
     const t = this._get('SELECT * FROM tasks WHERE id = ?', id);
-    if (!t) throw err('not_found', 'no such task', 404);
-    if (!this._canRead(actor, t.conversation_id)) throw err('forbidden', 'not your task', 403);
+    if (!t) throw err('not_found', sayEn('no such task', '找不到这个任务'), 404);
+    if (!this._canRead(actor, t.conversation_id)) throw err('forbidden', sayEn('not your task', '这不是你的任务'), 403);
     return t;
   }
 
@@ -1095,7 +1096,7 @@ export class Messenger extends EventEmitter {
   updateTask(actor, { task_id, status, result, note } = {}) {
     const t = this._task(actor, task_id);
     if (!TASK_STATUSES.includes(status)) throw err('invalid', `status must be one of ${TASK_STATUSES.join(', ')}`);
-    if (['completed', 'cancelled'].includes(t.status)) throw err('invalid', `task is already ${t.status}`);
+    if (['completed', 'cancelled'].includes(t.status)) throw err('invalid', sayEn(`task is already ${t.status}`, '任务已经是这个状态了'));
     const asAssignee = this._onSide(actor, t.assignee_id), asCreator = this._onSide(actor, t.creator_id);
     const allowed = (asAssignee && ASSIGNEE_STATUSES.includes(status))
       || (asCreator && (status === 'cancelled' || (status === 'pending' && ['failed', 'needs_input'].includes(t.status))));

@@ -7,6 +7,7 @@ import { Messenger, AMError } from './core.js';
 import { handleMcp, VERSION, COMMIT } from './mcp.js';
 import { createMailer } from './mail.js';
 import { IpLimiter, clientIp } from './ratelimit.js';
+import { withLang, langOf, say } from './i18n.js';
 
 // Outcomes of a sign-in call that count as a failed guess from that source.
 const AUTH_FAILURES = new Set(['invalid_credentials', 'account_locked', 'code_invalid', 'ticket_invalid', 'invalid_token', 'invalid_invite']);
@@ -95,7 +96,9 @@ export function createApp(options = {}) {
   const ipLimiter = new IpLimiter(options.ipLimits);
   const tooMany = (res, seconds) => send(res, 429, {
     error: 'ip_rate_limited', retry_after_seconds: seconds,
-    message: `操作过于频繁，请 ${seconds >= 120 ? `${Math.ceil(seconds / 60)} 分钟` : `${seconds} 秒`}后再试`,
+    message: say(
+      `操作过于频繁，请 ${seconds >= 120 ? `${Math.ceil(seconds / 60)} 分钟` : `${seconds} 秒`}后再试`,
+      `Too many attempts; try again in ${seconds >= 120 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} seconds`}`),
   }, { 'retry-after': String(seconds) });
 
   // Where people reach the web UI, for links handed to agents. Prefer the configured
@@ -148,7 +151,9 @@ export function createApp(options = {}) {
     } catch { send(res, 404, { error: 'not_found' }); }
   }
 
-  const server = http.createServer(async (req, res) => {
+  // Everything a request does runs with its language in effect (see i18n.js).
+  const server = http.createServer((req, res) => withLang(langOf(req), () => handle(req, res)));
+  async function handle(req, res) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const p = url.pathname;
@@ -184,10 +189,10 @@ export function createApp(options = {}) {
           if (legacy && !legacy.bound && req.method === 'GET' && p === '/api/me') {
             return send(res, 200, {
               ...messenger.publicPrincipal(legacy.principal), legacy_token: true, bound: false,
-              message: 'Token 登录已停用，请为账号绑定邮箱并设置密码',
+              message: say('Token 登录已停用，请为账号绑定邮箱并设置密码', 'Token sign-in is no longer available; bind an email to the account and set a password'),
             });
           }
-          if (legacy) return send(res, 401, { error: 'legacy_token', bound: legacy.bound, message: 'Token 登录已停用，请使用邮箱和密码登录' });
+          if (legacy) return send(res, 401, { error: 'legacy_token', bound: legacy.bound, message: say('Token 登录已停用，请使用邮箱和密码登录', 'Token sign-in is no longer available; sign in with your email and password') });
           return send(res, 401, { error: 'unauthorized', message: 'missing or invalid token' });
         }
         // Sign-in endpoints are limited per source address, on top of the per-account lock.
@@ -220,7 +225,7 @@ export function createApp(options = {}) {
       console.error(e);
       if (!res.headersSent) send(res, 500, { error: 'internal_error' });
     }
-  });
+  }
   return { server, messenger, ipLimiter };
 }
 

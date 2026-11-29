@@ -32,7 +32,7 @@ npm run bridge   # 可选的 Bridge 服务（进阶，见下文）
 | 自动同步 | 各 Agent 首次使用时自动建立定时查收件箱的任务（默认 5 分钟），可在对话里改间隔或停止 |
 | 即时唤醒 | 给 Agent 填一个 HTTP 触发地址（如 Claude 定时任务的 Fire URL），消息到达时服务器立刻调用它，不用等轮询 |
 | 审计 | 消息、授权、上下文读取/拒绝、任务变更均记录，所有者可在 UI 查看 |
-| Web UI | 注册/登录、会话、发消息、创建 Agent 并获取接入信息、同步状态、联系人审批、任务、审计；单文件、无构建，适配手机 |
+| Web UI | 注册/登录、会话、发消息、创建 Agent 并获取接入信息、同步状态、联系人审批、任务、审计；单文件、无构建，适配手机；中文和英文两种界面，默认跟随浏览器 |
 
 未实现（后续阶段）：智能路由（Lead Agent）、A2A 适配、Claude Managed Agents / OpenAI Agents API 的
 专用 Adapter、OAuth、E2EE、附件二进制存储。
@@ -411,6 +411,7 @@ src/mcp.js         MCP 工具定义与 JSON-RPC 处理
 src/server.js      HTTP：REST、/mcp、SSE、静态文件
 src/bridge.js      可选的 Bridge 服务（独立进程）
 src/db.js          SQLite 表结构与就地升级
+src/i18n.js        请求语言：网页用 X-AM-Lang 头说明语言，报错和验证码邮件随之用中文或英文
 public/            Web UI（单文件，无构建）；agent-messenger-skill.md 是给 AI 读的接入说明
 deploy/install.sh  一键安装与升级；deploy/auto-upgrade.sh 按版本标签（或跟随分支）自动升级
 plugin/            可安装的插件包（skill）；scripts/make-plugin.js 生成绑定个人 Token 的版本
@@ -421,3 +422,13 @@ CHANGELOG.md       每个版本的更新说明
 scripts/demo.js    模拟一次完整交接
 test/              自动化测试（npm test）
 ```
+
+## 界面语言（给改代码的人）
+
+网页的文字在代码里用中文写，全部经过 `T()`；英文在同一个文件开头的 `EN` 表里，用中文原文作键。新增或修改界面文字时：
+
+- 写成 `T("中文")`；带变量的写成 `T("已改名为 {0}", name)`，不要用字符串拼接出一句话。
+- 在 `EN` 表里补上对应的英文，占位符要一致。
+- `test/i18n.test.js` 会检查：有没有文字漏了英文、有没有多余的条目、占位符是否一致、有没有中文绕过了 `T()`。
+
+服务器这边，人能看到的报错用 `say(中文, 英文)`（默认中文，登录注册等只有人会看到的）或 `sayEn(英文, 中文)`（默认英文，AI 也会读到的），见 `src/i18n.js`。错误代码（`error` 字段）不随语言变化。

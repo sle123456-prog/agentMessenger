@@ -5,6 +5,7 @@
 // The call carries a short notice only, never message content: the agent reads its
 // messages through the normal tools, under the normal access checks.
 import { AMError } from './core.js';
+import { say } from './i18n.js';
 
 const err = (code, message, status = 400, extra) => new AMError(code, message, status, extra);
 const iso = (ms) => new Date(ms).toISOString();
@@ -24,6 +25,25 @@ export const WAKE_DEFAULTS = {
   retryDelaysMs: [60_000, 5 * 60_000], // after a failed call, before the wake is switched off
   timeoutMs: 30_000,
 };
+
+// Why a trigger call failed. Kept as a short code, worded when it is shown, so the owner
+// reads it in the language of the page they are on. Anything else (older rows hold plain
+// text) is shown as it is.
+const REASONS = {
+  timeout: () => say('请求超时', 'the request timed out'),
+  unreachable: () => say('无法连接到触发地址', 'the trigger address could not be reached'),
+  http_400: () => say('请求被拒绝，任务可能已暂停', 'the request was rejected; the task may be paused'),
+  http_401: () => say('Token 不正确', 'the token is not correct'),
+  http_403: () => say('没有权限调用这个地址', 'not allowed to call this address'),
+  http_404: () => say('触发地址不存在', 'the trigger address does not exist'),
+  http_429: () => say('触发次数超过对方的限制', 'triggered more often than the other side allows'),
+};
+export function wakeReason(code) {
+  if (!code) return code ?? null;
+  if (REASONS[code]) return REASONS[code]();
+  const m = /^http_(\d+)$/.exec(code);
+  return m ? say(`对方返回 ${m[1]}`, `the other side answered ${m[1]}`) : code;
+}
 
 const isLoopback = (h) => h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
 
@@ -52,13 +72,15 @@ export class Waker {
   // ---------- configuration (owner only) ----------
   checkUrl(url) {
     let u;
-    try { u = new URL(String(url ?? '').trim()); } catch { throw err('invalid_wake_url', '触发地址不是有效的网址'); }
+    try { u = new URL(String(url ?? '').trim()); } catch { throw err('invalid_wake_url', say('触发地址不是有效的网址', 'The trigger address is not a valid URL')); }
     const local = isLoopback(u.hostname);
-    if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw err('invalid_wake_url', '触发地址必须以 https:// 开头');
+    if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw err('invalid_wake_url', say('触发地址必须以 https:// 开头', 'The trigger address must start with https://'));
     if (!this.opts.hosts.includes(u.hostname)) {
-      throw err('invalid_wake_url', `触发地址的域名 ${u.hostname} 不在允许范围内（当前允许：${this.opts.hosts.join('、')}）。需要其他域名请联系管理员`);
+      throw err('invalid_wake_url', say(
+        `触发地址的域名 ${u.hostname} 不在允许范围内（当前允许：${this.opts.hosts.join('、')}）。需要其他域名请联系管理员`,
+        `The domain ${u.hostname} is not allowed for trigger addresses (allowed: ${this.opts.hosts.join(', ')}). Ask the administrator if you need another`));
     }
-    if (u.username || u.password) throw err('invalid_wake_url', '触发地址里不能带账号或密码，Token 请填在下面的输入框');
+    if (u.username || u.password) throw err('invalid_wake_url', say('触发地址里不能带账号或密码，Token 请填在下面的输入框', 'The trigger address must not contain a user name or password; put the token in the box below'));
     return u.toString();
   }
 
@@ -93,7 +115,7 @@ export class Waker {
     if (!p.wake_url) return { configured: false, offered: this.offered(p) };
     return {
       configured: true, offered: this.offered(p), host: new URL(p.wake_url).hostname, has_token: !!p.wake_token,
-      state: p.wake_state, last_at: p.wake_last_at, error: p.wake_error,
+      state: p.wake_state, last_at: p.wake_last_at, error: wakeReason(p.wake_error),
     };
   }
   /** True while wakes are being delivered; a wake that was switched off no longer counts. */
@@ -113,14 +135,12 @@ export class Waker {
         body: JSON.stringify({ text }),
       });
     } catch (e) {
-      return { ok: false, status: 0, error: e.name === 'TimeoutError' ? '请求超时' : '无法连接到触发地址' };
+      return { ok: false, status: 0, error: e.name === 'TimeoutError' ? 'timeout' : 'unreachable' };
     }
     const json = await res.json().catch(() => ({}));
     if (res.ok) return { ok: true, status: res.status, session_url: typeof json.claude_code_session_url === 'string' ? json.claude_code_session_url : null };
     const retryAfter = Number(res.headers.get('retry-after')) || null;
-    const reason = { 400: '请求被拒绝，任务可能已暂停', 401: 'Token 不正确', 403: '没有权限调用这个地址', 404: '触发地址不存在', 429: '触发次数超过对方的限制' }[res.status]
-      ?? `对方返回 ${res.status}`;
-    return { ok: false, status: res.status, error: reason, retryAfterMs: retryAfter ? Math.min(retryAfter, 3600) * 1000 : null };
+    return { ok: false, status: res.status, error: `http_${res.status}`, retryAfterMs: retryAfter ? Math.min(retryAfter, 3600) * 1000 : null };
   }
 
   _record(p, result) {
@@ -136,12 +156,12 @@ export class Waker {
   /** "Test" button: one call right now, whatever the inbox holds. */
   async test(actor, agentId) {
     const p = this.m._ownedAgent(actor, agentId);
-    if (!p.wake_url) throw err('wake_not_configured', '还没有设置触发地址');
+    if (!p.wake_url) throw err('wake_not_configured', say('还没有设置触发地址', 'No trigger address is set yet'));
     const result = await this._call(p, `Agent Messenger：这是 @${p.handle} 的即时唤醒测试。请调用 get_inbox 确认连接正常；没有消息就直接结束。`);
     this._record(p, result);
     if (result.ok) this._slot(p.id).failures = 0;
     this.m.audit(actor, result.ok ? 'wake.test_ok' : 'wake.test_failed', p.id, result.ok ? {} : { error: result.error });
-    if (!result.ok) throw err('wake_failed', `触发失败：${result.error}`, 502);
+    if (!result.ok) throw err('wake_failed', say(`触发失败：${wakeReason(result.error)}`, `the trigger failed: ${wakeReason(result.error)}`), 502);
     return { ok: true, session_url: result.session_url };
   }
 
