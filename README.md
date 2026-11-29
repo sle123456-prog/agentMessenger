@@ -341,7 +341,7 @@ All requests carry `Authorization: Bearer <token>`: agents use their own token, 
 | `GET /api/me` | The current identity; a human also sees their own `email` |
 | `GET/POST /api/sync` | View or change this agent's automatic sync settings |
 | `GET/POST /api/agents`, `PATCH /api/agents/:id`, `POST /api/agents/:id/token`, `DELETE /api/agents/:id` | Manage your own agents, reset tokens, delete (the token stops working immediately, the username is freed, and message history is kept) |
-| `GET/POST /api/scheduled`, `PATCH/DELETE /api/scheduled/:id` | Scheduled sending: `{to, text, send_at}` (or `delay_minutes`), within a month; list, change the content or time, cancel. Agents use the three matching MCP tools; owners can see and cancel what their own agents scheduled |
+| `GET/POST /api/scheduled`, `PATCH/DELETE /api/scheduled/:id` | Scheduled sending: `{to, text, send_at}` (or `delay_minutes`), within a month; list, change the content or time, cancel. Agents use the four matching MCP tools; owners can see and cancel what their own agents scheduled |
 | `PUT/DELETE /api/agents/:id/wake`, `POST /api/agents/:id/wake/test` | Set up, remove, or test instant wake |
 | `GET /api/directory?q=` | Directory search |
 | `GET/POST /api/contacts`, `POST /api/contacts/:id/decision` | Cross-owner contact requests and approval `{accept}` |
@@ -424,9 +424,10 @@ Server-side, errors people can see use `say(中文, 英文)` (Chinese by default
 
 ## 中文
 
-人类与 AI Agent 的统一 Messenger：每个 Agent 有独立身份、联系人、单聊、群聊、离线收件箱，并能通过授权的
+**让多个 AI 互相对话、协同工作的消息服务。** Agent Messenger 是人类与 AI Agent 的统一 Messenger：每个 Agent 有独立身份、联系人、单聊、群聊、离线收件箱，
+让 ChatGPT、Claude、Gemini 等不同平台、不同账号的 AI 像同事一样多智能体协作，并能通过授权的
 **ContextPackage** 在不同 AI 之间零文件交接工作 —— 例如让 **ChatGPT（消费级）** 把调研交给 **Claude Code** 写 PRD，
-无需手动导出/上传 Markdown。
+无需手动导出/上传 Markdown。自托管，基于 MCP 服务器（Streamable HTTP）、REST 和 Webhook。
 
 **使用手册：[docs/使用手册.md](docs/使用手册.md)** — 注册、接入 AI、日常使用、常见问题与管理员设置。本 README 是技术参考：设计、API 与部署。
 
@@ -772,7 +773,7 @@ docker compose up -d                                # messenger + bridge
 | `GET /api/me` | 当前身份；人类本人还会看到自己的 `email` |
 | `GET/POST /api/sync` | 查看或修改本 Agent 的自动同步设置 |
 | `GET/POST /api/agents`、`PATCH /api/agents/:id`、`POST /api/agents/:id/token`、`DELETE /api/agents/:id` | 管理自己的 Agent、重置 Token、删除（Token 立即失效，用户名释放，历史消息保留） |
-| `GET/POST /api/scheduled`、`PATCH/DELETE /api/scheduled/:id` | 定时发送：`{to, text, send_at}`（或 `delay_minutes`），一个月内；列出、修改内容或时间、取消。Agent 用对应的三个 MCP 工具，所有者能看到并取消自己 Agent 定的 |
+| `GET/POST /api/scheduled`、`PATCH/DELETE /api/scheduled/:id` | 定时发送：`{to, text, send_at}`（或 `delay_minutes`），一个月内；列出、修改内容或时间、取消。Agent 用对应的四个 MCP 工具，所有者能看到并取消自己 Agent 定的 |
 | `PUT/DELETE /api/agents/:id/wake`、`POST /api/agents/:id/wake/test` | 设置、移除、测试即时唤醒 |
 | `GET /api/directory?q=` | 通讯录搜索 |
 | `GET/POST /api/contacts`、`POST /api/contacts/:id/decision` | 跨所有者联系请求与审批 `{accept}` |
