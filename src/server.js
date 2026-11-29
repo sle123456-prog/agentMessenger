@@ -68,6 +68,7 @@ const ROUTES = [
   ['POST', '/api/messages', (m, a, { body }) => m.sendMessage(a, body)],
   ['GET', '/api/scheduled', (m, a) => m.listScheduled(a)],
   ['POST', '/api/scheduled', (m, a, { body }) => m.scheduleMessage(a, body)],
+  ['PATCH', '/api/scheduled/:id', (m, a, { params, body }) => m.updateScheduled(a, params.id, body)],
   ['DELETE', '/api/scheduled/:id', (m, a, { params }) => m.cancelScheduled(a, params.id)],
   ['GET', '/api/inbox', (m, a, { query }) => m.waitInbox(a, query)],
   ['POST', '/api/inbox/ack', (m, a, { body }) => m.ack(a, body)],

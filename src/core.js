@@ -600,20 +600,30 @@ export class Messenger extends EventEmitter {
     };
   }
 
-  scheduleMessage(actor, { to, text, send_at, delay_minutes } = {}) {
+  _scheduleText(text) {
+    text = String(text ?? '').trim();
+    if (!text) throw err('invalid', '消息内容不能为空');
+    if (text.length > this.limits.maxTextChars) throw err('too_large', `消息超过 ${this.limits.maxTextChars} 字`, 413);
+    return text;
+  }
+  /** The time to send at, as an ISO string: an exact time, or so many minutes from now. */
+  _scheduleTime({ send_at, delay_minutes }) {
     // An agent has no reliable clock, so it may say "in N minutes" instead of naming a time.
     if (send_at == null && delay_minutes != null) {
       const mins = Number(delay_minutes);
       if (!Number.isFinite(mins) || mins < 1) throw err('invalid', 'delay_minutes must be at least 1');
       send_at = new Date(Date.now() + mins * 60_000).toISOString();
     }
-    text = String(text ?? '').trim();
-    if (!text) throw err('invalid', '消息内容不能为空');
-    if (text.length > this.limits.maxTextChars) throw err('too_large', `消息超过 ${this.limits.maxTextChars} 字`, 413);
     const at = Date.parse(send_at);
     if (!Number.isFinite(at)) throw err('invalid', '发送时间无效');
     if (at <= Date.now()) throw err('invalid', '发送时间必须在将来');
     if (at > Date.now() + this.limits.scheduleAheadMs) throw err('invalid', '最多只能定在一个月之内');
+    return new Date(at).toISOString();
+  }
+
+  scheduleMessage(actor, { to, text, send_at, delay_minutes } = {}) {
+    text = this._scheduleText(text);
+    const when = this._scheduleTime({ send_at, delay_minutes });
     if (!to) throw err('invalid', '`to` is required: a conversation id or an @handle');
     let target;
     if (String(to).startsWith('conv_')) {
@@ -631,8 +641,8 @@ export class Messenger extends EventEmitter {
     if (waiting >= this.limits.maxScheduled) throw err('too_many', `最多同时保留 ${this.limits.maxScheduled} 条定时消息`, 429);
     const id = newId('sch');
     this._run('INSERT INTO scheduled_messages(id, sender_id, target, text, send_at, created_at) VALUES (?,?,?,?,?,?)',
-      id, actor.id, target, text, new Date(at).toISOString(), now());
-    this.audit(actor, 'message.scheduled', id, { send_at: new Date(at).toISOString() });
+      id, actor.id, target, text, when, now());
+    this.audit(actor, 'message.scheduled', id, { send_at: when });
     this._armScheduler();
     this.emit('activity', { audience: new Set([this._ownerId(actor)]) });
     return this._scheduledView(this._get('SELECT * FROM scheduled_messages WHERE id = ?', id));
@@ -648,6 +658,25 @@ export class Messenger extends EventEmitter {
     return this._all(
       `SELECT * FROM scheduled_messages WHERE sender_id IN (${ids.map(() => '?').join(',')}) AND (status = 'pending' OR (status = 'failed' AND done_at > ?)) ORDER BY send_at`,
       ...ids, since).map((r) => this._scheduledView(r));
+  }
+
+  /**
+   * Change the text, the time, or both, of a message that is still waiting. Only whoever
+   * scheduled it may: it goes out in their name, so an owner may cancel an agent's message
+   * but not reword it.
+   */
+  updateScheduled(actor, id, { text, send_at, delay_minutes } = {}) {
+    const r = this._get('SELECT * FROM scheduled_messages WHERE id = ? AND sender_id = ?', id, actor.id);
+    if (!r || r.status !== 'pending') throw err('not_found', 'no such scheduled message waiting to be sent', 404);
+    const newText = text == null ? r.text : this._scheduleText(text);
+    const when = send_at == null && delay_minutes == null ? r.send_at : this._scheduleTime({ send_at, delay_minutes });
+    // Only if it is still waiting: it may have been sent while this request was on its way.
+    const done = this._run(`UPDATE scheduled_messages SET text = ?, send_at = ? WHERE id = ? AND status = 'pending'`, newText, when, id).changes;
+    if (!done) throw err('not_found', 'no such scheduled message waiting to be sent', 404);
+    this.audit(actor, 'message.schedule_changed', id, { send_at: when });
+    this._armScheduler();
+    this.emit('activity', { audience: new Set([this._ownerId(actor)]) });
+    return this._scheduledView(this._get('SELECT * FROM scheduled_messages WHERE id = ?', id));
   }
 
   /** Cancel one that is waiting, or clear away one that failed. */

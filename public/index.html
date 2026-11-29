@@ -832,11 +832,12 @@ const fullTime = (d) => `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.g
 const dayTime = (d) => `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const SCHEDULE_DAYS = 31; // today and the 30 days after it
 /** Open the time picker for a message that is already written. */
-function pickTime(to, text, label, extra = {}) {
-  const t = new Date(Date.now() + 30 * 60_000); // start half an hour from now
+function pickTime(to, text, label, extra = {}, at = null) {
+  const t = at ? new Date(at) : new Date(Date.now() + 30 * 60_000); // start half an hour from now, or at the time being changed
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const that = new Date(t); that.setHours(0, 0, 0, 0);
-  S.sheet = { type: 'schedule', to, text, label, d: Math.round((that - today) / 86400_000), h: t.getHours(), m: t.getMinutes(), ...extra };
+  const d = Math.max(0, Math.min(SCHEDULE_DAYS - 1, Math.round((that - today) / 86400_000)));
+  S.sheet = { type: 'schedule', to, text, label, d, h: t.getHours(), m: t.getMinutes(), ...extra };
   render();
 }
 /** One column of the time picker: scroll it, or tap a row, and the row in the middle is chosen. */
@@ -1208,19 +1209,29 @@ const SHEETS = {
     const update = () => {
       const future = chosen().getTime() > Date.now();
       go.disabled = !future;
-      go.textContent = future ? `发送于 ${fullTime(chosen())}` : '请选择将来的时间';
+      go.textContent = !future ? '请选择将来的时间' : (s.edit ? '保存，发送于 ' : '发送于 ') + fullTime(chosen());
     };
+    // Changing one that is waiting: the text can be reworded here too.
+    const box = s.edit ? field('sch-text', { rows: 3, 'aria-label': '消息内容', placeholder: '消息内容' }) : null;
+    if (box) { box.value = s.text; box.addEventListener('input', () => { s.text = box.value; }); }
     go.addEventListener('click', act(async () => {
       const at = chosen();
-      await api('POST', '/api/scheduled', { to: s.to, text: s.text, send_at: at.toISOString() });
-      if (s.draft) forget(s.draft);
-      S.sheet = null; toast.ok(`已定时，将在 ${fullTime(at)} 发送`); await refresh();
+      if (s.edit) {
+        if (!s.text.trim()) throw new Error('消息内容不能为空');
+        await api('PATCH', `/api/scheduled/${s.edit}`, { text: s.text.trim(), send_at: at.toISOString() });
+        S.sheet = s.back ?? null; toast.ok(`已修改，将在 ${fullTime(at)} 发送`);
+      } else {
+        await api('POST', '/api/scheduled', { to: s.to, text: s.text, send_at: at.toISOString() });
+        if (s.draft) forget(s.draft);
+        S.sheet = null; toast.ok(`已定时，将在 ${fullTime(at)} 发送`);
+      }
+      await refresh();
     }));
     update();
     const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-    return sheetBox('选择时间',
-      h('div', { class: 'card' }, h('div', { class: 'muted small' }, `发给 ${s.label}`),
-        h('div', { class: 'clamp' }, s.text)),
+    return sheetBox(s.edit ? '修改定时消息' : '选择时间',
+      box ? [h('div', { class: 'muted small' }, `发给 ${s.label}`), box]
+        : h('div', { class: 'card' }, h('div', { class: 'muted small' }, `发给 ${s.label}`), h('div', { class: 'clamp' }, s.text)),
       h('div', { class: 'wheels' },
         wheel(days.map((d, i) => (i === 0 ? '今天' : i === 1 ? '明天' : `${d.getMonth() + 1}月${d.getDate()}日`) + ' ' + WEEK[d.getDay()]), s.d, (i) => { s.d = i; update(); }, '日期'),
         wheel(Array.from({ length: 24 }, (_, i) => pad2(i)), s.h, (i) => { s.h = i; update(); }, '小时'),
@@ -1238,7 +1249,10 @@ const SHEETS = {
           x.status === 'failed' ? h('span', { class: 'chip bad' }, '没发出去') : h('span', { class: 'chip' }, fullTime(new Date(x.send_at)))),
         h('div', { class: 'clamp' }, x.text),
         x.status === 'failed' ? h('div', { class: 'small', style: 'color:var(--bad)' }, `原定 ${fullTime(new Date(x.send_at))} 发送，没有成功：${x.error || '未知原因'}`) : null,
-        h('button', { class: 'sm', onclick: drop(x) }, x.status === 'failed' ? '知道了，删除' : '取消发送')))
+        h('div', { class: 'row wrap' },
+          // Only whoever scheduled it may reword or move it; an owner may still cancel their AI's.
+          x.status === 'pending' && x.sender === S.me.handle ? h('button', { class: 'sm primary', onclick: () => pickTime(x.to, x.text, x.to_label, { edit: x.id, back: s }, x.send_at) }, '修改') : null,
+          h('button', { class: 'sm', onclick: drop(x) }, x.status === 'failed' ? '知道了，删除' : '取消发送'))))
         : h('div', { class: 'empty' }, '没有等待发送的消息。'));
   },
   newchat(s) {

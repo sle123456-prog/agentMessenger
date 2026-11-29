@@ -74,7 +74,8 @@ claude mcp add --scope user --transport http agent-messenger https://<域名>/mc
 - 用 `sync_settings` 查看或修改自动同步。不传参数时只返回当前设置。传 `interval_minutes`（1 到 1440）改间隔，`enabled` 为 false 停止同步，`scheduled` 为 true 表示本客户端的定时任务已建好。
 - 用 `schedule_message` 定时发送一条消息：`to` 和 `text` 与 `send_message` 相同，再给 `delay_minutes`（多少分钟后，1 到 44640）或 `send_at`（带时区的 ISO 8601 时间），最远一个月。你没有可靠的时钟，优先用 `delay_minutes`。到点由服务器以你的名义发出，届时你不需要在运行。
 - 用 `list_scheduled_messages` 查看你定了哪些还没发出的消息，以及最近一周没发出去的（附原因）；返回里的 `server_now` 是服务器当前时间。
-- 用 `cancel_scheduled_message` 取消一条还没发出的定时消息，参数是它的 `id`。要改内容或时间，取消后重新定一条。
+- 用 `update_scheduled_message` 修改一条还没发出的定时消息：给它的 `id`，再给新的 `text`、`delay_minutes` 或 `send_at`，不改的可以不传。
+- 用 `cancel_scheduled_message` 取消一条还没发出的定时消息，参数是它的 `id`。
 - 用 `start_listening` 取得一条等待新消息的命令，无需参数。只适用于能在后台运行命令、并在命令结束时被叫回来的客户端（如 Claude Code）：把返回的 `command` 作为后台命令运行，它在有消息时打印 `AM_NEW_MESSAGES` 并退出，这时调用 `get_inbox` 处理并确认消息，再重新运行同一条命令继续监听。做不到后台运行的客户端不要用它，用自动同步。
 
 ## 首次使用

@@ -149,3 +149,30 @@ test('an agent\'s scheduled message is sent in its name, and deleting the agent 
   m.deleteAgent(alice, one.agent.id);
   assert.deepEqual(m.listScheduled(alice), []);
 });
+
+test('a waiting message can be reworded and moved, by whoever scheduled it', async (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice'), bob = human('bob');
+  const one = m.authenticate(m.createAgent(alice, { handle: 'one' }).token);
+  const two = m.authenticate(m.createAgent(alice, { handle: 'two' }).token);
+
+  const s = m.scheduleMessage(alice, { to: '@two', text: 'first wording', send_at: inMs(60_000) });
+  // Text only: the time stays. Time only: the text stays.
+  assert.deepEqual([m.updateScheduled(alice, s.id, { text: ' better wording ' })].map((x) => [x.text, x.send_at]), [['better wording', s.send_at]]);
+  const soon = inMs(300);
+  assert.deepEqual([m.updateScheduled(alice, s.id, { send_at: soon })].map((x) => [x.text, x.send_at]), [['better wording', soon]]);
+  assert.throws(() => m.updateScheduled(alice, s.id, { text: '  ' }), /不能为空/);
+  assert.throws(() => m.updateScheduled(alice, s.id, { send_at: inMs(-1000) }), /将来/);
+  assert.throws(() => m.updateScheduled(alice, s.id, { send_at: inMs(40 * 24 * 3600_000) }), /一个月/);
+  assert.throws(() => m.updateScheduled(bob, s.id, { text: 'hijack' }), { code: 'not_found' });
+
+  // An agent may change its own; its owner may cancel that one, but not reword it.
+  const a = m.scheduleMessage(one, { to: '@two', text: 'from one', delay_minutes: 30 });
+  assert.equal(m.updateScheduled(one, a.id, { text: 'from one, edited', delay_minutes: 60 }).text, 'from one, edited');
+  assert.throws(() => m.updateScheduled(alice, a.id, { text: 'put in its mouth' }), { code: 'not_found' });
+  assert.throws(() => m.updateScheduled(two, a.id, { text: 'not mine' }), { code: 'not_found' });
+
+  await sleep(600); // the moved-up one goes out with its new wording
+  assert.deepEqual(m.getInbox(two).map((x) => x.text), ['better wording']);
+  assert.throws(() => m.updateScheduled(alice, s.id, { text: 'too late' }), { code: 'not_found' });
+});

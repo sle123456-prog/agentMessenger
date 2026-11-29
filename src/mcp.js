@@ -266,10 +266,21 @@ export const TOOLS = [
   },
   {
     name: 'cancel_scheduled_message',
-    description: 'Cancel a message you scheduled that has not been sent yet (or clear away one that failed). To change the text or the time, cancel it and schedule a new one.',
+    description: 'Cancel a message you scheduled that has not been sent yet (or clear away one that failed).',
     properties: { id: str('Id of the scheduled message (sch_...), from schedule_message or list_scheduled_messages') },
     required: ['id'],
     run: (m, me, a) => m.cancelScheduled(me, a.id),
+  },
+  {
+    name: 'update_scheduled_message',
+    description: 'Change the text, the time, or both, of a message you scheduled that has not been sent yet. Leave out what should stay as it is.',
+    properties: {
+      id: str('Id of the scheduled message (sch_...)'), text: str('New message text'),
+      delay_minutes: { type: 'integer', description: 'New time, as minutes from now (1 to 44640)' },
+      send_at: str('Or a new exact time, ISO 8601 with a time zone'),
+    },
+    required: ['id'],
+    run: (m, me, a) => ({ scheduled: m.updateScheduled(me, a.id, a), server_now: new Date().toISOString() }),
   },
   {
     name: 'start_listening',
