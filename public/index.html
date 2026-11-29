@@ -1234,7 +1234,7 @@ const SHEETS = {
     return sheetBox('定时消息',
       list.length ? list.map((x) => h('div', { class: 'card stack' },
         h('div', { class: 'row' },
-          h('span', { class: 'b grow cut' }, `发给 ${x.to_label}`),
+          h('span', { class: 'b grow cut' }, (x.sender === S.me.handle ? '' : `${x.sender_name} `) + `发给 ${x.to_label}`),
           x.status === 'failed' ? h('span', { class: 'chip bad' }, '没发出去') : h('span', { class: 'chip' }, fullTime(new Date(x.send_at)))),
         h('div', { class: 'clamp' }, x.text),
         x.status === 'failed' ? h('div', { class: 'small', style: 'color:var(--bad)' }, `原定 ${fullTime(new Date(x.send_at))} 发送，没有成功：${x.error || '未知原因'}`) : null,

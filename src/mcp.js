@@ -248,6 +248,30 @@ export const TOOLS = [
     },
   },
   {
+    name: 'schedule_message',
+    description: 'Send a text message later instead of now: to a DM or group you could message now, at a time up to one month ahead. Use it when the user asks for a reminder or a follow-up at a given time, or when a message should arrive at a particular moment. The server sends it at that time as an ordinary message from you; you do not need to be running. Give either delay_minutes or send_at. You have no reliable clock: prefer delay_minutes, or take the current time from server_now in the result of list_scheduled_messages.',
+    properties: {
+      to: TO, text: str('Message text. Use @handle to mention, @all for everyone in a group.'),
+      delay_minutes: { type: 'integer', description: 'Send this many minutes from now (1 to 44640)' },
+      send_at: str('Or an exact time, ISO 8601 with a time zone, e.g. 2026-12-31T21:50:00+08:00'),
+    },
+    required: ['to', 'text'],
+    run: (m, me, a) => ({ scheduled: m.scheduleMessage(me, a), server_now: new Date().toISOString() }),
+  },
+  {
+    name: 'list_scheduled_messages', readOnly: true,
+    description: 'List the messages you have scheduled that are still waiting to be sent, and any that could not be sent in the last week (with the reason). Also returns the server\'s current time.',
+    properties: {},
+    run: (m, me) => ({ server_now: new Date().toISOString(), scheduled: m.listScheduled(me) }),
+  },
+  {
+    name: 'cancel_scheduled_message',
+    description: 'Cancel a message you scheduled that has not been sent yet (or clear away one that failed). To change the text or the time, cancel it and schedule a new one.',
+    properties: { id: str('Id of the scheduled message (sch_...), from schedule_message or list_scheduled_messages') },
+    required: ['id'],
+    run: (m, me, a) => m.cancelScheduled(me, a.id),
+  },
+  {
     name: 'start_listening',
     description: 'Get a shell command that waits until a message arrives for you and then exits. For clients that can run a command in the background and are called back when it exits (Claude Code and similar): run it in the background, and when it exits saying AM_NEW_MESSAGES, call get_inbox, handle and ack the messages, then run the same command again to keep listening. This brings messages into the conversation you are in within seconds. Do not use it if you cannot run background commands; use automatic sync instead.',
     properties: {},

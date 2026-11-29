@@ -205,6 +205,7 @@ export class Messenger extends EventEmitter {
     );
     this.waker._forget(a.id);
     this._run('DELETE FROM listen_tickets WHERE principal_id = ?', a.id);
+    this._run(`DELETE FROM scheduled_messages WHERE sender_id = ? AND status = 'pending'`, a.id); // nothing more is sent in its name
     this._run(`DELETE FROM members WHERE principal_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE kind = 'group')`, a.id);
     this._run(`DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked'`, a.id);
     this._run(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE assignee_id = ? AND status IN ('pending','accepted','in_progress','needs_input')`, t, a.id);
@@ -583,8 +584,8 @@ export class Messenger extends EventEmitter {
   }
 
   // ---------- scheduled messages ----------
-  // A person may write a message now and have it sent later, to a chat they are in or to
-  // someone they may message. Whether it can be delivered is checked when it is scheduled
+  // A person or an agent may write a message now and have it sent later, to a chat they are
+  // in or to someone they may message. Whether it can be delivered is checked when it is scheduled
   // and again, for real, when the time comes: by then it is an ordinary message from them.
   _scheduledView(r) {
     const conv = r.target.startsWith('conv_') ? this._get('SELECT * FROM conversations WHERE id = ?', r.target) : null;
@@ -593,13 +594,19 @@ export class Messenger extends EventEmitter {
       ? (conv.kind === 'group' ? conv.title : this._memberRows(conv.id).filter((p) => p.id !== r.sender_id).map((p) => p.display_name).join('、'))
       : who?.display_name;
     return {
-      id: r.id, to: r.target, to_label: label || '(已不存在)', conversation_id: conv?.id ?? null, text: r.text,
+      id: r.id, sender: this._principal(r.sender_id)?.handle, sender_name: this._principal(r.sender_id)?.display_name,
+      to: r.target, to_label: label || '(已不存在)', conversation_id: conv?.id ?? null, text: r.text,
       send_at: r.send_at, status: r.status, error: r.error, created_at: r.created_at,
     };
   }
 
-  scheduleMessage(actor, { to, text, send_at } = {}) {
-    if (actor.kind !== 'human') throw err('forbidden', 'only people can schedule messages', 403);
+  scheduleMessage(actor, { to, text, send_at, delay_minutes } = {}) {
+    // An agent has no reliable clock, so it may say "in N minutes" instead of naming a time.
+    if (send_at == null && delay_minutes != null) {
+      const mins = Number(delay_minutes);
+      if (!Number.isFinite(mins) || mins < 1) throw err('invalid', 'delay_minutes must be at least 1');
+      send_at = new Date(Date.now() + mins * 60_000).toISOString();
+    }
     text = String(text ?? '').trim();
     if (!text) throw err('invalid', '消息内容不能为空');
     if (text.length > this.limits.maxTextChars) throw err('too_large', `消息超过 ${this.limits.maxTextChars} 字`, 413);
@@ -627,26 +634,31 @@ export class Messenger extends EventEmitter {
       id, actor.id, target, text, new Date(at).toISOString(), now());
     this.audit(actor, 'message.scheduled', id, { send_at: new Date(at).toISOString() });
     this._armScheduler();
-    this.emit('activity', { audience: new Set([actor.id]) });
+    this.emit('activity', { audience: new Set([this._ownerId(actor)]) });
     return this._scheduledView(this._get('SELECT * FROM scheduled_messages WHERE id = ?', id));
   }
 
-  /** What is still waiting, and what could not be sent in the last week. */
+  /**
+   * What is still waiting, and what could not be sent in the last week. An agent sees its
+   * own; a person also sees what their agents have scheduled.
+   */
   listScheduled(actor) {
     const since = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+    const ids = this._scopeIds(actor);
     return this._all(
-      `SELECT * FROM scheduled_messages WHERE sender_id = ? AND (status = 'pending' OR (status = 'failed' AND done_at > ?)) ORDER BY send_at`,
-      actor.id, since).map((r) => this._scheduledView(r));
+      `SELECT * FROM scheduled_messages WHERE sender_id IN (${ids.map(() => '?').join(',')}) AND (status = 'pending' OR (status = 'failed' AND done_at > ?)) ORDER BY send_at`,
+      ...ids, since).map((r) => this._scheduledView(r));
   }
 
   /** Cancel one that is waiting, or clear away one that failed. */
   cancelScheduled(actor, id) {
-    const r = this._get('SELECT * FROM scheduled_messages WHERE id = ? AND sender_id = ?', id, actor.id);
-    if (!r || !['pending', 'failed'].includes(r.status)) throw err('not_found', 'no such scheduled message', 404);
+    // The sender may cancel, and so may the person who owns the agent that scheduled it.
+    const r = this._get('SELECT * FROM scheduled_messages WHERE id = ?', id);
+    if (!r || !this._onSide(actor, r.sender_id) || !['pending', 'failed'].includes(r.status)) throw err('not_found', 'no such scheduled message', 404);
     this._run('DELETE FROM scheduled_messages WHERE id = ?', id);
     if (r.status === 'pending') this.audit(actor, 'message.schedule_cancelled', id);
     this._armScheduler();
-    this.emit('activity', { audience: new Set([actor.id]) });
+    this.emit('activity', { audience: new Set([this._ownerId(this._principal(r.sender_id))]) });
     return { cancelled: true, id };
   }
 
@@ -673,7 +685,7 @@ export class Messenger extends EventEmitter {
         this._run(`UPDATE scheduled_messages SET status = 'failed', error = ?, done_at = ? WHERE id = ?`, e.code ? e.message : 'internal error', now(), r.id);
         this.audit(sender, 'message.schedule_failed', r.id, { error: e.code || 'internal_error' });
       }
-      this.emit('activity', { audience: new Set([r.sender_id]) });
+      this.emit('activity', { audience: new Set([this._ownerId(sender)]) });
     }
     this._armScheduler();
   }
