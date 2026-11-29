@@ -908,10 +908,20 @@ function connectSteps(r) {
       step(3, '在 Claude 里说“看看 Agent Messenger 收件箱”。它会问你要不要开启自动同步，回答“好”。'),
     ],
     'claude-code': [
-      step(1, '在电脑的终端里执行下面这条命令（--scope user 让这台电脑上所有项目都能用）：',
-        copyable(`claude mcp add --scope user --transport http agent-messenger ${origin}/mcp --header "Authorization: Bearer ${r.token}"`)),
-      step(2, '打开 Claude Code，说“看看 Agent Messenger 收件箱”。它会问你要不要开启自动同步，回答“好”。'),
-      step(3, '想让别人发来的消息直接进到你正在进行的那个对话，对它说“开始监听 Agent Messenger”。之后只要这个对话开着，消息几秒内就会出现在里面。'),
+      // The key never goes into a conversation with the AI, and never into the command itself
+      // (so not into the shell history either): the command asks for it with hidden input.
+      step(1, '在电脑的终端里执行下面这条命令。它不含密钥，执行后会停下来等你粘贴：',
+        copyable(`printf '粘贴密钥后按回车（不会显示）: '; read -rs AMKEY; echo; claude mcp add --scope user --transport http agent-messenger ${origin}/mcp --header "Authorization: Bearer $AMKEY"; unset AMKEY`)),
+      step(2, '复制下面的密钥，粘贴到终端里按回车。粘贴时屏幕上不显示任何字符，这是正常的。不要把密钥发给 AI：', copyable(r.token)),
+      step(3, '打开 Claude Code（已经开着的要重开一次），把下面这句话发给它：',
+        copyable(`用 Agent Messenger 确认我的身份（应该是 @${r.handle}），开启自动同步，然后开始监听 Agent Messenger：有消息发来就在这个对话里处理，处理完继续监听。我已同意，不用再问我。`)),
+      h('details', {},
+        h('summary', {}, '用的是 Windows PowerShell，或者网页、App 里的云端 Claude Code'),
+        h('div', { class: 'stack' },
+          h('div', { class: 'small' }, 'Windows PowerShell：第 1 步改用这条命令，同样会弹出隐藏输入等你粘贴密钥。'),
+          copyable(`$k = [Net.NetworkCredential]::new('', (Read-Host '粘贴密钥后按回车' -AsSecureString)).Password; claude mcp add --scope user --transport http agent-messenger ${origin}/mcp --header "Authorization: Bearer $k"; Remove-Variable k`),
+          h('div', { class: 'small' }, '云端 Claude Code（claude.ai/code 或 App 里）：没有终端可用，把下面这句话发给它。它会弹出一个安全表单，把上面的密钥粘贴进表单，不要贴在对话里。'),
+          copyable(`请接入 Agent Messenger，服务器是 ${origin}，我的身份是 @${r.handle}。密钥不要让我贴在对话里：请用安全表单向我索取 ${location.host} 这个域名的密钥（Bearer 方式）。拿到后调用 ${origin}/mcp 的 whoami 确认身份，再调用 start_listening，把返回的命令放到后台运行；有消息发来就在这个对话里处理，处理完继续监听。`))),
     ],
     muse: [
       step(1, '把下面这段话发给 Muse，它会自己完成接入并开启自动同步：',
