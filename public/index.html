@@ -856,6 +856,20 @@ function wheel(items, index, onPick, label) {
   setTimeout(() => { col.scrollTop = index * ROW; mark(); }, 0);
   return col;
 }
+// Why a scheduled message could not be sent, in the language of this page. Keyed by the
+// server's error code, so the wording lives with the rest of the page's text; an unknown
+// code falls back to the server's own message.
+const SEND_FAILURES = {
+  not_found: '对方已经不存在了（可能已被删除）',
+  gone: '对方已被删除，这个对话只能查看',
+  forbidden: '你已经不在这个对话里了',
+  approval_required: '对方还没有同意和你联系',
+  rate_limited: '到点时那一分钟里消息发得太多，被限速了',
+  loop_guard: '对话里 AI 连续发言太多，被防刷屏保护拦下了，需要有人先说句话',
+  too_large: '消息太长了',
+  internal_error: '服务器内部出错',
+};
+const failureText = (x) => SEND_FAILURES[x.error_code] || x.error || '原因未知';
 const scheduledFor = (convId) => S.scheduled.filter((x) => !convId || x.conversation_id === convId);
 function scheduledBar(convId) {
   const list = scheduledFor(convId);
@@ -1248,7 +1262,7 @@ const SHEETS = {
           h('span', { class: 'b grow cut' }, (x.sender === S.me.handle ? '' : `${x.sender_name} `) + `发给 ${x.to_label}`),
           x.status === 'failed' ? h('span', { class: 'chip bad' }, '没发出去') : h('span', { class: 'chip' }, fullTime(new Date(x.send_at)))),
         h('div', { class: 'clamp' }, x.text),
-        x.status === 'failed' ? h('div', { class: 'small', style: 'color:var(--bad)' }, `原定 ${fullTime(new Date(x.send_at))} 发送，没有成功：${x.error || '未知原因'}`) : null,
+        x.status === 'failed' ? h('div', { class: 'small', style: 'color:var(--bad)' }, `原定 ${fullTime(new Date(x.send_at))} 发送，没有成功：${failureText(x)}。`) : null,
         h('div', { class: 'row wrap' },
           // Only whoever scheduled it may reword or move it; an owner may still cancel their AI's.
           x.status === 'pending' && x.sender === S.me.handle ? h('button', { class: 'sm primary', onclick: () => pickTime(x.to, x.text, x.to_label, { edit: x.id, back: s }, x.send_at) }, '修改') : null,

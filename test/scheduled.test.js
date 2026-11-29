@@ -73,6 +73,7 @@ test('one that cannot be sent when its time comes is kept as failed, with the re
   const [left] = m.listScheduled(alice);
   assert.equal(left.status, 'failed');
   assert.ok(left.error);
+  assert.equal(left.error_code, 'not_found'); // a code the web UI can word in its own language
   m.cancelScheduled(alice, left.id); // clearing it away
   assert.deepEqual(m.listScheduled(alice), []);
 });

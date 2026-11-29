@@ -596,7 +596,8 @@ export class Messenger extends EventEmitter {
     return {
       id: r.id, sender: this._principal(r.sender_id)?.handle, sender_name: this._principal(r.sender_id)?.display_name,
       to: r.target, to_label: label || '(已不存在)', conversation_id: conv?.id ?? null, text: r.text,
-      send_at: r.send_at, status: r.status, error: r.error, created_at: r.created_at,
+      // error_code is for programs (the web UI words the reason in its own language); error is the server's wording.
+      send_at: r.send_at, status: r.status, error: r.error, error_code: r.error_code ?? undefined, created_at: r.created_at,
     };
   }
 
@@ -711,7 +712,8 @@ export class Messenger extends EventEmitter {
         this._run(`UPDATE scheduled_messages SET status = 'sent', message_id = ?, done_at = ? WHERE id = ?`, sent.id, now(), r.id);
       } catch (e) {
         if (!e.code) console.error('[scheduled]', e);
-        this._run(`UPDATE scheduled_messages SET status = 'failed', error = ?, done_at = ? WHERE id = ?`, e.code ? e.message : 'internal error', now(), r.id);
+        this._run(`UPDATE scheduled_messages SET status = 'failed', error = ?, error_code = ?, done_at = ? WHERE id = ?`,
+          e.code ? e.message : 'internal error', e.code || 'internal_error', now(), r.id);
         this.audit(sender, 'message.schedule_failed', r.id, { error: e.code || 'internal_error' });
       }
       this.emit('activity', { audience: new Set([this._ownerId(sender)]) });

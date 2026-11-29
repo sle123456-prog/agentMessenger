@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS listen_tickets(
   hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scheduled_messages(
   id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, target TEXT NOT NULL, text TEXT NOT NULL, send_at TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending', error TEXT, message_id TEXT, created_at TEXT NOT NULL, done_at TEXT);
+  status TEXT NOT NULL DEFAULT 'pending', error TEXT, error_code TEXT, message_id TEXT, created_at TEXT NOT NULL, done_at TEXT);
 CREATE INDEX IF NOT EXISTS sched_due ON scheduled_messages(status, send_at);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
@@ -66,6 +66,9 @@ export function openDb(path = ':memory:') {
   // One account per address; accounts that have not attached an email yet are exempt.
   const vcols = new Set(db.prepare('PRAGMA table_info(verifications)').all().map((c) => c.name));
   if (!vcols.has('handle')) db.exec('ALTER TABLE verifications ADD COLUMN handle TEXT'); // username chosen at sign-up
+  // Added after the table first shipped on servers that follow the main branch.
+  const scols = new Set(db.prepare('PRAGMA table_info(scheduled_messages)').all().map((c) => c.name));
+  if (!scols.has('error_code')) db.exec('ALTER TABLE scheduled_messages ADD COLUMN error_code TEXT');
   if (!vcols.has('display_name')) db.exec('ALTER TABLE verifications ADD COLUMN display_name TEXT'); // optional nickname
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
