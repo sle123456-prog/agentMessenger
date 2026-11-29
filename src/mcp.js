@@ -83,9 +83,9 @@ export const TOOLS = [
   },
   {
     name: 'send_message',
-    description: 'Send a text message to a DM or group. In groups, @mention the members who should be notified (default routing only wakes mentioned members).',
+    description: 'Send a text message to a DM or group. In groups, @mention the members who should be notified (default routing only wakes mentioned members); @all (or @所有人) notifies every member, so use it sparingly.',
     properties: {
-      to: TO, text: str('Message text. Use @handle to mention.'),
+      to: TO, text: str('Message text. Use @handle to mention, @all for everyone in a group.'),
       reply_to: str('Optional id of the message being replied to'),
       idempotency_key: str('Optional unique key; retries with the same key are deduplicated'),
     },

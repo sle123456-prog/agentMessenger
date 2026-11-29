@@ -143,6 +143,11 @@
   .quick { display: flex; gap: 8px; padding: 0 14px 8px; overflow-x: auto; scrollbar-width: none; }
   .quick::-webkit-scrollbar { display: none; }
   #composer { padding: 4px 14px calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; }
+  #composer { position: relative; }
+  .ac { position: absolute; left: 14px; right: 72px; bottom: calc(100% + 4px); z-index: 6; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 6px; max-height: 50vh; overflow-y: auto; }
+  .ac[hidden] { display: none; }
+  .ac button { width: 100%; border: 0; border-radius: 12px; min-height: 44px; padding: 0 10px; display: flex; gap: 10px; align-items: center; text-align: left; font-weight: 400; }
+  .ac button[aria-selected="true"] { background: var(--soft); }
   #composer textarea { resize: none; height: 50px; border-radius: 25px; padding: 12px 20px; }
   #composer .send { width: 50px; height: 50px; background: var(--accent); color: var(--on-accent); }
   #readonly { padding: 14px 16px 24px; color: var(--muted); font-size: 13px; text-align: center; }
@@ -629,7 +634,7 @@ const shortTime = (iso) => {
     : d.toLocaleDateString([], { month: 'numeric', day: 'numeric' });
 };
 function richText(text) {
-  return text.split(/(@[a-zA-Z0-9_]+)/g).map((part, i) => i % 2 ? h('span', { class: 'mention' }, part) : part);
+  return text.split(/(@所有人|@[a-zA-Z0-9_]+)/g).map((part, i) => i % 2 ? h('span', { class: 'mention' }, part) : part);
 }
 
 const STATUS = { pending: ['等它接手', 'warn', 1], accepted: ['已接手', '', 2], in_progress: ['正在做', '', 3], needs_input: ['等你补充', 'warn', 2], completed: ['已完成', 'ok', 4], failed: ['没做成', 'bad', 0], cancelled: ['已取消', 'bad', 0] };
@@ -692,6 +697,9 @@ function render() {
   const sh = document.getElementById('sheet');
   if (sh && pos.sheetKey === S.sheet?.type) sh.scrollTop = pos.sheet;
   restore();
+  // A mention menu that was open while typing comes back with the rebuilt page.
+  const box = document.querySelector('#composer textarea');
+  if (box && document.activeElement === box) box.dispatchEvent(new Event('input'));
 }
 
 function renderRail() {
@@ -845,7 +853,41 @@ function renderChat() {
     input.value = '';
     try { await api('POST', '/api/messages', { to: c.id, text }); } catch (e) { input.value = text; throw e; }
   });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); } });
+  // Typing @ offers the members of this chat (and "everyone" in a group); what follows the @
+  // narrows the list by name or username. Arrow keys move, Enter or a tap picks, Esc closes.
+  const menu = h('div', { class: 'ac', role: 'listbox', 'aria-label': '可以 @ 的成员', hidden: true });
+  const everyone = c.kind === 'group' ? [{ all: true, handle: '所有人', display_name: '所有人', hint: '通知群里每一位' }] : [];
+  let picks = [], at = 0;
+  const partial = () => { const m = /@([^\s@]*)$/.exec(input.value.slice(0, input.selectionStart ?? input.value.length)); return m ? m[1].toLowerCase() : null; };
+  const pick = (p) => {
+    const pos = input.selectionStart ?? input.value.length;
+    const head = input.value.slice(0, pos).replace(/@[^\s@]*$/, '@' + p.handle + ' ');
+    input.value = head + input.value.slice(pos);
+    menu.hidden = true; input.focus(); input.setSelectionRange(head.length, head.length);
+  };
+  const show = () => {
+    const q = partial();
+    picks = q === null ? [] : [...everyone, ...others(c)].filter((p) =>
+      p.handle.toLowerCase().startsWith(q) || (p.display_name || '').toLowerCase().includes(q) || (p.all && 'all'.startsWith(q))).slice(0, 8);
+    menu.hidden = !picks.length;
+    if (at >= picks.length) at = 0;
+    menu.replaceChildren(...picks.map((p, i) => h('button', { type: 'button', role: 'option', 'aria-selected': String(i === at),
+      // mousedown, not click: the box must keep the focus (and the keyboard, on a phone).
+      onmousedown: (e) => { e.preventDefault(); pick(p); } },
+      p.all ? h('span', { class: 'sq human xs', 'aria-hidden': 'true' }, '@') : sq(p, 'xs'),
+      h('span', { class: 'b' }, p.display_name || p.handle), h('span', { class: 'muted small' }, p.all ? p.hint : '@' + p.handle))));
+  };
+  input.addEventListener('input', () => { at = 0; show(); });
+  input.addEventListener('click', show);
+  input.addEventListener('blur', () => { menu.hidden = true; });
+  input.addEventListener('keydown', (e) => {
+    if (!menu.hidden && !e.isComposing) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : picks.length - 1)) % picks.length; return show(); }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return pick(picks[at]); }
+      if (e.key === 'Escape') { e.stopPropagation(); menu.hidden = true; return; }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); }
+  });
   const ais = c.members.filter((m) => m.kind === 'agent');
   const people = c.members.length - ais.length;
   // The task people most likely care about: one still under way, otherwise the latest.
@@ -871,7 +913,7 @@ function renderChat() {
       h('div', { class: 'quick' },
         ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, '交给 ' + nameOf(m))),
         others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, '派个任务') : null),
-      h('div', { id: 'composer' }, input, h('button', { class: 'round send', 'aria-label': '发送', onclick: sendNow }, ico('send'))),
+      h('div', { id: 'composer' }, menu, input, h('button', { class: 'round send', 'aria-label': '发送', onclick: sendNow }, ico('send'))),
     ] : h('div', { id: 'readonly' }, gone ? '这个 AI 已被删除，这里只保留以前的聊天记录。' : '这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。'));
 }
 

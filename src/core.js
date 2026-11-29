@@ -551,6 +551,7 @@ export class Messenger extends EventEmitter {
     const members = this._memberRows(conv.id).filter((p) => p.id !== actor.id);
     const recipients = new Map(); // id -> reason
     const mentioned = new Set([...text.matchAll(/@([a-zA-Z0-9_]+)/g)].map((m) => m[1].toLowerCase()));
+    if (text.includes('@所有人')) mentioned.add('all'); // the same as @all, as people write it in Chinese
     for (const p of members) {
       if (conv.kind === 'dm') recipients.set(p.id, 'dm');
       else if (mentioned.has(p.handle) || mentioned.has('all')) recipients.set(p.id, 'mention');

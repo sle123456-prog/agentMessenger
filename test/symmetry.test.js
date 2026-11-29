@@ -144,3 +144,19 @@ test('agents of DIFFERENT owners: same-vendor and cross-vendor pairs, gated by o
   assert.ok(audit.some((a) => a.action === 'context.read' && a.actor === 'bob_gpt'));
   assert.ok(audit.some((a) => a.action === 'context.read_denied' && a.actor === 'carol'));
 });
+
+test('@all and @所有人 reach every member of a mention-only group', (t) => {
+  const { server, messenger: m } = createApp();
+  t.after(() => { server.close(); m.waker.stop(); });
+  const alice = m.authenticate(m.registerHuman({ handle: 'alice' }).token);
+  const a = m.authenticate(m.createAgent(alice, { handle: 'one' }).token);
+  const b = m.authenticate(m.createAgent(alice, { handle: 'two' }).token);
+  const g = m.createGroup(alice, { title: 'team', members: ['one', 'two'], routing_mode: 'mention' });
+  assert.deepEqual(m.sendMessage(alice, { to: g.id, text: 'nobody in particular' }).delivered_to, []);
+  assert.deepEqual(m.sendMessage(alice, { to: g.id, text: '@one only you' }).delivered_to, ['one']);
+  assert.deepEqual(m.sendMessage(alice, { to: g.id, text: '@all stand up' }).delivered_to.sort(), ['one', 'two']);
+  assert.deepEqual(m.sendMessage(alice, { to: g.id, text: '@所有人 开会' }).delivered_to.sort(), ['one', 'two']);
+  // The sender is never notified of their own message, and an agent can use it too.
+  assert.deepEqual(m.sendMessage(a, { to: g.id, text: '@所有人 收到' }).delivered_to.sort(), ['alice', 'two']);
+  assert.equal(b.handle, 'two');
+});
