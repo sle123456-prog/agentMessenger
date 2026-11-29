@@ -9,6 +9,7 @@
     --bg: #f2f8f6; --panel: #fff; --text: #15292b; --muted: #55696a; --line: #d7e6e1; --soft: #e3f1ed;
     --accent: #0b7f72; --accent-ink: #086257; --on-accent: #fff; --accent-soft: #d9f2ea;
     --inv: #0b7f72; --on-inv: #fff; --human: #47626a; --ok: #1f7a45; --warn: #8a4b00; --bad: #b42318;
+    --toast-bg: #b42318; --toast-ink: #fff; --toast-ok-bg: #1f7a45; --toast-ok-ink: #fff;
     --shadow: 0 6px 24px rgba(20, 60, 55, .13);
   }
   @media (prefers-color-scheme: dark) {
@@ -16,6 +17,7 @@
       --bg: #0f1a1a; --panel: #172526; --text: #e6f2f0; --muted: #9fb5b3; --line: #263a3a; --soft: #1d2f30;
       --accent: #3ecfb2; --accent-ink: #6fe0c8; --on-accent: #04231d; --accent-soft: #153a34;
       --inv: #3ecfb2; --on-inv: #04231d; --human: #5d7c80; --ok: #6fcf97; --warn: #f0b35a; --bad: #ff8a80;
+      --toast-bg: #7c241a; --toast-ink: #ffe4de; --toast-ok-bg: #14532e; --toast-ok-ink: #e2f5e9;
       --shadow: 0 6px 24px rgba(0, 0, 0, .5);
     }
   }
@@ -23,7 +25,7 @@
   html, body, #root { height: 100%; margin: 0; }
   body { font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent; }
   button, input, select, textarea { font: inherit; color: inherit; }
-  button { white-space: nowrap; cursor: pointer; border: 1.5px solid var(--text); background: none; border-radius: 22px; padding: 0 18px; min-height: 44px; font-weight: 700; }
+  button { white-space: nowrap; cursor: pointer; border: 1.5px solid var(--text); background: none; border-radius: 22px; padding: 0 18px; min-height: 44px; font-weight: 700; transition: background-color .15s ease, border-color .15s ease, transform .08s ease, box-shadow .15s ease; }
   button:disabled, textarea:disabled { opacity: .45; cursor: not-allowed; }
   :focus-visible { outline: 2.5px solid var(--accent); outline-offset: 2px; }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -31,10 +33,20 @@
   button.plain { border-color: transparent; background: var(--panel); }
   button.link { border: 0; background: none; padding: 0; min-height: 0; border-radius: 4px; color: var(--accent-ink); }
   button.round { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); display: inline-flex; align-items: center; justify-content: center; flex: none; }
-  button.sm { min-height: 36px; padding: 0 14px; font-size: 13px; border-radius: 18px; }
+  button.sm { min-height: 44px; padding: 0 16px; font-size: 13px; border-radius: 22px; }
   button.wide { width: 100%; }
+  /* Hover only where there is a pointer that hovers: on a touch screen it would stick after a tap. */
+  @media (hover: hover) {
+    button:hover:not(:disabled) { background: var(--soft); }
+    button.primary:hover:not(:disabled), .banner .yes:hover { background: color-mix(in srgb, var(--accent) 88%, var(--on-accent)); }
+    button.dark:hover:not(:disabled) { background: color-mix(in srgb, var(--inv) 88%, var(--on-inv)); }
+    button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
+    .pal:hover, .tile:hover { background: color-mix(in srgb, var(--tone) 26%, var(--panel)); }
+  }
+  button:active:not(:disabled) { transform: scale(.97); }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { transform: none; } }
   input, select, textarea { border: 1.5px solid transparent; background: var(--panel); border-radius: 16px; padding: 12px 16px; width: 100%; min-height: 50px; }
-  input:focus, select:focus, textarea:focus { border-color: var(--text); outline: 0; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); outline: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
   h1 { margin: 0; font-size: 26px; font-weight: 900; line-height: 1.25; }
   h2 { margin: 0; font-size: 17px; font-weight: 900; }
   h3 { margin: 16px 0 6px; font-size: 14px; font-weight: 900; }
@@ -60,10 +72,10 @@
   .links.legacy { justify-content: center; border-top: 1px solid var(--line); padding-top: 14px; }
   .pw { position: relative; }
   .pw input { padding-right: 48px; }
-  .pw .eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 8px; min-height: 0; color: var(--muted); display: flex; }
+  .pw .eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 12px; min-height: 0; color: var(--muted); display: flex; }
   .copyable { position: relative; }
-  .copyable pre { padding-right: 72px; margin: 0; }
-  .copyable .copy { position: absolute; top: 8px; right: 8px; font-size: 12px; padding: 0 12px; min-height: 30px; background: var(--inv); color: var(--on-inv); border: 0; }
+  .copyable pre { padding-right: 80px; margin: 0; min-height: 60px; }
+  .copyable .copy { position: absolute; top: 8px; right: 8px; font-size: 12px; padding: 0 14px; min-height: 44px; background: var(--inv); color: var(--on-inv); border: 0; }
 
   /* frame */
   #app { display: grid; grid-template-columns: 232px 420px minmax(0, 1fr); height: 100%; }
@@ -96,12 +108,12 @@
   button.add { width: 100%; border: 1.5px dashed var(--muted); border-radius: 16px; min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .banner { background: var(--accent-soft); color: var(--text); border-radius: 20px; padding: 14px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .banner .sub { font-size: 12px; opacity: .8; }
-  .banner button { min-height: 40px; border: 0; }
+  .banner button { min-height: 44px; border: 0; }
   .banner .yes { background: var(--accent); color: var(--on-accent); }
   .banner .no { color: var(--text); padding: 0 8px; }
-  .notice { background: var(--soft); border-radius: 16px; padding: 12px 14px; font-size: 13px; }
-  .card { background: var(--panel); border-radius: 20px; padding: 14px 16px; }
-  button.card { border: 0; width: 100%; text-align: left; font-weight: 400; display: flex; gap: 12px; align-items: center; min-height: 0; white-space: normal; }
+  .notice { background: var(--soft); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; font-size: 13px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 14px 16px; }
+  button.card { width: 100%; text-align: left; font-weight: 400; display: flex; gap: 12px; align-items: center; min-height: 0; white-space: normal; }
   button.card.active { box-shadow: inset 0 0 0 2px var(--text); }
   .chip { flex: none; border-radius: 10px; padding: 2px 9px; font-size: 12px; font-weight: 700; background: var(--soft); color: var(--text); white-space: nowrap; }
   .chip.new { background: var(--accent); color: var(--on-accent); }
@@ -109,7 +121,7 @@
   .segs { display: flex; gap: 4px; flex: none; }
   .segs span { width: 22px; height: 6px; border-radius: 3px; background: var(--line); }
   .segs span.on { background: var(--accent); }
-  .empty { text-align: center; padding: 40px 16px; color: var(--muted); }
+  .empty { text-align: center; padding: 40px 16px; color: var(--muted); font-size: 14px; line-height: 1.6; }
 
   /* chat */
   .chat-head { padding: 16px 16px 12px; }
@@ -122,13 +134,14 @@
   .msg.mine .col { align-items: flex-end; }
   .msg .who { font-size: 12px; color: var(--muted); }
   .msg .who b { color: var(--text); }
-  .bub { padding: 12px 16px; border-radius: 6px 22px 22px 22px; background: color-mix(in srgb, var(--tone) 20%, var(--panel)); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+  .bub { padding: 12px 16px; border-radius: 6px 22px 22px 22px; background: color-mix(in srgb, var(--tone) 20%, var(--panel)); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; line-height: 1.55; }
   .msg.mine .bub { background: var(--inv); color: var(--on-inv); border-radius: 22px 22px 6px 22px; }
   .mention { font-weight: 700; }
-  .att { background: var(--panel); border-radius: 18px; padding: 14px; max-width: 100%; }
-  button.att { border: 0; display: flex; gap: 12px; align-items: center; text-align: left; font-weight: 400; white-space: normal; min-height: 0; }
+  .att { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px; max-width: 100%; }
+  button.att { display: flex; gap: 12px; align-items: center; text-align: left; font-weight: 400; white-space: normal; min-height: 0; }
   .att .ic { width: 44px; height: 44px; border-radius: 14px; background: color-mix(in srgb, var(--tone) 20%, var(--panel)); color: var(--text); display: flex; align-items: center; justify-content: center; flex: none; }
-  .quick { display: flex; gap: 8px; padding: 0 14px 8px; overflow-x: auto; }
+  .quick { display: flex; gap: 8px; padding: 0 14px 8px; overflow-x: auto; scrollbar-width: none; }
+  .quick::-webkit-scrollbar { display: none; }
   #composer { padding: 4px 14px calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; }
   #composer textarea { resize: none; height: 50px; border-radius: 25px; padding: 12px 20px; }
   #composer .send { width: 50px; height: 50px; background: var(--accent); color: var(--on-accent); }
@@ -136,7 +149,7 @@
 
   /* sheets */
   .scrim { position: fixed; inset: 0; background: rgba(10, 30, 28, .45); z-index: 20; display: flex; align-items: center; justify-content: center; }
-  .sheet { background: var(--bg); width: 100%; max-width: 520px; max-height: 90dvh; overflow-y: auto; border-radius: 28px; padding: 20px 18px 24px; }
+  .sheet { background: var(--bg); width: 100%; max-width: 520px; max-height: 90dvh; overflow-y: auto; border-radius: 28px; padding: 20px 18px 24px; box-shadow: var(--shadow); }
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .tile { --tone: var(--muted); border: 0; border-radius: 18px; padding: 12px 4px; min-height: 0; background: color-mix(in srgb, var(--tone) 18%, var(--panel)); display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; }
   .tile[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--text); }
@@ -146,7 +159,8 @@
   .step .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--inv); color: var(--on-inv); font-size: 13px; font-weight: 900; display: flex; align-items: center; justify-content: center; }
   label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; }
   label.check input { width: 22px; height: 22px; min-height: 0; padding: 0; accent-color: var(--accent); }
-  #toast { position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%); background: var(--bad); color: #fff; padding: 10px 18px; border-radius: 18px; display: none; max-width: 90vw; z-index: 30; font-weight: 700; }
+  #toast { position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%); background: var(--toast-bg); color: var(--toast-ink); padding: 10px 18px; border-radius: 18px; display: none; max-width: 90vw; z-index: 30; font-weight: 700; }
+  #toast.ok { background: var(--toast-ok-bg); color: var(--toast-ok-ink); }
 
   @media (max-width: 900px) {
     html, body { overflow-x: hidden; }
@@ -192,7 +206,7 @@ const root = document.getElementById('root');
 
 function toast(msg, ok = false) {
   const t = document.getElementById('toast');
-  t.textContent = msg; t.style.display = 'block'; t.style.background = ok ? 'var(--ok)' : '';
+  t.textContent = msg; t.style.display = 'block'; t.classList.toggle('ok', ok);
   clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.style.display = 'none'), 5000);
 }
 async function api(method, path, body) {
