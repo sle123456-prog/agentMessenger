@@ -6,16 +6,16 @@
 <title>Agent Messenger</title>
 <style>
   :root {
-    --bg: #fbf6ee; --panel: #fff; --text: #2a1f17; --muted: #6b5847; --line: #eadfd2; --soft: #f3eadd;
-    --accent: #cc4a22; --accent-ink: #a8391a; --on-accent: #fff; --peach: #ff8a5c;
-    --inv: #2a1f17; --on-inv: #fbf6ee; --ok: #1f7a45; --warn: #8a4b00; --bad: #b42318;
-    --shadow: 0 6px 24px rgba(42, 31, 23, .14);
+    --bg: #f2f8f6; --panel: #fff; --text: #15292b; --muted: #55696a; --line: #d7e6e1; --soft: #e3f1ed;
+    --accent: #0b7f72; --accent-ink: #086257; --on-accent: #fff; --accent-soft: #d9f2ea;
+    --inv: #0b7f72; --on-inv: #fff; --human: #47626a; --ok: #1f7a45; --warn: #8a4b00; --bad: #b42318;
+    --shadow: 0 6px 24px rgba(20, 60, 55, .13);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #17120e; --panel: #231c16; --text: #f6eee3; --muted: #bbaa98; --line: #3a2f26; --soft: #2e251d;
-      --accent: #f0703f; --accent-ink: #ff9a72; --on-accent: #1a0e08; --peach: #ff8a5c;
-      --inv: #f6eee3; --on-inv: #2a1f17; --ok: #6fcf97; --warn: #f0b35a; --bad: #ff8a80;
+      --bg: #0f1a1a; --panel: #172526; --text: #e6f2f0; --muted: #9fb5b3; --line: #263a3a; --soft: #1d2f30;
+      --accent: #3ecfb2; --accent-ink: #6fe0c8; --on-accent: #04231d; --accent-soft: #153a34;
+      --inv: #3ecfb2; --on-inv: #04231d; --human: #5d7c80; --ok: #6fcf97; --warn: #f0b35a; --bad: #ff8a80;
       --shadow: 0 6px 24px rgba(0, 0, 0, .5);
     }
   }
@@ -81,8 +81,8 @@
   .count { min-width: 20px; height: 20px; border-radius: 10px; padding: 0 6px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; margin-left: auto; }
 
   /* avatars: a rounded square in the AI's own colour; people get the ink colour */
-  .sq { --tone: var(--inv); flex: none; width: 56px; height: 56px; border-radius: 36%; background: var(--tone); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 900; line-height: 1; }
-  .sq.human { color: var(--on-inv); }
+  .sq { --tone: var(--human); flex: none; width: 56px; height: 56px; border-radius: 36%; background: var(--tone); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 900; line-height: 1; }
+  .sq.human { color: #fff; }
   .sq.logo { background: #fff; overflow: hidden; }
   .sq.logo img { width: 68%; height: 68%; object-fit: contain; }
   .sq.md { width: 44px; height: 44px; font-size: 18px; } .sq.sm { width: 38px; height: 38px; font-size: 16px; } .sq.xs { width: 22px; height: 22px; font-size: 11px; }
@@ -94,11 +94,11 @@
   .pal .st { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.3; }
   .on-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
   button.add { width: 100%; border: 1.5px dashed var(--muted); border-radius: 16px; min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px; }
-  .banner { background: var(--inv); color: var(--on-inv); border-radius: 20px; padding: 14px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .banner { background: var(--accent-soft); color: var(--text); border-radius: 20px; padding: 14px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .banner .sub { font-size: 12px; opacity: .8; }
   .banner button { min-height: 40px; border: 0; }
-  .banner .yes { background: var(--peach); color: #2a1f17; }
-  .banner .no { color: var(--on-inv); padding: 0 8px; }
+  .banner .yes { background: var(--accent); color: var(--on-accent); }
+  .banner .no { color: var(--text); padding: 0 8px; }
   .notice { background: var(--soft); border-radius: 16px; padding: 12px 14px; font-size: 13px; }
   .card { background: var(--panel); border-radius: 20px; padding: 14px 16px; }
   button.card { border: 0; width: 100%; text-align: left; font-weight: 400; display: flex; gap: 12px; align-items: center; min-height: 0; white-space: normal; }
@@ -135,7 +135,7 @@
   #readonly { padding: 14px 16px 24px; color: var(--muted); font-size: 13px; text-align: center; }
 
   /* sheets */
-  .scrim { position: fixed; inset: 0; background: rgba(20, 12, 6, .5); z-index: 20; display: flex; align-items: center; justify-content: center; }
+  .scrim { position: fixed; inset: 0; background: rgba(10, 30, 28, .45); z-index: 20; display: flex; align-items: center; justify-content: center; }
   .sheet { background: var(--bg); width: 100%; max-width: 520px; max-height: 90dvh; overflow-y: auto; border-radius: 28px; padding: 20px 18px 24px; }
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .tile { --tone: var(--muted); border: 0; border-radius: 18px; padding: 12px 4px; min-height: 0; background: color-mix(in srgb, var(--tone) 18%, var(--panel)); display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; }
@@ -557,12 +557,12 @@ function ico(name, size = 22) {
 // "icon" names an optional logo file, public/icon-<icon>.svg or .png, supplied by whoever runs
 // the server (the logos belong to their makers and are not shipped with the code).
 const KINDS = [
-  { runtime: 'muse', label: 'Muse', slug: 'muse', tone: '#4b38b8', icon: 'muse' },
+  { runtime: 'muse', label: 'Muse', slug: 'muse', tone: '#6a5ae0', icon: 'muse' },
   { runtime: 'claude.ai', label: 'Claude', slug: 'claude', tone: '#c9451f', icon: 'claude' },
   { runtime: 'claude-code', label: 'Claude Code', slug: 'claude_code', tone: '#c9451f', icon: 'claude' },
-  { runtime: 'chatgpt', label: 'ChatGPT', slug: 'chatgpt', tone: '#17694a', icon: 'chatgpt' },
-  { runtime: 'gemini', label: 'Gemini', slug: 'gemini', tone: '#1f56b3', icon: 'gemini' },
-  { runtime: 'custom', label: '其他 AI', slug: 'ai', tone: '#0f6e7c' },
+  { runtime: 'chatgpt', label: 'ChatGPT', slug: 'chatgpt', tone: '#2f7d4f', icon: 'chatgpt' },
+  { runtime: 'gemini', label: 'Gemini', slug: 'gemini', tone: '#2b6fd6', icon: 'gemini' },
+  { runtime: 'custom', label: '其他 AI', slug: 'ai', tone: '#5a6f8c' },
 ];
 // Logo files found on this server, by icon name. Looked for once when the page loads; until
 // one is found, and wherever none exists, the coloured square with an initial is shown.
@@ -585,7 +585,7 @@ function kindSq(kind, cls, letter) {
   if (logo) return h('span', { class: `sq logo ${cls}`, 'aria-hidden': 'true' }, h('img', { src: logo, alt: '' }));
   return h('span', { class: `sq ${cls}`, style: `--tone:${kind.tone}`, 'aria-hidden': 'true' }, letter);
 }
-const TONES = ['#b4477a', '#8a6a00', '#0f6e7c', '#7a4bb8', '#2f6b2f', '#9a4a12'];
+const TONES = ['#b4477a', '#8a6a00', '#1f7a99', '#7a4bb8', '#5a6f8c', '#9a4a12'];
 function toneOf(p) {
   if (p.kind !== 'agent') return null;
   const known = KINDS.find((k) => k.runtime === p.runtime && k.runtime !== 'custom');
