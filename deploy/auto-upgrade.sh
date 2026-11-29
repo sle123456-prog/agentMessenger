@@ -1,95 +1,107 @@
 #!/usr/bin/env bash
-# Upgrade this server when a new release tag (vMAJOR.MINOR.PATCH) appears in the
-# repository it was installed from. Run by the agent-messenger-upgrade timer, which
-# install.sh sets up with --auto-upgrade; can also be run by hand as root.
+# Upgrade this copy of Agent Messenger when the repository it was installed from has
+# something new for it. Run by the <service>-upgrade timer, which install.sh sets up with
+# --auto-upgrade; can also be run by hand as root.
 #
-# Commits on branches never trigger anything: only a new tag does, and only one that
-# is higher than the last tag this server has seen. Before upgrading, the database is
-# copied aside; if the new version does not come up healthy, the previous code is
-# put back and the service restarted.
+# What counts as new depends on how the copy was installed:
+#   - by default, a release tag (vMAJOR.MINOR.PATCH) higher than the last one this server
+#     has seen; commits on branches never trigger anything;
+#   - with --follow <branch>, any new commit at the head of that branch.
+# Before upgrading, the database is copied aside; if the new version does not come up
+# healthy, the previous code is put back and the service restarted.
 set -euo pipefail
 
-APP_DIR=/opt/agent-messenger
-DATA_DIR=/var/lib/agent-messenger
-CONF_DIR=/etc/agent-messenger
-STATE="$CONF_DIR/auto-upgrade.tag"   # the highest release tag this server has seen or installed
+# The copy this script belongs to: /opt/agent-messenger, or /opt/agent-messenger-<name>.
+APP_DIR="${AM_APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+SVC="$(basename "$APP_DIR")"
+DATA_DIR="${AM_DATA_DIR:-/var/lib/$SVC}"
+CONF_DIR="${AM_CONF_DIR:-/etc/$SVC}"
+STATE="$CONF_DIR/auto-upgrade.tag"   # the newest release tag, or branch commit, this server has seen or installed
 KEEP_BACKUPS=5
 
 log() { echo "[auto-upgrade] $*"; }
+NAME=""; FOLLOW=""
 # shellcheck disable=SC1091
-. "$CONF_DIR/install.conf"            # DOMAIN, EMAIL, WITH_BRIDGE as given to install.sh
+. "$CONF_DIR/install.conf"            # DOMAIN, EMAIL, WITH_BRIDGE, NAME, FOLLOW as given to install.sh
 PORT="$(grep -E '^PORT=' "$CONF_DIR/server.env" | cut -d= -f2 || echo 8787)"
 
-latest_tag() {
-  git -C "$APP_DIR" ls-remote --tags --refs origin 'v*' 2>/dev/null \
-    | sed -n 's#.*refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -V | tail -1
+latest() {
+  if [ -n "$FOLLOW" ]; then
+    git -C "$APP_DIR" ls-remote origin "refs/heads/$FOLLOW" 2>/dev/null | cut -c1-12
+  else
+    git -C "$APP_DIR" ls-remote --tags --refs origin 'v*' 2>/dev/null \
+      | sed -n 's#.*refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -V | tail -1
+  fi
 }
+WHAT="${FOLLOW:+commit on $FOLLOW}"; WHAT="${WHAT:-release}"
 
 # This runs every few minutes, so a repository that cannot be reached right now is not an
 # error worth a failed unit: say so and let the next run try again.
-if ! LATEST="$(latest_tag)"; then log "could not reach the repository; will try again"; exit 0; fi
+if ! LATEST="$(latest)"; then log "could not reach the repository; will try again"; exit 0; fi
 if [ -z "$LATEST" ]; then
   # Nothing to follow yet. When enabling, start from "below every release" so that the
   # first tag ever published is installed; say so once, not on every check.
-  if [ "${1:-}" = "--init" ]; then
+  if [ "${1:-}" = "--init" ] && [ -z "$FOLLOW" ]; then
     echo "v0.0.0" > "$STATE"
     log "no release tags in the repository yet; the first one published will be installed"
   fi
   exit 0
 fi
 
-# First run after enabling: remember where we are, do not install anything. Only tags
-# published from now on cause an upgrade.
+# First run after enabling: remember where we are, do not install anything. Only what is
+# published from now on causes an upgrade.
 if [ "${1:-}" = "--init" ] || [ ! -f "$STATE" ]; then
   echo "$LATEST" > "$STATE"
-  log "watching for releases newer than $LATEST"
+  log "watching for anything newer than $WHAT $LATEST"
   exit 0
 fi
 
 SEEN="$(cat "$STATE")"
-if [ "$LATEST" = "$SEEN" ] || [ "$(printf '%s\n%s\n' "$SEEN" "$LATEST" | sort -V | tail -1)" != "$LATEST" ]; then
-  # The usual outcome, many times a day: stay quiet so the log only shows real events.
-  exit 0
-fi
+# The usual outcome, many times a day: stay quiet so the log only shows real events.
+[ "$LATEST" = "$SEEN" ] && exit 0
+# Tags only ever move forward; a branch head that differs is new by definition.
+if [ -z "$FOLLOW" ] && [ "$(printf '%s\n%s\n' "$SEEN" "$LATEST" | sort -V | tail -1)" != "$LATEST" ]; then exit 0; fi
 
-log "new release $LATEST (was $SEEN): upgrading"
+log "new $WHAT $LATEST (was $SEEN): upgrading"
 PREV="$(git -C "$APP_DIR" rev-parse HEAD)"
 PREV_VERSION="$(cat "$CONF_DIR/version" 2>/dev/null || echo unknown)"
 
 # Copy the database aside while the service is stopped, so the copy is consistent.
 BACKUPS="$DATA_DIR/backups"
 mkdir -p "$BACKUPS"
-systemctl stop agent-messenger
+systemctl stop "$SVC"
 for f in agent-messenger.db agent-messenger.db-wal agent-messenger.db-shm; do
-  [ -f "$DATA_DIR/$f" ] && cp -p "$DATA_DIR/$f" "$BACKUPS/pre-$LATEST-$f"
+  [ -f "$DATA_DIR/$f" ] && cp "$DATA_DIR/$f" "$BACKUPS/pre-$LATEST-$f"
 done
-# Keep the copies of the most recent releases only.
-find "$BACKUPS" -maxdepth 1 -name 'pre-v*-agent-messenger.db' -printf '%f\n' | sed 's/-agent-messenger\.db$//' | sort -V | head -n -"$KEEP_BACKUPS" \
-  | while read -r old; do rm -f "$BACKUPS/$old"-agent-messenger.db*; done
+# Keep the copies from the most recent upgrades only.
+{ ls -t "$BACKUPS"/pre-*-agent-messenger.db 2>/dev/null || true; } | tail -n +$((KEEP_BACKUPS + 1)) \
+  | while read -r old; do rm -f "$old" "$old-wal" "$old-shm"; done
 
-ARGS=(--domain "$DOMAIN" --ref "$LATEST")
+if [ -n "$FOLLOW" ]; then REF="$FOLLOW"; FETCH="$FOLLOW"; else REF="$LATEST"; FETCH="refs/tags/$LATEST:refs/tags/$LATEST"; fi
+ARGS=(--domain "$DOMAIN" --ref "$REF")
 [ -n "${EMAIL:-}" ] && ARGS+=(--email "$EMAIL")
 [ "${WITH_BRIDGE:-0}" = 1 ] && ARGS+=(--with-bridge)
+[ -n "$NAME" ] && ARGS+=(--name "$NAME")
 
-# Use the installer that ships with the new release, not the old one on disk.
-git -C "$APP_DIR" fetch --quiet --depth 1 origin "refs/tags/$LATEST:refs/tags/$LATEST"
-if git -C "$APP_DIR" show "$LATEST:deploy/install.sh" | bash -s -- "${ARGS[@]}" \
+# Use the installer that ships with the new version, not the old one on disk.
+git -C "$APP_DIR" fetch --quiet --depth 1 origin "$FETCH"
+if git -C "$APP_DIR" show "FETCH_HEAD:deploy/install.sh" | bash -s -- "${ARGS[@]}" \
    && curl -fsS -m 10 "http://127.0.0.1:$PORT/healthz" >/dev/null; then
   echo "$LATEST" > "$STATE"
-  log "now running $LATEST"
+  log "now running $WHAT $LATEST"
   exit 0
 fi
 
 log "upgrade to $LATEST FAILED: restoring the previous version"
 git -C "$APP_DIR" checkout --quiet --detach "$PREV"
 echo "$PREV_VERSION" > "$CONF_DIR/version"
-systemctl restart agent-messenger
+systemctl restart "$SVC"
 sleep 2
 if curl -fsS -m 10 "http://127.0.0.1:$PORT/healthz" >/dev/null; then
   log "still running $PREV_VERSION; database copy from before the attempt: $BACKUPS/pre-$LATEST-agent-messenger.db"
 else
-  log "previous version did NOT come back up; see: journalctl -u agent-messenger -n 50"
+  log "previous version did NOT come back up; see: journalctl -u $SVC -n 50"
 fi
-# Remember the failed tag so the same release is not retried on every check; a newer tag will be tried.
+# Remember what failed so the same version is not retried on every check; a newer one will be tried.
 echo "$LATEST" > "$STATE"
 exit 1

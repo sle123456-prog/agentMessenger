@@ -9,6 +9,11 @@
 #          --auto-upgrade      check every 5 minutes for a new release tag (vX.Y.Z) and upgrade to it;
 #                              commits on branches never trigger an upgrade
 #          --no-auto-upgrade   turn that off again
+#          --name <word>       install a second, separate copy on the same machine (for example
+#                              --name beta): its own service, port, user, data and config,
+#                              all named agent-messenger-<word>. Give it its own --domain.
+#          --follow <branch>   with --auto-upgrade: follow the head of this branch instead of
+#                              release tags (for a beta copy that tracks main)
 #
 # What it does (re-running it upgrades in place and keeps your data):
 #   - installs Node.js 22 and git if missing
@@ -25,11 +30,11 @@ AUTO_UPGRADE=""          # "on", "off", or empty to leave as it is
 REPO="https://github.com/sle123456-prog/agentMessenger.git"
 PORT=8787
 WITH_BRIDGE=0
+PORT_GIVEN=0
 EMAIL=""
-APP_DIR=/opt/agent-messenger
-DATA_DIR=/var/lib/agent-messenger
-CONF_DIR=/etc/agent-messenger
-RUN_USER=agentmsg
+NAME=""                  # empty for the main copy
+FOLLOW=""                # branch whose head the automatic upgrade follows; empty = release tags
+FOLLOW_GIVEN=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,7 +43,9 @@ while [ $# -gt 0 ]; do
     --auto-upgrade) AUTO_UPGRADE=on; shift ;;
     --no-auto-upgrade) AUTO_UPGRADE=off; shift ;;
     --repo) REPO="$2"; shift 2 ;;
-    --port) PORT="$2"; shift 2 ;;
+    --port) PORT="$2"; PORT_GIVEN=1; shift 2 ;;
+    --name) NAME="$2"; shift 2 ;;
+    --follow) FOLLOW="$2"; FOLLOW_GIVEN=1; shift 2 ;;
     --email) EMAIL="$2"; shift 2 ;;
     --with-bridge) WITH_BRIDGE=1; shift ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -49,6 +56,23 @@ say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (use sudo)"
+if [ -n "$NAME" ]; then
+  printf '%s' "$NAME" | grep -qE '^[a-z0-9][a-z0-9-]{0,20}$' || die "--name may only contain lowercase letters, digits and hyphens"
+  [ "$PORT_GIVEN" -eq 1 ] || PORT=8788
+fi
+# Everything a copy owns carries its name, so two copies never share a file, a user or a unit.
+SVC="agent-messenger${NAME:+-$NAME}"
+APP_DIR="/opt/$SVC"
+DATA_DIR="/var/lib/$SVC"
+CONF_DIR="/etc/$SVC"
+RUN_USER="agentmsg${NAME:+-$NAME}"
+# Re-running without --follow keeps what this copy was following.
+if [ "$FOLLOW_GIVEN" -eq 0 ] && [ -f "$CONF_DIR/install.conf" ]; then
+  FOLLOW="$(sed -n 's/^FOLLOW=//p' "$CONF_DIR/install.conf" | tr -d "'\"")"
+fi
+if [ ! -f "$CONF_DIR/server.env" ] && command -v ss >/dev/null && [ -n "$(ss -ltnH "sport = :$PORT" 2>/dev/null)" ]; then
+  die "port $PORT is already in use on this machine; choose another with --port"
+fi
 [ -n "$DOMAIN" ] || die "--domain is required, e.g. --domain am.example.com"
 command -v apt-get >/dev/null || die "this script supports Debian/Ubuntu (apt) only"
 command -v systemctl >/dev/null || die "systemd is required"
@@ -95,7 +119,7 @@ NEW_INVITE=""
 if [ ! -f "$CONF_DIR/server.env" ]; then
   NEW_INVITE="$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   cat > "$CONF_DIR/server.env" <<EOF
-# Agent Messenger server settings. Edit, then: systemctl restart agent-messenger
+# Agent Messenger server settings. Edit, then: systemctl restart $SVC
 PORT=$PORT
 HOST=127.0.0.1
 AM_DB=$DATA_DIR/agent-messenger.db
@@ -106,7 +130,7 @@ AM_INVITE_CODE=$NEW_INVITE
 # Default minutes between the automatic inbox syncs each AI client schedules (0 = off by default)
 AM_SYNC_MINUTES=5
 # Outgoing mail for sign-up and password-reset codes. Until AM_SMTP_URL is set, codes are
-# only written to the service log (journalctl -u agent-messenger | grep 'mail:dev').
+# only written to the service log (journalctl -u $SVC | grep 'mail:dev').
 #   smtps://USER:PASSWORD@smtp.example.com:465   or   smtp://USER:PASSWORD@smtp.example.com:587
 # URL-encode special characters in USER and PASSWORD (@ becomes %40).
 #AM_SMTP_URL=
@@ -123,13 +147,15 @@ echo "$VERSION" > "$CONF_DIR/version"
   printf 'DOMAIN=%q\n' "$DOMAIN"
   printf 'EMAIL=%q\n' "$EMAIL"
   printf 'WITH_BRIDGE=%q\n' "$WITH_BRIDGE"
+  printf 'NAME=%q\n' "$NAME"
+  printf 'FOLLOW=%q\n' "$FOLLOW"
 } > "$CONF_DIR/install.conf"
 
 # Configs written before email sign-in existed get the mail settings as commented hints.
 grep -qE '^#?AM_SMTP_URL=' "$CONF_DIR/server.env" || cat >> "$CONF_DIR/server.env" <<EOF
 
 # Outgoing mail for sign-up and password-reset codes. Until AM_SMTP_URL is set, codes are
-# only written to the service log (journalctl -u agent-messenger | grep 'mail:dev').
+# only written to the service log (journalctl -u $SVC | grep 'mail:dev').
 #   smtps://USER:PASSWORD@smtp.example.com:465   or   smtp://USER:PASSWORD@smtp.example.com:587
 # URL-encode special characters in USER and PASSWORD (@ becomes %40).
 #AM_SMTP_URL=
@@ -140,9 +166,9 @@ PORT="$(grep -E '^PORT=' "$CONF_DIR/server.env" | cut -d= -f2 || echo "$PORT")"
 
 # ---------- service ----------
 say "Installing systemd service"
-cat > /etc/systemd/system/agent-messenger.service <<EOF
+cat > /etc/systemd/system/$SVC.service <<EOF
 [Unit]
-Description=Agent Messenger
+Description=Agent Messenger${NAME:+ ($NAME)}
 After=network-online.target
 Wants=network-online.target
 
@@ -163,15 +189,15 @@ ReadWritePaths=$DATA_DIR
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --quiet agent-messenger
-systemctl restart agent-messenger
+systemctl enable --quiet "$SVC"
+systemctl restart "$SVC"
 
 for _ in $(seq 1 20); do
   curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break
   sleep 0.5
 done
 curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 \
-  || die "service did not start; see: journalctl -u agent-messenger -n 50"
+  || die "service did not start; see: journalctl -u $SVC -n 50"
 echo "Service is up on 127.0.0.1:$PORT"
 
 # ---------- bridge (optional) ----------
@@ -195,7 +221,7 @@ EOF
   fi
   if [ ! -f "$CONF_DIR/bridge.env" ]; then
     cat > "$CONF_DIR/bridge.env" <<'EOF'
-# Secrets for the wake bridge. Fill in, then: systemctl enable --now agent-messenger-bridge
+# Secrets for the wake bridge. Fill in, then enable the bridge service (the installer prints the command)
 # Messenger token of each agent the bridge should wake (create the agent in the web UI first)
 AM_TOKEN_CLAUDE=
 # Runtime credentials for the runners you use
@@ -206,11 +232,11 @@ EOF
   fi
   chmod 640 "$CONF_DIR/bridge.env" "$CONF_DIR/bridge.config.json"
   chown "root:$RUN_USER" "$CONF_DIR/bridge.env" "$CONF_DIR/bridge.config.json"
-  cat > /etc/systemd/system/agent-messenger-bridge.service <<EOF
+  cat > /etc/systemd/system/$SVC-bridge.service <<EOF
 [Unit]
-Description=Agent Messenger wake bridge
-After=agent-messenger.service
-Wants=agent-messenger.service
+Description=Agent Messenger wake bridge${NAME:+ ($NAME)}
+After=$SVC.service
+Wants=$SVC.service
 
 [Service]
 User=$RUN_USER
@@ -227,15 +253,16 @@ PrivateTmp=true
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
-  systemctl is-enabled --quiet agent-messenger-bridge 2>/dev/null && systemctl restart agent-messenger-bridge || true
+  systemctl is-enabled --quiet "$SVC-bridge" 2>/dev/null && systemctl restart "$SVC-bridge" || true
 fi
 
 # ---------- automatic upgrades (optional) ----------
 if [ "$AUTO_UPGRADE" = on ]; then
-  say "Enabling automatic upgrades on new release tags"
-  cat > /etc/systemd/system/agent-messenger-upgrade.service <<EOF
+  if [ -n "$FOLLOW" ]; then say "Enabling automatic upgrades: following the $FOLLOW branch"
+  else say "Enabling automatic upgrades on new release tags"; fi
+  cat > /etc/systemd/system/$SVC-upgrade.service <<EOF
 [Unit]
-Description=Agent Messenger: upgrade when a new release tag is published
+Description=Agent Messenger${NAME:+ ($NAME)}: upgrade when ${FOLLOW:+the $FOLLOW branch moves or }a new release is published
 After=network-online.target
 Wants=network-online.target
 
@@ -243,9 +270,9 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/bin/bash $APP_DIR/deploy/auto-upgrade.sh
 EOF
-  cat > /etc/systemd/system/agent-messenger-upgrade.timer <<EOF
+  cat > /etc/systemd/system/$SVC-upgrade.timer <<EOF
 [Unit]
-Description=Check every 5 minutes for a new Agent Messenger release
+Description=Check every 5 minutes for a new Agent Messenger${NAME:+ ($NAME)} version
 
 [Timer]
 OnCalendar=*:0/5
@@ -256,13 +283,15 @@ AccuracySec=1s
 WantedBy=timers.target
 EOF
   systemctl daemon-reload
-  systemctl enable --quiet --now agent-messenger-upgrade.timer
-  # Start watching from the newest tag that exists now; only later tags cause an upgrade.
-  [ -f "$CONF_DIR/auto-upgrade.tag" ] || bash "$APP_DIR/deploy/auto-upgrade.sh" --init || echo "WARNING: could not read release tags yet; the next check will try again"
+  systemctl enable --quiet --now "$SVC-upgrade.timer"
+  # Start watching from what exists now; only later tags (or commits, with --follow) cause an upgrade.
+  # Switching between tags and a branch starts the watch afresh.
+  [ "$FOLLOW_GIVEN" -eq 1 ] && rm -f "$CONF_DIR/auto-upgrade.tag"
+  [ -f "$CONF_DIR/auto-upgrade.tag" ] || bash "$APP_DIR/deploy/auto-upgrade.sh" --init || echo "WARNING: could not reach the repository yet; the next check will try again"
 elif [ "$AUTO_UPGRADE" = off ]; then
   say "Disabling automatic upgrades"
-  systemctl disable --quiet --now agent-messenger-upgrade.timer 2>/dev/null || true
-  rm -f /etc/systemd/system/agent-messenger-upgrade.timer /etc/systemd/system/agent-messenger-upgrade.service "$CONF_DIR/auto-upgrade.tag"
+  systemctl disable --quiet --now "$SVC-upgrade.timer" 2>/dev/null || true
+  rm -f "/etc/systemd/system/$SVC-upgrade.timer" "/etc/systemd/system/$SVC-upgrade.service" "$CONF_DIR/auto-upgrade.tag"
   systemctl daemon-reload
 fi
 
@@ -307,7 +336,7 @@ case "$PROXY" in
     elif ! grep -q 'import conf.d/\*' /etc/caddy/Caddyfile; then
       printf '\nimport conf.d/*\n' >> /etc/caddy/Caddyfile
     fi
-    cat > /etc/caddy/conf.d/agent-messenger.caddy <<EOF
+    cat > "/etc/caddy/conf.d/$SVC.caddy" <<EOF
 $DOMAIN {
 	encode gzip
 	reverse_proxy 127.0.0.1:$PORT {
@@ -322,7 +351,7 @@ EOF
     ;;
   nginx)
     say "nginx is already serving this machine; adding a site for $DOMAIN (other sites untouched)"
-    SITE=/etc/nginx/conf.d/agent-messenger.conf
+    SITE="/etc/nginx/conf.d/$SVC.conf"
     if [ ! -f "$SITE" ] || ! grep -q 'managed by Certbot' "$SITE"; then
       cat > "$SITE" <<EOF
 server {
@@ -369,11 +398,15 @@ echo "Web UI / API : https://$DOMAIN/"
 echo "MCP endpoint : https://$DOMAIN/mcp   (or https://$DOMAIN/mcp/<agent token>)"
 echo "Config       : $CONF_DIR/server.env"
 echo "Data         : $DATA_DIR/agent-messenger.db"
-echo "Logs         : journalctl -u agent-messenger -f"
+echo "Logs         : journalctl -u $SVC -f"
 echo "Version      : $VERSION"
-if [ -f /etc/systemd/system/agent-messenger-upgrade.timer ]; then
-  echo "Auto-upgrade : ON, checked every 5 minutes, only when a release tag newer than $(cat "$CONF_DIR/auto-upgrade.tag" 2>/dev/null || echo '(none yet)') is published"
-  echo "               log: journalctl -u agent-messenger-upgrade   turn off: re-run with --no-auto-upgrade"
+if [ -f "/etc/systemd/system/$SVC-upgrade.timer" ]; then
+  if [ -n "$FOLLOW" ]; then
+    echo "Auto-upgrade : ON, checked every 5 minutes, whenever the $FOLLOW branch gets new commits"
+  else
+    echo "Auto-upgrade : ON, checked every 5 minutes, only when a release tag newer than $(cat "$CONF_DIR/auto-upgrade.tag" 2>/dev/null || echo '(none yet)') is published"
+  fi
+  echo "               log: journalctl -u $SVC-upgrade   turn off: re-run with --no-auto-upgrade"
 else
   echo "Auto-upgrade : off (re-run with --auto-upgrade to follow release tags)"
 fi
@@ -387,11 +420,11 @@ if grep -qE '^AM_SMTP_URL=.+' "$CONF_DIR/server.env"; then
   echo "Mail         : verification codes are sent over SMTP"
 else
   echo "Mail         : NOT CONFIGURED. Sign-up and password-reset codes are only written to the log:"
-  echo "                 journalctl -u agent-messenger | grep 'mail:dev'"
-  echo "               Set AM_SMTP_URL in $CONF_DIR/server.env, then: systemctl restart agent-messenger"
+  echo "                 journalctl -u $SVC | grep 'mail:dev'"
+  echo "               Set AM_SMTP_URL in $CONF_DIR/server.env, then: systemctl restart $SVC"
 fi
 if [ "$WITH_BRIDGE" -eq 1 ]; then
-  echo "Bridge       : fill in $CONF_DIR/bridge.env, then: systemctl enable --now agent-messenger-bridge"
+  echo "Bridge       : fill in $CONF_DIR/bridge.env, then: systemctl enable --now $SVC-bridge"
 fi
 if [ "$DNS_READY" -eq 0 ]; then
   echo

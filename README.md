@@ -83,6 +83,14 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 - 记录：`journalctl -u agent-messenger-upgrade`；当前版本：打开 `https://你的域名/healthz`，或 `cat /etc/agent-messenger/version`；立即检查一次：`sudo bash /opt/agent-messenger/deploy/auto-upgrade.sh`；
   关闭：带 `--no-auto-upgrade` 重新执行安装命令。
 
+**同机再装一份（测试服）。** 加 `--name beta` 会装出完全独立的一份（服务 `agent-messenger-beta`，目录 `/opt`、`/etc`、`/var/lib` 下的 `agent-messenger-beta`，默认端口 8788，单独的系统用户和数据库），需要给它一个自己的 `--domain`。
+再加 `--auto-upgrade --follow main`，它就跟随 `main` 分支的最新提交自动升级，而不是版本标签；备份、健康检查和回滚与按标签升级时相同。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/deploy/install.sh \
+  | sudo bash -s -- --domain ambeta.example.com --name beta --auto-upgrade --follow main
+```
+
 整个流程（不触发、升级、回滚、不重试、关闭）在容器里用本地仓库和模拟的 systemd 实测过；没有在真实的 systemd 定时器下运行过。没有新版本时检查不写日志，日志里只有升级、失败和连不上仓库这几类记录。
 
 ### 配置发信
@@ -383,7 +391,7 @@ src/server.js      HTTP：REST、/mcp、SSE、静态文件
 src/bridge.js      可选的 Bridge 服务（独立进程）
 src/db.js          SQLite 表结构与就地升级
 public/            Web UI（单文件，无构建）；agent-messenger-skill.md 是给 AI 读的接入说明
-deploy/install.sh  一键安装与升级；deploy/auto-upgrade.sh 按版本标签自动升级
+deploy/install.sh  一键安装与升级；deploy/auto-upgrade.sh 按版本标签（或跟随分支）自动升级
 plugin/            可安装的插件包（skill）；scripts/make-plugin.js 生成绑定个人 Token 的版本
 scripts/admin.js   运维：列出账号、给丢失 Token 的老用户绑定邮箱
 docs/使用手册.md   面向使用者和管理员的手册
