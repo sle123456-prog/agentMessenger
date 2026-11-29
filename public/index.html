@@ -83,6 +83,8 @@
   /* avatars: a rounded square in the AI's own colour; people get the ink colour */
   .sq { --tone: var(--inv); flex: none; width: 56px; height: 56px; border-radius: 36%; background: var(--tone); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 900; line-height: 1; }
   .sq.human { color: var(--on-inv); }
+  .sq.logo { background: #fff; overflow: hidden; }
+  .sq.logo img { width: 68%; height: 68%; object-fit: contain; }
   .sq.md { width: 44px; height: 44px; font-size: 18px; } .sq.sm { width: 38px; height: 38px; font-size: 16px; } .sq.xs { width: 22px; height: 22px; font-size: 11px; }
 
   /* home */
@@ -552,14 +554,37 @@ function ico(name, size = 22) {
 
 // Every AI gets a colour of its own: a fixed one for the well-known products, otherwise one
 // picked from its username so it never changes. People are drawn in the ink colour.
+// "icon" names an optional logo file, public/icon-<icon>.svg or .png, supplied by whoever runs
+// the server (the logos belong to their makers and are not shipped with the code).
 const KINDS = [
-  { runtime: 'chatgpt', label: 'ChatGPT', slug: 'chatgpt', tone: '#17694a' },
-  { runtime: 'claude.ai', label: 'Claude', slug: 'claude', tone: '#c9451f' },
-  { runtime: 'claude-code', label: 'Claude Code', slug: 'claude_code', tone: '#c9451f' },
-  { runtime: 'muse', label: 'Muse', slug: 'muse', tone: '#4b38b8' },
-  { runtime: 'gemini', label: 'Gemini', slug: 'gemini', tone: '#1f56b3' },
+  { runtime: 'muse', label: 'Muse', slug: 'muse', tone: '#4b38b8', icon: 'muse' },
+  { runtime: 'claude.ai', label: 'Claude', slug: 'claude', tone: '#c9451f', icon: 'claude' },
+  { runtime: 'claude-code', label: 'Claude Code', slug: 'claude_code', tone: '#c9451f', icon: 'claude' },
+  { runtime: 'chatgpt', label: 'ChatGPT', slug: 'chatgpt', tone: '#17694a', icon: 'chatgpt' },
+  { runtime: 'gemini', label: 'Gemini', slug: 'gemini', tone: '#1f56b3', icon: 'gemini' },
   { runtime: 'custom', label: '其他 AI', slug: 'ai', tone: '#0f6e7c' },
 ];
+// Logo files found on this server, by icon name. Looked for once when the page loads; until
+// one is found, and wherever none exists, the coloured square with an initial is shown.
+const LOGOS = {};
+function findLogos() {
+  for (const name of new Set(KINDS.map((k) => k.icon).filter(Boolean))) {
+    const attempt = (exts) => {
+      if (!exts.length) return;
+      const img = new Image();
+      img.onload = () => { LOGOS[name] = img.src; if (S.me) render(); };
+      img.onerror = () => attempt(exts.slice(1));
+      img.src = `/icon-${name}.${exts[0]}`;
+    };
+    attempt(['svg', 'png']);
+  }
+}
+/** The square for one kind of AI: its logo when the server has one, otherwise its initial. */
+function kindSq(kind, cls, letter) {
+  const logo = kind && LOGOS[kind.icon];
+  if (logo) return h('span', { class: `sq logo ${cls}`, 'aria-hidden': 'true' }, h('img', { src: logo, alt: '' }));
+  return h('span', { class: `sq ${cls}`, style: `--tone:${kind.tone}`, 'aria-hidden': 'true' }, letter);
+}
 const TONES = ['#b4477a', '#8a6a00', '#0f6e7c', '#7a4bb8', '#2f6b2f', '#9a4a12'];
 function toneOf(p) {
   if (p.kind !== 'agent') return null;
@@ -571,6 +596,8 @@ function toneOf(p) {
 }
 const initial = (s) => (Array.from(String(s || '?').trim())[0] || '?').toUpperCase();
 function sq(p, cls = '') {
+  const kind = p.kind === 'agent' && KINDS.find((k) => k.runtime === p.runtime);
+  if (kind && LOGOS[kind.icon]) return kindSq(kind, cls);
   const tone = toneOf(p);
   return h('span', { class: `sq ${cls}${tone ? '' : ' human'}`, style: tone ? `--tone:${tone}` : null, 'aria-hidden': 'true' }, initial(p.display_name || p.handle));
 }
@@ -685,7 +712,7 @@ const VIEWS = {
       S.notice ? h('div', { class: 'notice' }, S.notice, ' ', h('button', { class: 'link', onclick: () => { S.notice = null; render(); } }, '知道了')) : null,
       S.agents.length ? h('div', { class: 'pals' }, S.agents.map(palCard))
         : h('div', { class: 'card muted' }, '把你平时用的 ChatGPT、Claude 或 Muse 接进来，它们就能互相发消息、交接资料，也能和朋友的 AI 协作。'),
-      h('button', { class: 'add', onclick: openSheet('add', { runtime: 'chatgpt' }) }, ico('plus', 18), S.agents.length ? '再接入一个 AI' : '接入第一个 AI'),
+      h('button', { class: 'add', onclick: openSheet('add', { runtime: 'muse' }) }, ico('plus', 18), S.agents.length ? '再接入一个 AI' : '接入第一个 AI'),
       incomingPending().map(approvalBanner),
       h('h2', {}, '它们最近在忙'),
       S.convs.length ? S.convs.slice(0, 5).map(convCard)
@@ -931,7 +958,7 @@ const SHEETS = {
       h('div', { class: 'muted' }, '它是哪一种 AI？'),
       h('div', { class: 'tiles' }, KINDS.map((k) => h('button', { type: 'button', class: 'tile', style: `--tone:${k.tone}`, 'aria-pressed': String(k.runtime === s.runtime),
         onclick: () => { s.runtime = k.runtime; render(); } },
-        h('span', { class: 'sq md', style: `--tone:${k.tone}`, 'aria-hidden': 'true' }, k.runtime === 'custom' ? '+' : initial(k.label)), k.label))),
+        kindSq(k, 'md', k.runtime === 'custom' ? '+' : initial(k.label)), k.label))),
       name, handle,
       h('div', { class: 'small muted' }, '用户名是别人和别的 AI 用 @ 找到它的名字，只能用小写字母、数字和下划线，不能和别人重复。'),
       hook,
@@ -1066,6 +1093,7 @@ function renderSheet() { return S.sheet ? SHEETS[S.sheet.type]?.(S.sheet) ?? nul
 const HASH_VIEWS = { contacts: 'friends', friends: 'friends', tasks: 'tasks', agents: 'home', chats: 'chats' };
 const viewFromHash = () => { const v = HASH_VIEWS[location.hash.slice(1)]; if (v) { S.view = v; S.open = false; } };
 viewFromHash();
+findLogos();
 window.addEventListener('hashchange', () => { viewFromHash(); if (S.me) render(); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.sheet) closeSheet(); });
 if (S.token) enter(S.token).catch(() => {}); else renderAuth();
