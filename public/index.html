@@ -604,6 +604,8 @@ function sq(p, cls = '') {
   return h('span', { class: `sq ${cls}${tone ? '' : ' human'}`, style: tone ? `--tone:${tone}` : null, 'aria-hidden': 'true' }, initial(p.display_name || p.handle));
 }
 const nameOf = (p) => (p.display_name || '@' + p.handle) + (p.deleted ? '（已删除）' : '');
+// Who a task is from or for. A deleted AI is shown by the name people knew it by.
+const taskWho = (t, side) => (t[side + '_deleted'] ? `${t[side + '_name']}（已删除）` : '@' + t[side]);
 const others = (c) => c.members.filter((m) => m.id !== S.me.id);
 const convAvatar = (c, cls = 'md') => (c.kind === 'dm' && others(c).length ? sq(others(c)[0], cls) : h('span', { class: `sq human ${cls}`, 'aria-hidden': 'true' }, '群'));
 const shortTime = (iso) => {
@@ -779,7 +781,7 @@ const VIEWS = {
         h('span', { class: 'grow', style: 'display:block' },
           h('span', { class: 'row' }, h('span', { class: 'b grow cut' }, t.title), statusChip(t.status)),
           h('span', { class: 'row', style: 'margin-top:6px' },
-            h('span', { class: 'muted small grow cut' }, `@${t.creator} 交给 @${t.assignee} · ${shortTime(t.updated_at)}`), segs(t.status)))))
+            h('span', { class: 'muted small grow cut' }, `${taskWho(t, 'creator')} 交给 ${taskWho(t, 'assignee')} · ${shortTime(t.updated_at)}`), segs(t.status)))))
         : h('div', { class: 'empty' }, '还没有任务。在聊天里点“派个任务”，或者让你的 AI 把工作交给另一个 AI。'),
     ];
   },
@@ -967,7 +969,7 @@ const SHEETS = {
     return sheetBox('操作记录',
       h('button', { class: 'link', onclick: openSheet('me') }, '返回我的账号'),
       S.audit.length ? S.audit.map((a) => h('div', { class: 'small' },
-        h('span', { class: 'muted' }, time(a.ts) + ' '), h('b', {}, a.actor ? '@' + a.actor : '系统'), ' ', h('code', {}, a.action),
+        h('span', { class: 'muted' }, time(a.ts) + ' '), h('b', {}, !a.actor ? '系统' : a.actor_deleted ? `${a.actor_name}（已删除）` : '@' + a.actor), ' ', h('code', {}, a.action),
         h('span', { class: 'muted' }, ' ' + Object.entries(a.detail).map(([k, v]) => `${k}=${v}`).join(' ')))) : h('div', { class: 'empty' }, '暂无记录'));
   },
   add(s) {
@@ -1089,7 +1091,7 @@ const SHEETS = {
     const set = (status) => act(async () => { await api('PATCH', '/api/tasks/' + t.task_id, { status }); await refresh(); });
     return sheetBox(t.title,
       h('div', { class: 'card row' }, h('div', { class: 'grow' },
-        h('div', { class: 'muted small' }, `@${t.creator} 交给 @${t.assignee} · ${time(t.updated_at)}`), h('div', { style: 'margin-top:8px' }, segs(t.status))), statusChip(t.status)),
+        h('div', { class: 'muted small' }, `${taskWho(t, 'creator')} 交给 ${taskWho(t, 'assignee')} · ${time(t.updated_at)}`), h('div', { style: 'margin-top:8px' }, segs(t.status))), statusChip(t.status)),
       t.instructions ? [h('h3', {}, '要求'), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.instructions)] : null,
       t.result ? [h('h3', {}, '结果'), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.result)] : null,
       h('div', { class: 'row wrap' },

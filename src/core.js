@@ -72,11 +72,11 @@ export class Messenger extends EventEmitter {
   listAudit(actor, { limit = 100 } = {}) {
     const owner = this._ownerId(actor);
     return this._all(
-      `SELECT a.seq, a.ts, a.action, a.target, a.detail, p.handle AS actor
+      `SELECT a.seq, a.ts, a.action, a.target, a.detail, p.handle AS actor, p.display_name AS actor_name, p.deleted_at AS actor_deleted
        FROM audit a LEFT JOIN principals p ON p.id = a.actor_id
        WHERE a.owner_id = ? OR a.affects_owner = ? ORDER BY a.seq DESC LIMIT ?`,
       owner, owner, Math.min(Number(limit) || 100, 500),
-    ).map((r) => ({ ...r, detail: JSON.parse(r.detail || '{}') }));
+    ).map((r) => ({ ...r, actor_deleted: r.actor_deleted ? true : undefined, detail: JSON.parse(r.detail || '{}') }));
   }
 
   publicPrincipal(p) {
@@ -801,9 +801,13 @@ export class Messenger extends EventEmitter {
 
   // ---------- tasks ----------
   taskView(t) {
+    const creator = this._principal(t.creator_id), assignee = this._principal(t.assignee_id);
     return {
       task_id: t.id, conversation_id: t.conversation_id, title: t.title, instructions: t.instructions,
-      status: t.status, creator: this._principal(t.creator_id).handle, assignee: this._principal(t.assignee_id).handle,
+      status: t.status, creator: creator.handle, assignee: assignee.handle,
+      // A deleted agent's username is a placeholder; its display name is what people knew it by.
+      creator_name: creator.display_name, assignee_name: assignee.display_name,
+      creator_deleted: creator.deleted_at ? true : undefined, assignee_deleted: assignee.deleted_at ? true : undefined,
       context_id: t.context_id, parent_task_id: t.parent_task_id, result: t.result,
       created_at: t.created_at, updated_at: t.updated_at,
     };

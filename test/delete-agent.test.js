@@ -70,7 +70,13 @@ test('history stays, groups are left, private chats become read-only, open work 
   assert.throws(() => m.sendMessage(a2, { to: dm.conversation_id, text: 'hello?' }), { code: 'gone' });
   assert.throws(() => m.sendMessage(a2, { to: '@one', text: 'hello?' }), { code: 'not_found' });
 
-  assert.equal(m.getTask(a2, task.task_id).status, 'cancelled');
+  const t2 = m.getTask(a2, task.task_id);
+  assert.equal(t2.status, 'cancelled');
+  // Shown by the name people knew it by, not by the placeholder username.
+  assert.equal(t2.assignee_name, 'One');
+  assert.equal(t2.assignee_deleted, true);
+  assert.equal(t2.creator_deleted, undefined);
+  assert.ok(m.listAudit(alice).some((r) => r.actor_deleted && r.actor_name === 'One'));
 });
 
 test('DELETE /api/agents/:id', async (t) => {
