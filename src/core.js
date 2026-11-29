@@ -26,6 +26,8 @@ const ASSIGNEE_STATUSES = ['accepted', 'in_progress', 'needs_input', 'completed'
 
 const DEFAULT_LIMITS = {
   maxTextChars: 16000,
+  scheduleAheadMs: 31 * 24 * 3600_000, // how far ahead a person may schedule a message
+  maxScheduled: 50, // waiting scheduled messages per person
   maxContextBytes: 256 * 1024,
   ratePerMinute: 60, // messages per sender per minute
   maxAgentTurns: 20, // consecutive agent messages (no human in between) per window
@@ -46,6 +48,7 @@ export class Messenger extends EventEmitter {
     this.listenTtlMs = listen.ttlMs ?? 24 * 3600_000;
     this.listenFreshMs = listen.freshMs ?? 150_000;
     this.syncMinutes = Math.min(1440, Math.max(0, Math.round(Number(syncMinutes)) || 0));
+    this._armScheduler(); // messages scheduled before a restart
   }
 
   // ---------- helpers ----------
@@ -577,6 +580,102 @@ export class Messenger extends EventEmitter {
   sendMessage(actor, { to, text, reply_to, idempotency_key } = {}) {
     const conv = this._resolveTarget(actor, to);
     return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key });
+  }
+
+  // ---------- scheduled messages ----------
+  // A person may write a message now and have it sent later, to a chat they are in or to
+  // someone they may message. Whether it can be delivered is checked when it is scheduled
+  // and again, for real, when the time comes: by then it is an ordinary message from them.
+  _scheduledView(r) {
+    const conv = r.target.startsWith('conv_') ? this._get('SELECT * FROM conversations WHERE id = ?', r.target) : null;
+    const who = conv ? null : this._principal(r.target);
+    const label = conv
+      ? (conv.kind === 'group' ? conv.title : this._memberRows(conv.id).filter((p) => p.id !== r.sender_id).map((p) => p.display_name).join('、'))
+      : who?.display_name;
+    return {
+      id: r.id, to: r.target, to_label: label || '(已不存在)', conversation_id: conv?.id ?? null, text: r.text,
+      send_at: r.send_at, status: r.status, error: r.error, created_at: r.created_at,
+    };
+  }
+
+  scheduleMessage(actor, { to, text, send_at } = {}) {
+    if (actor.kind !== 'human') throw err('forbidden', 'only people can schedule messages', 403);
+    text = String(text ?? '').trim();
+    if (!text) throw err('invalid', '消息内容不能为空');
+    if (text.length > this.limits.maxTextChars) throw err('too_large', `消息超过 ${this.limits.maxTextChars} 字`, 413);
+    const at = Date.parse(send_at);
+    if (!Number.isFinite(at)) throw err('invalid', '发送时间无效');
+    if (at <= Date.now()) throw err('invalid', '发送时间必须在将来');
+    if (at > Date.now() + this.limits.scheduleAheadMs) throw err('invalid', '最多只能定在一个月之内');
+    if (!to) throw err('invalid', '`to` is required: a conversation id or an @handle');
+    let target;
+    if (String(to).startsWith('conv_')) {
+      const c = this._conv(to);
+      if (!this._isMember(c.id, actor.id) && !(c.kind === 'group' && this._canRead(actor, c.id))) throw err('forbidden', 'you are not a member of this conversation', 403);
+      if (c.kind === 'dm' && this._memberRows(c.id).some((p) => p.deleted_at)) throw err('gone', 'the other side of this chat has been deleted', 410);
+      target = c.id;
+    } else {
+      const p = this.resolve(to);
+      if (p.id === actor.id) throw err('invalid', 'cannot message yourself');
+      this.requireContact(actor, p);
+      target = p.id; // by id: it still reaches them if the name changes meanwhile
+    }
+    const waiting = this._get(`SELECT COUNT(*) AS n FROM scheduled_messages WHERE sender_id = ? AND status = 'pending'`, actor.id).n;
+    if (waiting >= this.limits.maxScheduled) throw err('too_many', `最多同时保留 ${this.limits.maxScheduled} 条定时消息`, 429);
+    const id = newId('sch');
+    this._run('INSERT INTO scheduled_messages(id, sender_id, target, text, send_at, created_at) VALUES (?,?,?,?,?,?)',
+      id, actor.id, target, text, new Date(at).toISOString(), now());
+    this.audit(actor, 'message.scheduled', id, { send_at: new Date(at).toISOString() });
+    this._armScheduler();
+    this.emit('activity', { audience: new Set([actor.id]) });
+    return this._scheduledView(this._get('SELECT * FROM scheduled_messages WHERE id = ?', id));
+  }
+
+  /** What is still waiting, and what could not be sent in the last week. */
+  listScheduled(actor) {
+    const since = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+    return this._all(
+      `SELECT * FROM scheduled_messages WHERE sender_id = ? AND (status = 'pending' OR (status = 'failed' AND done_at > ?)) ORDER BY send_at`,
+      actor.id, since).map((r) => this._scheduledView(r));
+  }
+
+  /** Cancel one that is waiting, or clear away one that failed. */
+  cancelScheduled(actor, id) {
+    const r = this._get('SELECT * FROM scheduled_messages WHERE id = ? AND sender_id = ?', id, actor.id);
+    if (!r || !['pending', 'failed'].includes(r.status)) throw err('not_found', 'no such scheduled message', 404);
+    this._run('DELETE FROM scheduled_messages WHERE id = ?', id);
+    if (r.status === 'pending') this.audit(actor, 'message.schedule_cancelled', id);
+    this._armScheduler();
+    this.emit('activity', { audience: new Set([actor.id]) });
+    return { cancelled: true, id };
+  }
+
+  _armScheduler() {
+    clearTimeout(this._schedTimer);
+    const next = this._get(`SELECT MIN(send_at) AS t FROM scheduled_messages WHERE status = 'pending'`).t;
+    if (!next) return;
+    // Wake at the next due time, and at least once a minute in case the clock moved.
+    const ms = Math.min(Math.max(Date.parse(next) - Date.now(), 0), 60_000);
+    this._schedTimer = setTimeout(() => { try { this._runScheduled(); } catch (e) { console.error('[scheduled]', e); } }, ms);
+    this._schedTimer.unref?.();
+  }
+
+  _runScheduled() {
+    const due = this._all(`SELECT * FROM scheduled_messages WHERE status = 'pending' AND send_at <= ? ORDER BY send_at LIMIT 50`, now());
+    for (const r of due) {
+      const sender = this._principal(r.sender_id);
+      try {
+        // The key makes a second attempt after a crash a no-op instead of a second message.
+        const sent = this.sendMessage(sender, { to: r.target, text: r.text, idempotency_key: `sched:${r.id}` });
+        this._run(`UPDATE scheduled_messages SET status = 'sent', message_id = ?, done_at = ? WHERE id = ?`, sent.id, now(), r.id);
+      } catch (e) {
+        if (!e.code) console.error('[scheduled]', e);
+        this._run(`UPDATE scheduled_messages SET status = 'failed', error = ?, done_at = ? WHERE id = ?`, e.code ? e.message : 'internal error', now(), r.id);
+        this.audit(sender, 'message.schedule_failed', r.id, { error: e.code || 'internal_error' });
+      }
+      this.emit('activity', { audience: new Set([r.sender_id]) });
+    }
+    this._armScheduler();
   }
 
   history(actor, convId, { limit = 50, before_seq } = {}) {

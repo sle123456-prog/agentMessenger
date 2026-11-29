@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS verifications(
   ticket_hash TEXT, ticket_expires_at TEXT);
 CREATE TABLE IF NOT EXISTS listen_tickets(
   hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS scheduled_messages(
+  id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, target TEXT NOT NULL, text TEXT NOT NULL, send_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', error TEXT, message_id TEXT, created_at TEXT NOT NULL, done_at TEXT);
+CREATE INDEX IF NOT EXISTS sched_due ON scheduled_messages(status, send_at);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,

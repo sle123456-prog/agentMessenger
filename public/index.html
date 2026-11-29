@@ -145,10 +145,24 @@
   .quick::-webkit-scrollbar { display: none; }
   #composer { padding: 4px 14px calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; }
   #composer { position: relative; }
-  .ac { position: absolute; left: 14px; right: 72px; bottom: calc(100% + 4px); z-index: 6; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 6px; max-height: 50vh; overflow-y: auto; }
+  .ac { position: absolute; left: 14px; right: 14px; bottom: calc(100% + 4px); z-index: 6; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 6px; max-height: 50vh; overflow-y: auto; }
   .ac[hidden] { display: none; }
   .ac button { width: 100%; border: 0; border-radius: 12px; min-height: 44px; padding: 0 10px; display: flex; gap: 10px; align-items: center; text-align: left; font-weight: 400; }
   .ac button[aria-selected="true"] { background: var(--soft); }
+  #composer .clock, .sheet .clock { background: var(--panel); color: var(--text); width: 50px; height: 50px; }
+  .sheet .clock { border: 1.5px solid var(--text); width: 44px; height: 44px; }
+  .ic-s { display: inline-flex; color: var(--muted); }
+  .pin + .pin { margin-top: 8px; }
+  .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wheels { position: relative; display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+  .wheels::before { content: ''; position: absolute; left: 0; right: 0; top: 88px; height: 44px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--soft) 55%, transparent); pointer-events: none; }
+  .wheel { position: relative; flex: 1; height: 220px; overflow-y: auto; scroll-snap-type: y mandatory; padding: 88px 0; scrollbar-width: none; text-align: center; overscroll-behavior: contain;
+    -webkit-mask-image: linear-gradient(transparent, #000 32%, #000 68%, transparent); mask-image: linear-gradient(transparent, #000 32%, #000 68%, transparent); }
+  .wheel:first-child { flex: 2.2; }
+  .wheel::-webkit-scrollbar { display: none; }
+  .wheel:focus-visible { outline-offset: -3px; }
+  .wi { height: 44px; line-height: 44px; scroll-snap-align: center; color: var(--muted); font-size: 16px; cursor: pointer; white-space: nowrap; }
+  .wi.on { color: var(--text); font-size: 19px; font-weight: 700; }
   #composer textarea { resize: none; height: 50px; border-radius: 25px; padding: 12px 20px; }
   #composer .send { width: 50px; height: 50px; background: var(--accent); color: var(--on-accent); }
   #readonly { padding: 14px 16px 24px; color: var(--muted); font-size: 13px; text-align: center; }
@@ -207,7 +221,7 @@ const store = {
   get() { try { return localStorage.getItem('am_token'); } catch { return null; } },
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
-const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], tasks: [], audit: [], view: 'home', open: false, sheet: null };
+const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], tasks: [], scheduled: [], audit: [], view: 'home', open: false, sheet: null };
 const root = document.getElementById('root');
 
 function toast(msg, ok = false) {
@@ -501,8 +515,8 @@ function connectEvents() {
 }
 const mobile = () => matchMedia('(max-width: 900px)').matches;
 async function refresh() {
-  [S.convs, S.agents, S.contacts, S.tasks] = await Promise.all([
-    api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/tasks'),
+  [S.convs, S.agents, S.contacts, S.tasks, S.scheduled] = await Promise.all([
+    api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/tasks'), api('GET', '/api/scheduled'),
   ]);
   if (S.current && !S.convs.some((c) => c.id === S.current)) { S.current = null; S.open = false; }
   // A wide screen always has room for a chat next to the list; a phone opens one on tap.
@@ -563,7 +577,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 const ICONS = {
   chat: 'M4 5h16v11H9l-5 4z', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   people: 'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.2 2.5 3.5 5.5',
-  back: 'M15 5l-7 7 7 7', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
+  back: 'M15 5l-7 7 7 7', alarm: 'M12 21a7.5 7.5 0 1 0 0-15a7.5 7.5 0 0 0 0 15zM12 9.5v4l2.5 1.5M5 3.5L2.5 6M19 3.5L21.5 6', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
   box: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8', list: 'M5 6h14M5 12h14M5 18h9', check: 'M5 12.5l4.5 4.5L19 7.5',
 };
 function ico(name, size = 22) {
@@ -771,6 +785,7 @@ const VIEWS = {
       h('div', { class: 'row' }, h('h1', { class: 'grow' }, '消息'),
         h('button', { class: 'sm', onclick: openSheet('group', { members: [], all: false }) }, '建群'),
         h('button', { class: 'sm primary', onclick: openSheet('newchat') }, '发起聊天')),
+      scheduledBar(null),
       S.convs.length ? S.convs.map(convCard) : h('div', { class: 'empty' }, '还没有对话。点“发起聊天”给你的 AI 或朋友发第一条消息。'),
     ];
   },
@@ -810,6 +825,47 @@ const VIEWS = {
     ];
   },
 };
+
+// ---------- scheduled messages ----------
+const pad2 = (n) => String(n).padStart(2, '0');
+const fullTime = (d) => `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const dayTime = (d) => `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const SCHEDULE_DAYS = 31; // today and the 30 days after it
+/** Open the time picker for a message that is already written. */
+function pickTime(to, text, label, extra = {}) {
+  const t = new Date(Date.now() + 30 * 60_000); // start half an hour from now
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const that = new Date(t); that.setHours(0, 0, 0, 0);
+  S.sheet = { type: 'schedule', to, text, label, d: Math.round((that - today) / 86400_000), h: t.getHours(), m: t.getMinutes(), ...extra };
+  render();
+}
+/** One column of the time picker: scroll it, or tap a row, and the row in the middle is chosen. */
+function wheel(items, index, onPick, label) {
+  const ROW = 44;
+  const col = h('div', { class: 'wheel', tabindex: '0', role: 'listbox', 'aria-label': label },
+    items.map((text, i) => h('div', { class: 'wi', role: 'option', onclick: () => col.scrollTo({ top: i * ROW, behavior: 'smooth' }) }, text)));
+  const mark = () => {
+    const i = Math.max(0, Math.min(items.length - 1, Math.round(col.scrollTop / ROW)));
+    [...col.children].forEach((el, j) => { el.classList.toggle('on', j === i); el.setAttribute('aria-selected', String(j === i)); });
+    return i;
+  };
+  let timer;
+  col.addEventListener('scroll', () => { const i = mark(); clearTimeout(timer); timer = setTimeout(() => onPick(i), 80); });
+  // Needs to be on the page before it can be scrolled into place.
+  setTimeout(() => { col.scrollTop = index * ROW; mark(); }, 0);
+  return col;
+}
+const scheduledFor = (convId) => S.scheduled.filter((x) => !convId || x.conversation_id === convId);
+function scheduledBar(convId) {
+  const list = scheduledFor(convId);
+  if (!list.length) return null;
+  const failed = list.filter((x) => x.status === 'failed').length;
+  const next = list.find((x) => x.status === 'pending');
+  return h('button', { class: 'card pin', style: 'width:auto', onclick: openSheet('scheduled', { conv: convId || null }) },
+    h('span', { class: 'ic-s' }, ico('alarm', 18)),
+    h('span', { class: 'grow cut' }, next ? `${list.length - failed} 条定时消息 · 最近 ${dayTime(new Date(next.send_at))}` : '定时消息'),
+    failed ? h('span', { class: 'chip bad' }, `${failed} 条没发出去`) : null, ico('next', 16));
+}
 
 // ---------- chat ----------
 function renderMessage(m, members = []) {
@@ -910,12 +966,19 @@ function renderChat() {
         h('span', { class: 'muted small', style: 'display:block' }, ['completed', 'failed'].includes(task.status) ? '最近的任务' : '进行中的任务'),
         h('span', { class: 'b cut', style: 'display:block' }, task.title)),
       segs(task.status), statusChip(task.status)) : null,
+    scheduledBar(c.id),
     h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c.members)) : h('div', { class: 'empty' }, '还没有消息，打个招呼吧。')),
     canPost ? [
       h('div', { class: 'quick' },
         ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, '交给 ' + nameOf(m))),
         others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, '派个任务') : null),
-      h('div', { id: 'composer' }, menu, input, h('button', { class: 'round send', 'aria-label': '发送', onclick: sendNow }, ico('send'))),
+      h('div', { id: 'composer' }, menu, input,
+        h('button', { class: 'round clock', 'aria-label': '定时发送', title: '定时发送', onclick: act(async () => {
+          const text = input.value.trim();
+          if (!text) { input.focus(); throw new Error('先写好要发的内容，再选发送时间'); }
+          pickTime(c.id, text, convTitle(c), { draft: 'draft-' + c.id });
+        }) }, ico('alarm')),
+        h('button', { class: 'round send', 'aria-label': '发送', onclick: sendNow }, ico('send'))),
     ] : h('div', { id: 'readonly' }, gone ? '这个 AI 已被删除，这里只保留以前的聊天记录。' : '这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。'));
 }
 
@@ -1136,23 +1199,77 @@ const SHEETS = {
         h('button', { class: 'grow', onclick: closeSheet }, '取消'),
         h('button', { class: 'grow primary', onclick: save }, '保存')));
   },
+  schedule(s) {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Array.from({ length: SCHEDULE_DAYS }, (_, i) => new Date(today.getTime() + i * 86400_000));
+    // Built from the calendar date, so a day with a clock change still lands on the hour chosen.
+    const chosen = () => { const d = days[s.d]; return new Date(d.getFullYear(), d.getMonth(), d.getDate(), s.h, s.m, 0, 0); };
+    const go = h('button', { class: 'primary wide' });
+    const update = () => {
+      const future = chosen().getTime() > Date.now();
+      go.disabled = !future;
+      go.textContent = future ? `发送于 ${fullTime(chosen())}` : '请选择将来的时间';
+    };
+    go.addEventListener('click', act(async () => {
+      const at = chosen();
+      await api('POST', '/api/scheduled', { to: s.to, text: s.text, send_at: at.toISOString() });
+      if (s.draft) forget(s.draft);
+      S.sheet = null; toast.ok(`已定时，将在 ${fullTime(at)} 发送`); await refresh();
+    }));
+    update();
+    const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    return sheetBox('选择时间',
+      h('div', { class: 'card' }, h('div', { class: 'muted small' }, `发给 ${s.label}`),
+        h('div', { class: 'clamp' }, s.text)),
+      h('div', { class: 'wheels' },
+        wheel(days.map((d, i) => (i === 0 ? '今天' : i === 1 ? '明天' : `${d.getMonth() + 1}月${d.getDate()}日`) + ' ' + WEEK[d.getDay()]), s.d, (i) => { s.d = i; update(); }, '日期'),
+        wheel(Array.from({ length: 24 }, (_, i) => pad2(i)), s.h, (i) => { s.h = i; update(); }, '小时'),
+        wheel(Array.from({ length: 60 }, (_, i) => pad2(i)), s.m, (i) => { s.m = i; update(); }, '分钟')),
+      h('div', { class: 'small muted' }, '可以选从现在起一个月内的任意时间。到点由服务器替你发出，不需要开着网页。'),
+      go);
+  },
+  scheduled(s) {
+    const list = scheduledFor(s.conv);
+    const drop = (x) => act(async () => { await api('DELETE', `/api/scheduled/${x.id}`); await refresh(); });
+    return sheetBox('定时消息',
+      list.length ? list.map((x) => h('div', { class: 'card stack' },
+        h('div', { class: 'row' },
+          h('span', { class: 'b grow cut' }, `发给 ${x.to_label}`),
+          x.status === 'failed' ? h('span', { class: 'chip bad' }, '没发出去') : h('span', { class: 'chip' }, fullTime(new Date(x.send_at)))),
+        h('div', { class: 'clamp' }, x.text),
+        x.status === 'failed' ? h('div', { class: 'small', style: 'color:var(--bad)' }, `原定 ${fullTime(new Date(x.send_at))} 发送，没有成功：${x.error || '未知原因'}`) : null,
+        h('button', { class: 'sm', onclick: drop(x) }, x.status === 'failed' ? '知道了，删除' : '取消发送')))
+        : h('div', { class: 'empty' }, '没有等待发送的消息。'));
+  },
   newchat(s) {
     const to = field('chat-to', { placeholder: '对方的用户名', autocapitalize: 'none', spellcheck: 'false' });
     if (s.to) { to.value = s.to; }
     const text = field('chat-text', { rows: 3, placeholder: '第一条消息' });
-    // A name picked from the chips is kept in the sheet state so it survives a rebuild.
+    if (s.text) text.value = s.text;
+    // What is typed is kept in the sheet state, so it survives a rebuild and a trip to the time picker.
     to.addEventListener('input', () => { s.to = to.value; });
+    text.addEventListener('input', () => { s.text = text.value; });
+    const ready = () => {
+      const target = to.value.trim().replace(/^@/, '');
+      if (!target) throw new Error('请填写对方的用户名');
+      if (!text.value.trim()) throw new Error('请写第一条消息');
+      return { target, body: text.value.trim() };
+    };
     return sheetBox('发起聊天',
       h('div', { class: 'muted' }, '发给谁？可以是你的 AI、朋友，或朋友的 AI。'),
       picks((hd) => { s.to = hd; to.value = hd; render(); }, (hd) => hd === s.to),
       to, text,
-      h('button', { class: 'primary wide', onclick: act(async () => {
-        const target = to.value.trim().replace(/^@/, '');
-        if (!target) throw new Error('请填写对方的用户名');
-        if (!text.value.trim()) throw new Error('请写第一条消息');
-        const m = await api('POST', '/api/messages', { to: '@' + target, text: text.value.trim() });
-        await openConv(m.conversation_id)();
-      }) }, '发送'));
+      h('div', { class: 'row' },
+        h('button', { class: 'primary grow', onclick: act(async () => {
+          const { target, body } = ready();
+          const m = await api('POST', '/api/messages', { to: '@' + target, text: body });
+          await openConv(m.conversation_id)();
+        }) }, '发送'),
+        h('button', { class: 'round clock', 'aria-label': '定时发送', title: '定时发送', onclick: act(async () => {
+          const { target, body } = ready();
+          s.to = target; s.text = body;
+          pickTime('@' + target, body, '@' + target, { back: s });
+        }) }, ico('alarm'))));
   },
   group(s) {
     const title = field('group-title', { placeholder: '群名称', maxlength: 60 });

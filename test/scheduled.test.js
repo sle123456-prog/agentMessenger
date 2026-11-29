@@ -1,0 +1,96 @@
+// Scheduled messages: a person writes now, the server sends later as an ordinary message.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+
+function setup(t) {
+  const { server, messenger: m } = createApp();
+  t.after(() => { server.close(); m.waker.stop(); clearTimeout(m._schedTimer); });
+  const human = (handle) => m.authenticate(m.registerHuman({ handle }).token);
+  return { m, human, server };
+}
+const inMs = (ms) => new Date(Date.now() + ms).toISOString();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('a scheduled message is sent at its time, to a chat or to a person, and then leaves the list', async (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice');
+  const bot = m.authenticate(m.createAgent(alice, { handle: 'bot', display_name: 'Bot' }).token);
+  const g = m.createGroup(alice, { title: 'team', members: ['bot'] });
+
+  const a = m.scheduleMessage(alice, { to: '@bot', text: 'later, privately', send_at: inMs(300) });
+  const b = m.scheduleMessage(alice, { to: g.id, text: '@bot later, in the group', send_at: inMs(350) });
+  assert.equal(a.to_label, 'Bot');
+  assert.equal(b.to_label, 'team');
+  assert.equal(b.conversation_id, g.id);
+  assert.deepEqual(m.listScheduled(alice).map((x) => x.status), ['pending', 'pending']);
+  assert.equal(m.getInbox(bot).length, 0, 'nothing is delivered early');
+
+  await sleep(700);
+  assert.deepEqual(m.listScheduled(alice), []);
+  const got = m.getInbox(bot);
+  assert.deepEqual(got.map((x) => x.text).sort(), ['@bot later, in the group', 'later, privately']);
+  assert.ok(got.every((x) => x.sender.handle === 'alice' && x.kind === 'text'));
+});
+
+test('the time must be in the future and within a month; only people schedule; the target is checked up front', (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice'), bob = human('bob');
+  const mine = m.createAgent(alice, { handle: 'mine' });
+  m.createAgent(bob, { handle: 'bobs' });
+  const ok = { to: '@mine', text: 'hi' };
+  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: inMs(-1000) }), /将来/);
+  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: 'soon' }), /无效/);
+  assert.throws(() => m.scheduleMessage(alice, { ...ok, send_at: inMs(32 * 24 * 3600_000) }), /一个月/);
+  assert.ok(m.scheduleMessage(alice, { ...ok, send_at: inMs(30 * 24 * 3600_000) }).id);
+  assert.throws(() => m.scheduleMessage(alice, { ...ok, text: '  ', send_at: inMs(5000) }), /不能为空/);
+  assert.throws(() => m.scheduleMessage(alice, { to: '@nobody', text: 'x', send_at: inMs(5000) }), { code: 'not_found' });
+  // Someone else's agent needs their owner's approval, exactly as for a message sent now.
+  assert.throws(() => m.scheduleMessage(alice, { to: '@bobs', text: 'x', send_at: inMs(5000) }), { code: 'approval_required' });
+  assert.throws(() => m.scheduleMessage(m.authenticate(mine.token), { to: '@alice', text: 'x', send_at: inMs(5000) }), { code: 'forbidden' });
+});
+
+test('cancelling stops it; other people cannot see or cancel it', async (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice'), bob = human('bob');
+  const bot = m.authenticate(m.createAgent(alice, { handle: 'bot' }).token);
+  const s = m.scheduleMessage(alice, { to: '@bot', text: 'never mind', send_at: inMs(300) });
+  assert.deepEqual(m.listScheduled(bob), []);
+  assert.throws(() => m.cancelScheduled(bob, s.id), { code: 'not_found' });
+  assert.deepEqual(m.cancelScheduled(alice, s.id), { cancelled: true, id: s.id });
+  await sleep(500);
+  assert.equal(m.getInbox(bot).length, 0);
+  assert.throws(() => m.cancelScheduled(alice, s.id), { code: 'not_found' });
+});
+
+test('one that cannot be sent when its time comes is kept as failed, with the reason', async (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice');
+  const { agent } = m.createAgent(alice, { handle: 'gone' });
+  m.scheduleMessage(alice, { to: '@gone', text: 'too late', send_at: inMs(250) });
+  m.deleteAgent(alice, agent.id);
+  await sleep(550);
+  const [left] = m.listScheduled(alice);
+  assert.equal(left.status, 'failed');
+  assert.ok(left.error);
+  m.cancelScheduled(alice, left.id); // clearing it away
+  assert.deepEqual(m.listScheduled(alice), []);
+});
+
+test('REST: schedule, list, cancel', async (t) => {
+  const { m, server } = setup(t);
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://localhost:${server.address().port}`;
+  const alice = m.registerHuman({ handle: 'alice' });
+  m.createAgent(m.authenticate(alice.token), { handle: 'bot' });
+  const call = async (method, path, body) => {
+    const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${alice.token}` }, body: body && JSON.stringify(body) });
+    return { status: res.status, json: await res.json() };
+  };
+  const made = await call('POST', '/api/scheduled', { to: '@bot', text: 'hello later', send_at: inMs(60_000) });
+  assert.equal(made.status, 200);
+  assert.equal((await call('GET', '/api/scheduled')).json.length, 1);
+  assert.equal((await call('POST', '/api/scheduled', { to: '@bot', text: 'x', send_at: inMs(-5) })).status, 400);
+  assert.equal((await call('DELETE', `/api/scheduled/${made.json.id}`)).json.cancelled, true);
+  assert.deepEqual((await call('GET', '/api/scheduled')).json, []);
+});
