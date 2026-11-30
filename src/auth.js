@@ -75,7 +75,18 @@ export class Accounts {
     if (password !== confirm) throw err('password_mismatch', say('两次输入的密码不一致', 'The two passwords do not match'));
   }
 
-  selfView(p) { return { ...this.m.publicPrincipal(p), email: p.email }; }
+  selfView(p) { return { ...this.m.publicPrincipal(p), email: p.email, home_title: p.home_title ?? null }; }
+
+  /** A person's own settings. For now: the heading of their home page (empty puts the standard one back). */
+  updateSelf(actor, { home_title } = {}) {
+    if (actor.kind !== 'human') throw err('forbidden', 'only people have account settings', 403);
+    if (home_title !== undefined) {
+      const title = String(home_title ?? '').replace(/\s+/g, ' ').trim();
+      if (title.length > 40) throw err('invalid_home_title', say('标题不能超过 40 个字', 'The heading cannot be longer than 40 characters'));
+      this.m._run('UPDATE principals SET home_title = ? WHERE id = ?', title || null, actor.id);
+    }
+    return this.selfView(this.m._principal(actor.id));
+  }
 
   createSession(principal) {
     const token = `ams_${randomBytes(32).toString('base64url')}`;

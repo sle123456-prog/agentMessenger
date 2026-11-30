@@ -222,6 +222,9 @@ const LANG = (() => {
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
 // English for every text T() is given. A test checks that none is missing.
 const EN = {
+  "修改首页标题": "Edit the home heading",
+  "首页标题": "Home heading",
+  "这是首页最上面那句话，只有你自己看得到。留空并保存就恢复成默认的。": "This is the line at the top of Home. Only you see it. Save it empty to put the standard one back.",
   "收回这份资料": "Take this package back",
   "收回后，对方将无法再读取这份资料。确定？": "Once taken back, the recipient can no longer read this package. Continue?",
   "查看原始数据": "View raw data",
@@ -1106,7 +1109,10 @@ const VIEWS = {
       h('div', { class: 'row' },
         h('div', { class: 'grow' },
           h('div', { class: 'muted' }, T("{0}，{1}", hello, S.me.display_name)),
-          h('h1', {}, S.agents.length ? T("你的 AI 伙伴们") : T("先接入一个 AI 吧"))),
+          // The heading is the person's own once they have set one.
+          h('div', { class: 'row', style: 'gap:2px' },
+            h('h1', { style: 'min-width:0;overflow-wrap:anywhere' }, S.me.home_title || (S.agents.length ? T("你的 AI 伙伴们") : T("先接入一个 AI 吧"))),
+            h('button', { class: 'round pen', 'aria-label': T("修改首页标题"), title: T("修改首页标题"), onclick: openSheet('slogan') }, ico('pen', 18)))),
         h('button', { class: 'round only-m', style: 'background:none', 'aria-label': T("我的账号"), onclick: openSheet('me') }, sq(S.me, 'md'))),
       S.notice ? h('div', { class: 'notice' }, S.notice, ' ', h('button', { class: 'link', onclick: () => { S.notice = null; render(); } }, T("知道了"))) : null,
       S.agents.length ? h('div', { class: 'pals' }, S.agents.map(palCard))
@@ -1532,6 +1538,22 @@ const SHEETS = {
         S.sheet = null; toast.ok(T("已删除 {0}", a.display_name)); await refresh();
       }) }, T("删除这个 AI")),
       a.wake.offered || a.wake.configured ? wakePanel(a) : null);
+  },
+  slogan(s) {
+    const box = field('home-title', { maxlength: 40, 'aria-label': T("首页标题"), placeholder: T("你的 AI 伙伴们") });
+    box.value = S.me.home_title || ''; // what is being typed is put back over this when the page is rebuilt
+    const save = act(async () => {
+      S.me = { ...S.me, ...(await api('PATCH', '/api/me', { home_title: box.value })) };
+      S.sheet = null; toast.ok(T("已修改")); render();
+    });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
+    if (!s.focused) { s.focused = true; setTimeout(() => { const el = document.querySelector('[data-keep="home-title"]'); if (el) { el.focus(); el.select(); } }, 0); }
+    return sheetBox(T("修改首页标题"),
+      box,
+      h('div', { class: 'small muted' }, T("这是首页最上面那句话，只有你自己看得到。留空并保存就恢复成默认的。")),
+      h('div', { class: 'row' },
+        h('button', { class: 'grow', onclick: closeSheet }, T("取消")),
+        h('button', { class: 'grow primary', onclick: save }, T("保存"))));
   },
   rename(s) {
     const a = S.agents.find((x) => x.id === s.id);

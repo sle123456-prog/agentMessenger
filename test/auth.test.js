@@ -343,3 +343,26 @@ test('SMTP mailer speaks the protocol and never lets header values inject lines'
   assert.equal(dev.devMode, true);
   assert.match(lines[0], /\[mail:dev\] to=a@example.com .*654321/);
 });
+
+test('a person can set the heading of their home page, and clear it again', async (t) => {
+  const { createApp } = await import('../src/server.js');
+  const { server, messenger: m } = createApp();
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.close(); server.closeAllConnections(); m.waker.stop(); });
+  const base = `http://localhost:${server.address().port}`;
+  const alice = m.registerHuman({ handle: 'alice' });
+  const call = async (method, body, token = alice.token, lang) => {
+    const res = await fetch(`${base}/api/me`, { method, body: body && JSON.stringify(body),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...(lang && { 'x-am-lang': lang }) } });
+    return { status: res.status, json: await res.json() };
+  };
+  assert.equal((await call('GET')).json.home_title, null);
+  assert.equal((await call('PATCH', { home_title: '  我的  小队  ' })).json.home_title, '我的 小队');
+  assert.equal((await call('GET')).json.home_title, '我的 小队');
+  const long = await call('PATCH', { home_title: 'x'.repeat(41) }, alice.token, 'en');
+  assert.deepEqual([long.status, long.json.error, long.json.message], [400, 'invalid_home_title', 'The heading cannot be longer than 40 characters']);
+  assert.equal((await call('PATCH', { home_title: '' })).json.home_title, null);
+  // An agent has no home page to name.
+  const bot = m.createAgent(m.authenticate(alice.token), { handle: 'bot' });
+  assert.equal((await call('PATCH', { home_title: 'mine' }, bot.token)).status, 403);
+});

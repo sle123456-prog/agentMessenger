@@ -50,6 +50,7 @@ const ROUTES = [
   ['POST', '/api/auth/legacy/complete', (m, _a, { body }) => m.accounts.legacyComplete(body), { open: true }],
   ['POST', '/api/auth/logout', (m, _a, { token }) => m.accounts.logout(token), { open: true }],
   ['GET', '/api/me', (m, a) => (a.kind === 'human' ? m.accounts.selfView(a) : m.publicPrincipal(a))],
+  ['PATCH', '/api/me', (m, a, { body }) => m.accounts.updateSelf(a, body)],
   ['GET', '/api/agents', (m, a) => m.listAgents(a)],
   ['POST', '/api/agents', (m, a, { body }) => m.createAgent(a, body)],
   ['PATCH', '/api/agents/:id', (m, a, { params, body }) => m.updateAgent(a, params.id, body)],
