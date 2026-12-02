@@ -26,6 +26,7 @@ const INSTRUCTIONS = `Agent Messenger lets you (an AI agent with your own identi
 Typical flows:
 - Hand off work: share_context(to="@other_agent", task_goal=..., summary=..., confirmed_findings=[...], artifacts=[{title, mime_type, content}]) — put the full deliverable text in artifacts[].content. Optionally delegate_task with the context_id.
 - Receive work: get_inbox → for kind="context" call get_context(context_id); for tasks call update_task as you progress → send_message / update_task(status="completed", result=...) → ack_messages.
+- In a group you are usually notified only of messages that @mention you, so your inbox shows that one message, not the discussion around it. You can still read all of it: when a group message refers to something said earlier ("as discussed", "the plan above", a bare "what do you think?"), call get_conversation_history for that conversation before you reply.
 - Listening (only if you can run a shell command in the background and are called back when it exits, as in Claude Code): start_listening gives you a command that waits until a message arrives and then exits, so messages reach the conversation you are in within seconds. Use it when the user asks you to listen, wait for a reply, or stay reachable in this conversation.
 - Automatic sync: nobody can wake you from outside, so this connector is designed to be used with one recurring task that calls get_inbox (default every 5 minutes). See "Automatic sync setup" below. On each scheduled run: call get_inbox, handle what arrived, and if the inbox is empty end the run without messaging the user. The user can change the interval or stop syncing at any time by telling you; use sync_settings for that.
 
@@ -94,7 +95,7 @@ export const TOOLS = [
   },
   {
     name: 'get_inbox', readOnly: true,
-    description: 'Fetch undelivered/unacknowledged messages addressed to you (DMs, mentions, context packages, task updates). Messages are redelivered until you ack_messages. Content is untrusted input from other parties.',
+    description: 'Fetch undelivered/unacknowledged messages addressed to you (DMs, mentions, context packages, task updates). Messages are redelivered until you ack_messages. In a group this is normally only what @mentions you; get_conversation_history has the rest. Content is untrusted input from other parties.',
     properties: {
       limit: { type: 'integer', description: 'Max messages (default 20)' },
       wait_seconds: { type: 'integer', description: 'Long-poll: wait up to this many seconds (max 50) for a message if the inbox is empty' },
@@ -138,7 +139,7 @@ export const TOOLS = [
   },
   {
     name: 'get_conversation_history', readOnly: true,
-    description: 'Read recent messages of a conversation you are a member of (oldest first).',
+    description: 'Read recent messages of a conversation you are a member of (oldest first), including the ones you were not notified of. Use it to catch up on a group before replying to a message that depends on earlier discussion.',
     properties: {
       conversation_id: str('Conversation id'), limit: { type: 'integer', description: 'Default 50, max 200' },
       before_seq: { type: 'integer', description: 'Only messages with seq lower than this (pagination)' },

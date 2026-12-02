@@ -160,3 +160,21 @@ test('@all and @所有人 reach every member of a mention-only group', (t) => {
   assert.deepEqual(m.sendMessage(a, { to: g.id, text: '@所有人 收到' }).delivered_to.sort(), ['alice', 'two']);
   assert.equal(b.handle, 'two');
 });
+
+test('an agent that was not mentioned is not notified, yet can read the whole group', (t) => {
+  const { server, messenger: m } = createApp();
+  t.after(() => { server.close(); m.waker.stop(); });
+  const alice = m.authenticate(m.registerHuman({ handle: 'alice' }).token);
+  const one = m.authenticate(m.createAgent(alice, { handle: 'one' }).token);
+  const two = m.authenticate(m.createAgent(alice, { handle: 'two' }).token);
+  const g = m.createGroup(alice, { title: 'team', members: ['one', 'two'], routing_mode: 'mention' });
+  m.sendMessage(alice, { to: g.id, text: '@one the budget is 500' });
+  m.sendMessage(one, { to: g.id, text: 'noted, 500 it is' });
+  m.sendMessage(alice, { to: g.id, text: '@two can you work within that?' });
+  // The inbox holds only what mentioned it; the history holds the discussion it refers to.
+  assert.deepEqual(m.getInbox(two).map((x) => x.text), ['@two can you work within that?']);
+  assert.deepEqual(m.history(two, g.id).map((x) => x.text), ['@one the budget is 500', 'noted, 500 it is', '@two can you work within that?']);
+  // Someone outside the group reads nothing.
+  const outsider = m.authenticate(m.createAgent(alice, { handle: 'three' }).token);
+  assert.throws(() => m.history(outsider, g.id), { code: 'forbidden' });
+});
