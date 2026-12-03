@@ -212,10 +212,10 @@
   .scrim.leave .sheet { animation: sheet-pop .19s ease-in reverse both; }
   @media (max-width: 900px) {
     html, body { overflow-x: hidden; }
-    .scrim.enter .sheet { animation: sheet-up .42s var(--ease-out) var(--skip, 0s) both; }
+    .scrim.enter .sheet { animation: sheet-up .36s var(--ease-out) var(--skip, 0s) both; }
     .scrim.leave .sheet { animation: sheet-up .19s ease-in reverse both; }
-    #chat.enter { animation: chat-in .4s var(--ease-out) var(--skip, 0s) both; }
-    #chat.leave { animation: chat-in .26s var(--ease-out) reverse both; }
+    #chat.enter { animation: chat-in .34s var(--ease-out) var(--skip, 0s) both; }
+    #chat.leave { animation: chat-in .22s var(--ease-out) reverse both; }
     #app { display: block; height: 100dvh; }
     #rail { display: none; }
     .only-m { display: inline-flex !important; }
@@ -958,18 +958,30 @@ const refreshButton = (cls = '') => h('button', { class: 'round rf ' + cls, 'ari
 const staleNotice = () => (S.stale ? h('div', { class: 'notice row' }, h('span', { class: 'grow' }, T("有新版本可用。")),
   h('button', { class: 'sm primary', onclick: () => location.reload() }, T("更新"))) : null);
 const mobile = () => matchMedia('(max-width: 900px)').matches;
+// Messages already fetched, by chat: reopening a chat shows them at once, then brings them up to date.
+const msgCache = new Map();
+function showMsgs(id) { const m = msgCache.get(id); S.msgs = m || []; S.msgsFor = m ? id : null; }
 async function refresh() {
-  [S.convs, S.agents, S.contacts, S.tasks, S.scheduled] = await Promise.all([
+  // One round trip: the open chat's messages are asked for alongside the lists, not after them.
+  const asked = S.current;
+  const loadMsgs = (id) => api('GET', `/api/conversations/${id}/messages?limit=200`).catch(() => null);
+  let msgs;
+  [S.convs, S.agents, S.contacts, S.tasks, S.scheduled, msgs] = await Promise.all([
     api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/tasks'), api('GET', '/api/scheduled'),
+    asked ? loadMsgs(asked) : null,
   ]);
+  if (msgs) msgCache.set(asked, msgs);
   if (S.current && !S.convs.some((c) => c.id === S.current)) { S.current = null; S.open = false; }
   // A wide screen always has room for a chat next to the list; a phone opens one on tap.
   if (!S.current && S.convs.length && !mobile()) S.current = S.convs[0].id;
   if (S.current) {
-    S.msgs = await api('GET', `/api/conversations/${S.current}/messages?limit=200`);
+    // The person may have moved to another chat while this was on its way.
+    if (S.current !== asked) { const m = await loadMsgs(S.current); if (m) msgCache.set(S.current, m); }
+    showMsgs(S.current);
     const c = S.convs.find((x) => x.id === S.current);
-    if (c.unread && (!mobile() || S.open)) { await api('POST', '/api/inbox/ack', { conversation_id: S.current }); c.unread = 0; }
-  } else S.msgs = [];
+    // Marking as read does not hold the page up.
+    if (c.unread && (!mobile() || S.open)) { c.unread = 0; api('POST', '/api/inbox/ack', { conversation_id: S.current }).catch(() => {}); }
+  } else { S.msgs = []; S.msgsFor = null; }
   if (S.sheet?.type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
   render();
 }
@@ -1116,7 +1128,14 @@ const unreadTotal = () => S.convs.reduce((n, c) => n + (c.unread || 0), 0);
 const NAV = [['home', T("首页"), 'home'], ['chats', T("消息"), 'chat'], ['friends', T("朋友"), 'people'], ['tasks', T("任务"), 'list']];
 const navCount = (k) => (k === 'chats' ? unreadTotal() : k === 'friends' ? incomingPending().length : 0);
 const goView = (k) => () => { S.view = k; S.open = false; render(); };
-const openConv = (id) => act(async () => { S.current = id; S.open = true; S.sheet = null; await refresh(); });
+// Opening a chat answers the tap at once: the chat is on screen (with what is already known
+// of it) before anything is asked of the server, and fills in when the answer arrives.
+const openConv = (id) => act(async () => {
+  S.current = id; S.open = true; S.sheet = null;
+  showMsgs(id);
+  if (S.convs.some((c) => c.id === id)) render();
+  await refresh();
+});
 const openSheet = (type, data = {}) => act(async () => {
   S.sheet = { type, ...data };
   if (type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
@@ -1142,7 +1161,7 @@ function closeChat() {
   if (!mobile() || calm() || !chat || chat.classList.contains('leave')) { S.open = false; render(); return; }
   chat.classList.remove('enter'); chat.classList.add('leave');
   document.getElementById('app').classList.add('moving');
-  setTimeout(() => { S.open = false; render(); }, 250);
+  setTimeout(() => { S.open = false; render(); }, 210);
 }
 // What the last render showed, so that an entrance plays when something opens and not again
 // each time the page is rebuilt for new data.
@@ -1473,7 +1492,9 @@ function renderChat() {
       segs(task.status), statusChip(task.status)) : null,
     S.stale ? h('div', { style: 'margin:0 14px 8px' }, staleNotice()) : null,
     scheduledBar(c.id),
-    h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c.members)) : h('div', { class: 'empty' }, T("还没有消息，打个招呼吧。"))),
+    h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c.members))
+      // Still on its way: say nothing rather than claim the chat is empty.
+      : S.msgsFor === c.id ? h('div', { class: 'empty' }, T("还没有消息，打个招呼吧。")) : null),
     canPost ? [
       h('div', { class: 'quick' },
         ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, T("交给 ") + nameOf(m))),
