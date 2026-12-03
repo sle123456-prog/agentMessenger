@@ -136,7 +136,9 @@ export function createApp(options = {}) {
     const onActivity = (e) => {
       if (e.audience.has(owner)) res.write(`data: ${JSON.stringify({ conversation_id: e.conversation_id ?? null })}\n\n`);
     };
-    const beat = setInterval(() => res.write(': ping\n\n'), 25_000);
+    // A named event, not a comment: the page can see it arrive, and so can tell a quiet
+    // connection from a dead one. Pages that do not listen for it ignore it.
+    const beat = setInterval(() => res.write('event: ping\ndata: 1\n\n'), 25_000);
     messenger.on('activity', onActivity);
     req.on('close', () => { clearInterval(beat); messenger.off('activity', onActivity); });
   }

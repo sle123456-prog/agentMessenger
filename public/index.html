@@ -198,6 +198,7 @@
     #tabbar button { flex: 1; min-height: 48px; padding: 0; border: 0; border-radius: 24px; color: var(--muted); font-weight: 600; position: relative; }
     #tabbar button.active { background: var(--inv); color: var(--on-inv); font-weight: 700; }
     #tabbar .count { position: absolute; top: 2px; right: 6px; }
+    #tabbar button.rf { flex: 0 0 48px; background: none; }
     .scrim { align-items: flex-end; }
     .sheet { max-width: none; border-radius: 28px 28px 0 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   }
@@ -225,6 +226,10 @@ const EN = {
   "修改首页标题": "Edit the home heading",
   "首页标题": "Home heading",
   "这是首页最上面那句话，只有你自己看得到。留空并保存就恢复成默认的。": "This is the line at the top of Home. Only you see it. Save it empty to put the standard one back.",
+  "刷新": "Refresh",
+  "已刷新": "Up to date",
+  "有新版本可用。": "A new version is available.",
+  "更新": "Update",
   "收回这份资料": "Take this package back",
   "收回后，对方将无法再读取这份资料。确定？": "Once taken back, the recipient can no longer read this package. Continue?",
   "查看原始数据": "View raw data",
@@ -839,6 +844,7 @@ async function enter(token) {
   connectEvents();
   S.sheet = pendingConnect.restore(); // back from pasting into another app, after a reload
   await refresh();
+  checkVersion(); // remember which version this page started with
 }
 async function logout() {
   try { await api('POST', '/api/auth/logout', {}); } catch {}
@@ -850,11 +856,58 @@ const convTitle = (c) => c.kind === 'group' ? c.title : others(c).map(nameOf).jo
 
 // ---------- data ----------
 let es;
+// The page learns of changes over one long-lived connection. A phone that puts the page to
+// sleep, above all when it is installed as an app, can leave that connection dead without
+// saying so. So: note when the server was last heard from, reconnect when it has been quiet
+// for too long, and catch up whenever the page comes back to the front.
+let lastHeard = 0, lastSeen = Date.now();
 function connectEvents() {
   if (es) es.close();
   es = new EventSource('/api/events?token=' + encodeURIComponent(S.token));
-  es.onmessage = () => refresh().catch(() => {});
+  lastHeard = Date.now();
+  const heard = () => { lastHeard = Date.now(); };
+  es.onopen = heard;
+  es.addEventListener('ping', heard); // the server sends one every 25 seconds
+  es.onmessage = () => { heard(); refresh().catch(() => {}); };
 }
+const QUIET_MS = 70_000; // more than two missed pings
+async function catchUp() {
+  if (!S.me) return;
+  connectEvents();
+  await refresh();
+  checkVersion();
+}
+setInterval(() => {
+  if (!S.me || document.hidden) return;
+  if (!es || es.readyState === 2 || Date.now() - lastHeard > QUIET_MS) catchUp().catch(() => {});
+}, 15_000);
+function backInView() {
+  if (document.hidden) { lastSeen = Date.now(); return; }
+  // Back after more than a few seconds away: whatever happened meanwhile may have been missed.
+  if (Date.now() - lastSeen > 5000 || !es || es.readyState === 2) catchUp().catch(() => {});
+  lastSeen = Date.now();
+}
+document.addEventListener('visibilitychange', backInView);
+window.addEventListener('pageshow', (e) => { if (e.persisted) catchUp().catch(() => {}); });
+window.addEventListener('online', () => catchUp().catch(() => {}));
+
+// A page kept open for days, as an installed app is, would go on running old code after the
+// server is upgraded. Compare the server's commit with the one this page started with.
+let startCommit = null, versionAt = 0;
+async function checkVersion() {
+  if (Date.now() - versionAt < 60_000) return;
+  versionAt = Date.now();
+  try {
+    const v = await (await fetch('/healthz', { cache: 'no-store' })).json();
+    const now = v.commit || v.version;
+    if (!startCommit) startCommit = now;
+    else if (now && now !== startCommit && !S.stale) { S.stale = true; render(); }
+  } catch {}
+}
+const manualRefresh = act(async () => { versionAt = 0; await catchUp(); toast.ok(T("已刷新")); });
+const refreshButton = (cls = '') => h('button', { class: 'round rf ' + cls, 'aria-label': T("刷新"), title: T("刷新"), onclick: manualRefresh }, ico('refresh', 20));
+const staleNotice = () => (S.stale ? h('div', { class: 'notice row' }, h('span', { class: 'grow' }, T("有新版本可用。")),
+  h('button', { class: 'sm primary', onclick: () => location.reload() }, T("更新"))) : null);
 const mobile = () => matchMedia('(max-width: 900px)').matches;
 async function refresh() {
   [S.convs, S.agents, S.contacts, S.tasks, S.scheduled] = await Promise.all([
@@ -919,7 +972,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 const ICONS = {
   chat: 'M4 5h16v11H9l-5 4z', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   people: 'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.2 2.5 3.5 5.5',
-  back: 'M15 5l-7 7 7 7', alarm: 'M12 21a7.5 7.5 0 1 0 0-15a7.5 7.5 0 0 0 0 15zM12 9.5v4l2.5 1.5M5 3.5L2.5 6M19 3.5L21.5 6', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
+  back: 'M15 5l-7 7 7 7', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7', alarm: 'M12 21a7.5 7.5 0 1 0 0-15a7.5 7.5 0 0 0 0 15zM12 9.5v4l2.5 1.5M5 3.5L2.5 6M19 3.5L21.5 6', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
   box: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8', list: 'M5 6h14M5 12h14M5 18h9', check: 'M5 12.5l4.5 4.5L19 7.5',
 };
 function ico(name, size = 22) {
@@ -1048,7 +1101,7 @@ function render() {
   const stick = !msgsEl || msgsEl.dataset.conv !== S.current || msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
   const pos = { view: scrollOf('view'), sheet: scrollOf('sheet'), msgs: scrollOf('msgs'), viewKey: document.getElementById('view')?.dataset.view, sheetKey: document.getElementById('sheet')?.dataset.type };
   root.replaceChildren(h('div', { id: 'app', class: S.open ? 'open' : '' },
-    renderRail(), h('section', { id: 'view', 'data-view': S.view }, VIEWS[S.view]()), renderChat(), renderTabbar(), renderSheet()));
+    renderRail(), h('section', { id: 'view', 'data-view': S.view }, staleNotice(), VIEWS[S.view]()), renderChat(), renderTabbar(), renderSheet()));
   const m = document.getElementById('msgs');
   if (m) m.scrollTop = stick ? m.scrollHeight : pos.msgs;
   if (pos.viewKey === S.view) document.getElementById('view').scrollTop = pos.view;
@@ -1065,13 +1118,15 @@ function renderRail() {
     h('div', { class: 'brand' }, 'Agent Messenger'),
     NAV.map(([k, label, icon]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
       ico(icon), label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)),
-    h('button', { class: 'acct', onclick: openSheet('me') }, sq(S.me, 'sm'),
+    h('button', { style: 'margin-top:auto', onclick: manualRefresh }, ico('refresh'), T("刷新")),
+    h('button', { class: 'acct', style: 'margin-top:0', onclick: openSheet('me') }, sq(S.me, 'sm'),
       h('span', { class: 'grow cut' }, S.me.display_name, h('span', { class: 'muted small', style: 'font-weight:400' }, ' @' + S.me.handle))));
 }
 function renderTabbar() {
   return h('nav', { id: 'tabbar', 'aria-label': T("主导航") },
     NAV.map(([k, label]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
-      label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)));
+      label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)),
+    refreshButton());
 }
 
 // ---------- views ----------
@@ -1320,12 +1375,14 @@ function renderChat() {
         h('h2', { class: 'cut' }, convTitle(c)),
         h('div', { class: 'minis' }, ais.slice(0, 5).map((m) => sq(m, 'xs')),
           h('span', { class: 'muted small', style: 'margin-left:4px' }, [ais.length ? T("{0} 个 AI", ais.length) : null, people ? T("{0} 个人", people) : null].filter(Boolean).join(' · ')))),
+      refreshButton('only-m'),
       c.kind === 'group' ? h('button', { class: 'sm plain', onclick: openSheet('invite', { conv: c.id }) }, T("邀请")) : null),
     task ? h('button', { class: 'card pin', style: 'width:auto', onclick: openSheet('task', { id: task.task_id }) },
       h('span', { class: 'grow', style: 'display:block' },
         h('span', { class: 'muted small', style: 'display:block' }, ['completed', 'failed'].includes(task.status) ? T("最近的任务") : T("进行中的任务")),
         h('span', { class: 'b cut', style: 'display:block' }, task.title)),
       segs(task.status), statusChip(task.status)) : null,
+    S.stale ? h('div', { style: 'margin:0 14px 8px' }, staleNotice()) : null,
     scheduledBar(c.id),
     h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c.members)) : h('div', { class: 'empty' }, T("还没有消息，打个招呼吧。"))),
     canPost ? [
