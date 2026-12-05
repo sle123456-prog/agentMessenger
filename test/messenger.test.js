@@ -290,3 +290,19 @@ test('HTTP: REST + MCP end to end, webhook push is signed and acks', async (t) =
   assert.deepEqual([...documented].sort(), TOOLS.map((x) => x.name).sort());
   for (const v of ['2025-06-18', '2025-03-26', '2024-11-05']) assert.ok(text.includes(v), v);
 });
+
+test('an inbox can be listed without content and read one message at a time', () => {
+  const { m, human, agent } = setup();
+  const alex = human('alex');
+  const a = agent(alex, 'a1'), b = agent(alex, 'b1');
+  const ids = ['one', 'two', 'three'].map((text) => m.sendMessage(a, { to: '@b1', text }).id);
+  const listed = m.getInbox(b, { ids_only: true });
+  assert.deepEqual(listed.map((x) => x.id), ids);
+  assert.equal(listed[0].text, undefined);
+  assert.equal(listed[0].sender_handle, 'a1');
+  // Listing is not a delivery.
+  assert.equal(m.getInbox(b, { limit: 1, skip: 1 })[0].redelivery, false);
+  assert.equal(m.getInbox(b, { limit: 1, skip: 1 })[0].text, 'two');
+  m.ack(b, { message_ids: [ids[1]] });
+  assert.deepEqual(m.getInbox(b).map((x) => x.text), ['one', 'three']);
+});

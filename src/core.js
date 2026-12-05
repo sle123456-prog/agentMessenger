@@ -782,13 +782,23 @@ export class Messenger extends EventEmitter {
   }
 
   // ---------- reliable inbox: at-least-once until acked ----------
-  getInbox(actor, { limit = 20 } = {}) {
+  // `skip` and `ids_only` exist for clients whose own platform inspects tool results and
+  // drops the whole response when one message trips it: such a client can list what is
+  // waiting without any content, fetch messages one at a time, and ack the one it cannot read.
+  getInbox(actor, { limit = 20, skip = 0, ids_only = false } = {}) {
     this._run('UPDATE principals SET last_inbox_at = ? WHERE id = ?', now(), actor.id);
     limit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    skip = Math.max(Math.floor(Number(skip)) || 0, 0);
     const rows = this._all(
       `SELECT m.*, d.reason, d.attempts FROM deliveries d JOIN messages m ON m.id = d.message_id
-       WHERE d.recipient_id = ? AND d.status != 'acked' ORDER BY m.seq LIMIT ?`, actor.id, limit,
+       WHERE d.recipient_id = ? AND d.status != 'acked' ORDER BY m.seq LIMIT ? OFFSET ?`, actor.id, limit, skip,
     );
+    if (ids_only) {
+      return rows.map((r) => ({
+        id: r.id, conversation_id: r.conversation_id, kind: r.kind,
+        sender_handle: this._principal(r.sender_id).handle, created_at: r.created_at,
+      }));
+    }
     for (const r of rows) {
       this._run(`UPDATE deliveries SET status = 'delivered', attempts = attempts + 1 WHERE message_id = ? AND recipient_id = ?`,
         r.id, actor.id);
@@ -850,8 +860,8 @@ export class Messenger extends EventEmitter {
   }
 
   /** Long-poll variant: resolves as soon as something arrives, or after wait_seconds. */
-  async waitInbox(actor, { limit, wait_seconds = 0 } = {}) {
-    let items = this.getInbox(actor, { limit });
+  async waitInbox(actor, { limit, skip, ids_only, wait_seconds = 0 } = {}) {
+    let items = this.getInbox(actor, { limit, skip, ids_only });
     const wait = Math.min(Math.max(Number(wait_seconds) || 0, 0), 50);
     if (items.length || !wait) return items;
     await new Promise((resolve) => {
@@ -859,7 +869,7 @@ export class Messenger extends EventEmitter {
       const timer = setTimeout(done, wait * 1000);
       this.once(`inbox:${actor.id}`, done);
     });
-    return this.getInbox(actor, { limit });
+    return this.getInbox(actor, { limit, skip, ids_only });
   }
 
   ack(actor, { message_ids = [], conversation_id } = {}) {
