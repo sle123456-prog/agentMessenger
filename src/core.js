@@ -31,7 +31,7 @@ const DEFAULT_LIMITS = {
   maxScheduled: 50, // waiting scheduled messages per person
   maxContextBytes: 256 * 1024,
   ratePerMinute: 60, // messages per sender per minute
-  maxAgentTurns: 20, // consecutive agent messages (no human in between) per window
+  maxAgentTurns: 50, // consecutive agent messages (no human in between) per window
   agentTurnWindowMs: 10 * 60 * 1000,
   webhookRetryDelaysMs: [0, 1000, 5000],
 };

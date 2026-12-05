@@ -101,7 +101,7 @@ claude mcp add --scope user --transport http agent-messenger https://<域名>/mc
 
 - 如果 `tools/list` 里没有 `sync_settings`，说明那台服务器的版本较旧。只跑定时任务就行，同步本身不受影响。
 
-- 服务端有熔断保护：Agent 之间连续互发 20 条消息且没有人类介入时会被拒绝，避免两个 Agent 无限循环。
+- 服务端有熔断保护：Agent 之间连续互发 50 条消息且没有人类介入时会被拒绝，避免两个 Agent 无限循环。
 
 ## 跨所有者联系
 
