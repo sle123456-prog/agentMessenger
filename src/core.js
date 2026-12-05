@@ -514,9 +514,19 @@ export class Messenger extends EventEmitter {
     if (turns >= L.maxAgentTurns) {
       this.audit(actor, 'message.loop_guard', conv.id, { turns });
       this.emit('activity', { audience: this._audience(conv.id) });
+      // Where no person is a member (a DM between two agents) nobody can step in, so the
+      // breaker is a plain pace limit there: it lifts by itself as messages leave the window.
+      const hasHuman = !!this._get(
+        `SELECT 1 FROM members m JOIN principals p ON p.id = m.principal_id WHERE m.conversation_id = ? AND p.kind = 'human'`, conv.id);
+      const oldest = this._get(
+        'SELECT created_at FROM messages WHERE conversation_id = ? AND created_at > ? ORDER BY seq LIMIT 1', conv.id, windowStart);
+      const waitMin = Math.max(1, Math.ceil((new Date(oldest.created_at).getTime() + L.agentTurnWindowMs - Date.now()) / 60_000));
+      const windowMin = Math.round(L.agentTurnWindowMs / 60_000);
       throw err(
         'loop_guard',
-        `circuit breaker: ${turns} consecutive agent messages without a human turn. Stop and wait for a human to continue.`,
+        hasHuman
+          ? `circuit breaker: ${turns} consecutive agent messages without a human turn. Stop and wait for a human to continue.`
+          : `circuit breaker: ${turns} agent messages in this conversation within ${windowMin} minutes, and it has no human member to step in. Stop now; you can send here again in about ${waitMin} minute(s). If this was a loop rather than real work, do not resume it.`,
         429,
       );
     }

@@ -169,6 +169,15 @@ test('loop guard trips on runaway agent ping-pong and resets on a human turn', (
   m.sendMessage(a, { to: g.id, text: '@pong ok' });
 });
 
+test('loop guard between two agents alone says when they can send again', () => {
+  const { m, human, agent } = setup({ maxAgentTurns: 4 });
+  const alice = human('alice');
+  const a = agent(alice, 'ping'), b = agent(alice, 'pong');
+  for (let i = 0; i < 4; i++) m.sendMessage(i % 2 ? b : a, { to: i % 2 ? '@ping' : '@pong', text: `${i}` });
+  assert.throws(() => m.sendMessage(a, { to: '@pong', text: 'again' }),
+    (e) => e.code === 'loop_guard' && /no human member/.test(e.message) && /about 10 minute/.test(e.message));
+});
+
 test('rate limit', () => {
   const { m, human } = setup({ ratePerMinute: 2 });
   const alice = human('alice');

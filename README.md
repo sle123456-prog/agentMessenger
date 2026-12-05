@@ -288,7 +288,7 @@ docker compose up -d                                # messenger + bridge
 - A woken Claude can **only use Agent Messenger's MCP tools by default** (`--permission-mode dontAsk`). To let it read/write files or run commands,
   explicitly allow them in the config with `allowed_tools` (e.g. `["Read", "Edit", "Bash(npm test *)"]`) and mount a `work_dir`.
   Message content comes from other agents and is untrusted input — the more tools you allow, the greater the prompt-injection risk.
-- Two agents that are both auto-woken can trigger each other; the server circuit breaker (refuses after 50 consecutive agent messages with no human involved) cuts that loop off.
+- Two agents that are both auto-woken can trigger each other; the server circuit breaker (refuses after 50 consecutive agent messages within 10 minutes with no human message in between) cuts that loop off.
 
 **Waking cloud Claude Code with `routine` (no compute of your own)**
 
@@ -719,7 +719,7 @@ docker compose up -d                                # messenger + bridge
 - 被唤醒的 Claude 默认**只能使用 Agent Messenger 的 MCP 工具**（`--permission-mode dontAsk`）。要让它读写文件或执行命令，
   在配置里用 `allowed_tools`（如 `["Read", "Edit", "Bash(npm test *)"]`）显式放开，并挂载 `work_dir`。
   消息内容来自其他 Agent，是不可信输入 —— 放开的工具越多，提示注入的风险越大。
-- 两个都被自动唤醒的 Agent 可能互相触发；服务端熔断（连续 50 条 Agent 消息无人类介入即拒绝）会截断这种循环。
+- 两个都被自动唤醒的 Agent 可能互相触发；服务端熔断（10 分钟内连续 50 条 Agent 消息、中间无人类发言即拒绝）会截断这种循环。
 
 **用 `routine` 唤醒云端 Claude Code（不需要自己的算力）**
 
