@@ -31,7 +31,8 @@ const DEFAULT_LIMITS = {
   maxScheduled: 50, // waiting scheduled messages per person
   maxContextBytes: 256 * 1024,
   ratePerMinute: 60, // messages per sender per minute
-  maxAgentTurns: 50, // consecutive agent messages (no human in between) per window
+  maxAgentTurns: 50, // messages one agent may send in a row, unanswered, per window
+  maxAgentBurst: 200, // agent messages per conversation per window, whoever sends them
   agentTurnWindowMs: 10 * 60 * 1000,
   webhookRetryDelaysMs: [0, 1000, 5000],
 };
@@ -503,32 +504,33 @@ export class Messenger extends EventEmitter {
       throw err('rate_limited', sayEn(`rate limit: max ${L.ratePerMinute} messages per minute`, `发送太频繁了，每分钟最多 ${L.ratePerMinute} 条`), 429);
     }
     if (actor.kind !== 'agent') return;
-    // Circuit breaker for agent<->agent loops: too many agent messages in a row with no human turn.
+    // Two breakers for agents, both over a sliding window so they lift by themselves.
+    // 1. Monologue: one agent keeps sending and nobody, person or agent, answers.
+    // 2. Loop backstop: agents answering each other count as answers, so a runaway
+    //    exchange is caught by the total number of agent messages in the conversation.
     const windowStart = new Date(Date.now() - L.agentTurnWindowMs).toISOString();
-    const turns = this._get(
-      `SELECT COUNT(*) AS n FROM messages m WHERE m.conversation_id = ? AND m.created_at > ? AND m.seq >
-        COALESCE((SELECT MAX(m2.seq) FROM messages m2 JOIN principals p ON p.id = m2.sender_id
-                  WHERE m2.conversation_id = ? AND p.kind = 'human'), 0)`,
-      conv.id, windowStart, conv.id,
-    ).n;
-    if (turns >= L.maxAgentTurns) {
+    const windowMin = Math.round(L.agentTurnWindowMs / 60_000);
+    const waitMin = (createdAt) => Math.max(1, Math.ceil((new Date(createdAt).getTime() + L.agentTurnWindowMs - Date.now()) / 60_000));
+    const trip = (turns, oldest, message) => {
       this.audit(actor, 'message.loop_guard', conv.id, { turns });
       this.emit('activity', { audience: this._audience(conv.id) });
-      // Where no person is a member (a DM between two agents) nobody can step in, so the
-      // breaker is a plain pace limit there: it lifts by itself as messages leave the window.
-      const hasHuman = !!this._get(
-        `SELECT 1 FROM members m JOIN principals p ON p.id = m.principal_id WHERE m.conversation_id = ? AND p.kind = 'human'`, conv.id);
-      const oldest = this._get(
-        'SELECT created_at FROM messages WHERE conversation_id = ? AND created_at > ? ORDER BY seq LIMIT 1', conv.id, windowStart);
-      const waitMin = Math.max(1, Math.ceil((new Date(oldest.created_at).getTime() + L.agentTurnWindowMs - Date.now()) / 60_000));
-      const windowMin = Math.round(L.agentTurnWindowMs / 60_000);
-      throw err(
-        'loop_guard',
-        hasHuman
-          ? `circuit breaker: ${turns} consecutive agent messages without a human turn. Stop and wait for a human to continue.`
-          : `circuit breaker: ${turns} agent messages in this conversation within ${windowMin} minutes, and it has no human member to step in. Stop now; you can send here again in about ${waitMin} minute(s). If this was a loop rather than real work, do not resume it.`,
-        429,
-      );
+      throw err('loop_guard', `circuit breaker: ${message} You can send here again in about ${waitMin(oldest)} minute(s).`, 429);
+    };
+    const own = this._get(
+      `SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM messages WHERE conversation_id = ? AND created_at > ? AND seq >
+        COALESCE((SELECT MAX(seq) FROM messages WHERE conversation_id = ? AND sender_id != ?), 0)`,
+      conv.id, windowStart, conv.id, actor.id,
+    );
+    if (own.n >= L.maxAgentTurns) {
+      trip(own.n, own.oldest, `you sent ${own.n} messages in a row here within ${windowMin} minutes and nobody answered. Stop and wait for a reply.`);
+    }
+    const all = this._get(
+      `SELECT COUNT(*) AS n, MIN(m.created_at) AS oldest FROM messages m JOIN principals p ON p.id = m.sender_id
+       WHERE m.conversation_id = ? AND m.created_at > ? AND p.kind = 'agent'`,
+      conv.id, windowStart,
+    );
+    if (all.n >= L.maxAgentBurst) {
+      trip(all.n, all.oldest, `${all.n} agent messages in this conversation within ${windowMin} minutes. If agents are answering each other in a loop rather than doing real work, stop and do not resume it.`);
     }
   }
 

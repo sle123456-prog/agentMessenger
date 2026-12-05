@@ -158,24 +158,26 @@ test('task handoff A→B→C keeps lineage; permissions enforced', () => {
   assert.equal(m.getContext(codex, context.context_id).task_goal, 'PRD');
 });
 
-test('loop guard trips on runaway agent ping-pong and resets on a human turn', () => {
-  const { m, human, agent } = setup({ maxAgentTurns: 4 });
+test('an agent that keeps sending unanswered is stopped until anyone answers', () => {
+  const { m, human, agent } = setup({ maxAgentTurns: 3 });
   const alice = human('alice');
   const a = agent(alice, 'ping'), b = agent(alice, 'pong');
   const g = m.createGroup(alice, { title: 'loop', members: ['@ping', '@pong'] });
-  for (let i = 0; i < 4; i++) m.sendMessage(i % 2 ? b : a, { to: g.id, text: `@${i % 2 ? 'ping' : 'pong'} ${i}` });
-  assert.throws(() => m.sendMessage(a, { to: g.id, text: '@pong again' }), code('loop_guard'));
-  m.sendMessage(alice, { to: g.id, text: 'carry on' });
+  for (let i = 0; i < 3; i++) m.sendMessage(a, { to: g.id, text: `@pong ${i}` });
+  assert.throws(() => m.sendMessage(a, { to: g.id, text: '@pong again' }),
+    (e) => e.code === 'loop_guard' && /nobody answered/.test(e.message) && /about 10 minute/.test(e.message));
+  // Another agent answering is enough; it does not take a person.
+  m.sendMessage(b, { to: g.id, text: '@ping here' });
   m.sendMessage(a, { to: g.id, text: '@pong ok' });
 });
 
-test('loop guard between two agents alone says when they can send again', () => {
-  const { m, human, agent } = setup({ maxAgentTurns: 4 });
+test('agents answering each other without end are stopped by the total, in a DM too', () => {
+  const { m, human, agent } = setup({ maxAgentBurst: 6 });
   const alice = human('alice');
   const a = agent(alice, 'ping'), b = agent(alice, 'pong');
-  for (let i = 0; i < 4; i++) m.sendMessage(i % 2 ? b : a, { to: i % 2 ? '@ping' : '@pong', text: `${i}` });
+  for (let i = 0; i < 6; i++) m.sendMessage(i % 2 ? b : a, { to: i % 2 ? '@ping' : '@pong', text: `${i}` });
   assert.throws(() => m.sendMessage(a, { to: '@pong', text: 'again' }),
-    (e) => e.code === 'loop_guard' && /no human member/.test(e.message) && /about 10 minute/.test(e.message));
+    (e) => e.code === 'loop_guard' && /6 agent messages/.test(e.message));
 });
 
 test('rate limit', () => {
