@@ -16,17 +16,17 @@
 <title>Agent Messenger</title>
 <style>
   :root {
-    --bg: #f2f8f6; --panel: #fff; --text: #15292b; --muted: #55696a; --line: #d7e6e1; --soft: #e3f1ed;
-    --accent: #0b7f72; --accent-ink: #086257; --on-accent: #fff; --accent-soft: #d9f2ea;
-    --inv: #0b7f72; --on-inv: #fff; --human: #47626a; --ok: #1f7a45; --warn: #8a4b00; --bad: #b42318;
-    --toast-bg: #b42318; --toast-ink: #fff; --toast-ok-bg: #1f7a45; --toast-ok-ink: #fff;
+    --bg: #f2f8f6; --panel: #fff; --text: #15292b; --muted: #485b5c; --line: #d7e6e1; --soft: #e3f1ed;
+    --accent: #097267; --accent-ink: #086257; --on-accent: #fff; --accent-soft: #d9f2ea;
+    --inv: #15292b; --on-inv: #fff; --human: #47626a; --ok: #196b3b; --warn: #8a4b00; --bad: #b42318;
+    --toast-bg: #b42318; --toast-ink: #fff; --toast-ok-bg: #196b3b; --toast-ok-ink: #fff;
     --shadow: 0 6px 24px rgba(20, 60, 55, .13);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #0f1a1a; --panel: #172526; --text: #e6f2f0; --muted: #9fb5b3; --line: #263a3a; --soft: #1d2f30;
       --accent: #3ecfb2; --accent-ink: #6fe0c8; --on-accent: #04231d; --accent-soft: #153a34;
-      --inv: #3ecfb2; --on-inv: #04231d; --human: #5d7c80; --ok: #6fcf97; --warn: #f0b35a; --bad: #ff8a80;
+      --inv: #e6f2f0; --on-inv: #0f1a1a; --human: #54727a; --ok: #6fcf97; --warn: #f0b35a; --bad: #ff8a80;
       --toast-bg: #7c241a; --toast-ink: #ffe4de; --toast-ok-bg: #14532e; --toast-ok-ink: #e2f5e9;
       --shadow: 0 6px 24px rgba(0, 0, 0, .5);
     }
@@ -35,17 +35,25 @@
   html, body, #root { height: 100%; margin: 0; }
   /* No font inflation in landscape; no pull-to-refresh or page bounce behind an app with its own scrollers. */
   html { -webkit-text-size-adjust: 100%; overscroll-behavior: none; --ease-out: cubic-bezier(.32, .72, 0, 1); }
-  body { font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; font-optical-sizing: auto; background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent; }
+  /* On iPhone and iPad the root size is the person's own text size setting (17px by default). */
+  @supports (font: -apple-system-body) { html { font: -apple-system-body; } }
+  body { font: 1rem/1.47 system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; font-optical-sizing: auto; background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent; }
   button, input, select, textarea { font: inherit; color: inherit; }
-  button { white-space: nowrap; cursor: pointer; border: 1.5px solid var(--text); background: none; border-radius: 22px; padding: 0 18px; min-height: 44px; font-weight: 700; transition: background-color .15s ease, border-color .15s ease, transform .08s ease, box-shadow .15s ease; }
-  button:disabled, textarea:disabled { opacity: .45; cursor: not-allowed; }
+  button { cursor: pointer; line-height: 1.25; border: 1.5px solid var(--text); background: none; border-radius: 22px; padding: 0 18px; min-height: 44px; font-weight: 600; transition: background-color .15s ease, border-color .15s ease, transform .08s ease, box-shadow .15s ease; }
+  /* A disabled control may still be saying something (why it is disabled, a countdown): keep it readable. */
+  button:disabled, textarea:disabled { cursor: not-allowed; }
+  button:disabled { background: var(--soft); border-color: transparent; color: var(--muted); }
+  button.link:disabled { background: none; }
+  ::placeholder { color: var(--muted); opacity: 1; }
   :focus-visible { outline: 2.5px solid var(--accent); outline-offset: 2px; }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   button.dark { background: var(--inv); border-color: var(--inv); color: var(--on-inv); }
   button.plain { border-color: transparent; background: var(--panel); }
-  button.link { border: 0; background: none; padding: 0; min-height: 0; border-radius: 4px; color: var(--accent-ink); }
+  /* A text link is still a 44px target: the padding is taken back by the margin so text stays aligned. */
+  button.link { border: 0; background: none; min-height: 44px; padding: 0 8px; margin: 0 -8px; display: inline-flex; align-items: center; border-radius: 8px; color: var(--accent-ink); }
+  button.danger { color: var(--bad); border-color: var(--bad); }
   button.round { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); display: inline-flex; align-items: center; justify-content: center; flex: none; }
-  button.sm { min-height: 44px; padding: 0 16px; font-size: 13px; border-radius: 22px; }
+  button.sm { min-height: 44px; padding: 0 16px; font-size: .882rem; border-radius: 22px; white-space: nowrap; }
   button.wide { width: 100%; }
   button.pen { background: none; color: var(--muted); }
   /* Hover only where there is a pointer that hovers: on a touch screen it would stick after a tap. */
@@ -62,16 +70,21 @@
   }
   button:active:not(:disabled) { transform: scale(.97); }
   @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { transform: none; } }
-  input, select, textarea { font-size: 16px; border: 1.5px solid transparent; background: var(--panel); border-radius: 16px; padding: 12px 16px; width: 100%; min-height: 50px; }
+  input, select, textarea { font-size: max(16px, 1rem); border: 1.5px solid var(--line); background: var(--panel); border-radius: 16px; padding: 12px 16px; width: 100%; min-height: 50px; }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); outline: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
-  h1 { margin: 0; font-size: 28px; font-weight: 800; line-height: 1.14; letter-spacing: -0.022em; }
-  h2 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.25; letter-spacing: -0.012em; }
-  h3 { margin: 16px 0 6px; font-size: 14px; font-weight: 900; }
+  /* Seven sizes, three weights. Latin display text is set tighter; Chinese is left as drawn. */
+  h1 { margin: 0; font-size: 1.647rem; font-weight: 700; line-height: 1.214; overflow-wrap: anywhere; }
+  h2 { margin: 0; font-size: 1.059rem; font-weight: 700; line-height: 1.28; }
+  h3 { margin: 16px 0 6px; font-size: .765rem; font-weight: 600; color: var(--muted); }
+  :lang(en) h1 { letter-spacing: -.02em; } :lang(en) h2 { letter-spacing: -.01em; }
   ul { margin: 0; padding-left: 20px; } p { margin: 6px 0 0; }
-  code, pre { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+  code, pre { font: .706rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
   pre { background: var(--panel); border-radius: 14px; padding: 12px; margin: 6px 0; white-space: pre-wrap; word-break: break-all; }
-  details > summary { cursor: pointer; font-weight: 700; color: var(--muted); padding: 6px 0; }
-  .muted { color: var(--muted); } .small { font-size: 13px; } .b { font-weight: 700; }
+  details > summary { cursor: pointer; font-weight: 600; color: var(--muted); min-height: 44px; display: flex; align-items: center; gap: 6px; }
+  details > summary::before { content: '›'; display: inline-block; transition: transform .15s ease; }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details > summary::-webkit-details-marker { display: none; }
+  .muted { color: var(--muted); } .small { font-size: .765rem; line-height: 1.4; } .b { font-weight: 700; }
   .row { display: flex; gap: 10px; align-items: center; } .grow { flex: 1; min-width: 0; }
   .wrap { flex-wrap: wrap; } .cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .stack > * + * { margin-top: 12px; }
@@ -80,25 +93,25 @@
   #auth { max-width: 400px; width: calc(100% - 32px); margin: 8vh auto; background: var(--panel); border-radius: 28px; padding: 28px 22px; box-shadow: var(--shadow); }
   #auth input { background: var(--soft); }
   #auth .logo { width: 56px; height: 56px; border-radius: 36%; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center; }
-  #auth h1 { margin: 12px 0 4px; font-size: 24px; }
+  #auth h1 { margin: 12px 0 4px; font-size: 1.294rem; }
   #auth h2 { margin: 18px 0 0; }
   #auth form button.primary { width: 100%; min-height: 50px; border-radius: 25px; }
-  .auth-msg { border-radius: 14px; padding: 10px 14px; font-size: 13px; background: var(--soft); }
+  .auth-msg { border-radius: 14px; padding: 10px 14px; font-size: .765rem; background: var(--soft); }
   .auth-msg.error { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
-  .links { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; font-size: 14px; }
+  .links { display: flex; flex-wrap: wrap; gap: 0 16px; justify-content: space-between; font-size: .882rem; }
   .links.legacy { justify-content: center; border-top: 1px solid var(--line); padding-top: 14px; }
   .pw { position: relative; }
   .pw input { padding-right: 48px; }
   .pw .eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 12px; min-height: 0; color: var(--muted); display: flex; }
   .copyable { position: relative; }
   .copyable pre { padding-right: 80px; margin: 0; min-height: 60px; }
-  .copyable .copy { position: absolute; top: 8px; right: 8px; font-size: 12px; padding: 0 14px; min-height: 44px; background: var(--inv); color: var(--on-inv); border: 0; }
+  .copyable .copy { position: absolute; top: 8px; right: 8px; font-size: .706rem; padding: 0 14px; min-height: 44px; background: var(--bg); white-space: nowrap; }
 
   /* frame */
   #app { display: grid; grid-template-columns: 232px 420px minmax(0, 1fr); height: 100%; }
   #app > * { min-height: 0; }
   #rail { padding: 20px 14px; display: flex; flex-direction: column; gap: 6px; }
-  #rail .brand { font-weight: 900; font-size: 18px; padding: 6px 12px 18px; }
+  #rail .brand { font-weight: 700; font-size: 1.059rem; padding: 6px 12px 18px; }
   #rail button { border: 0; justify-content: flex-start; text-align: left; display: flex; gap: 10px; align-items: center; padding: 0 12px; min-height: 48px; border-radius: 16px; }
   #rail button.active { background: var(--inv); color: var(--on-inv); }
   #rail .acct { margin-top: auto; background: var(--panel); min-height: 60px; }
@@ -107,38 +120,44 @@
   #view > h2 { margin-top: 24px; }
   #chat { display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--line); }
   #tabbar, .only-m { display: none !important; }
-  .count { min-width: 20px; height: 20px; border-radius: 10px; padding: 0 6px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; margin-left: auto; }
+  .count { min-width: 20px; height: 20px; border-radius: 10px; padding: 0 6px; background: var(--accent); color: var(--on-accent); font-size: .706rem; font-weight: 700; line-height: 20px; text-align: center; margin-left: auto; white-space: nowrap; }
+  /* On the selected item the count turns over, so it never disappears into it. */
+  .active .count { background: var(--on-inv); color: var(--inv); }
 
   /* avatars: a rounded square in the AI's own colour; people get the ink colour */
-  .sq { --tone: var(--human); flex: none; width: 56px; height: 56px; border-radius: 36%; background: var(--tone); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 900; line-height: 1; }
+  .sq { --tone: var(--human); flex: none; width: 56px; height: 56px; border-radius: 36%; background: var(--tone); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; line-height: 1; letter-spacing: -.02em; }
   .sq.human { color: #fff; }
   .sq.logo { background: #fff; overflow: hidden; }
+  @media (prefers-color-scheme: dark) { .sq.logo { background: #e9eeed; } }
   .sq.logo img { width: 68%; height: 68%; object-fit: contain; }
-  .sq.md { width: 44px; height: 44px; font-size: 18px; } .sq.sm { width: 38px; height: 38px; font-size: 16px; } .sq.xs { width: 22px; height: 22px; font-size: 11px; }
+  .sq.md { width: 44px; height: 44px; font-size: 16px; } .sq.sm { width: 38px; height: 38px; font-size: 14px; } .sq.xs { width: 22px; height: 22px; font-size: 11px; }
 
   /* home */
   .pals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .pal { --tone: var(--muted); border: 0; border-radius: 22px; padding: 14px 6px; min-height: 0; background: color-mix(in srgb, var(--tone) 18%, var(--panel)); display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; font-weight: 400; }
   .pal .nm { font-weight: 700; max-width: 100%; }
-  .pal .st { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.3; }
+  .pal .st { font-size: .706rem; color: var(--muted); display: flex; align-items: center; gap: 5px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.3; }
   .on-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
-  button.add { width: 100%; border: 1.5px dashed var(--muted); border-radius: 16px; min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .sq.plus { background: var(--soft); color: var(--text); }
+  .pal .nm { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; text-align: center; line-height: 1.25; }
+  button[aria-busy="true"] { opacity: .6; pointer-events: none; }
   .banner { background: var(--accent-soft); color: var(--text); border-radius: 20px; padding: 14px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .banner .sub { font-size: 12px; opacity: .8; }
+  .banner .sub { font-size: .706rem; opacity: .8; }
   .banner button { min-height: 44px; border: 0; }
   .banner .yes { background: var(--accent); color: var(--on-accent); }
   .banner .no { color: var(--text); padding: 0 8px; }
-  .notice { background: var(--soft); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; font-size: 13px; }
+  .notice { background: var(--soft); border: 1px solid var(--line); border-radius: 16px; padding: 4px 14px; min-height: 44px; font-size: .765rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 14px 16px; }
   button.card { width: 100%; text-align: left; font-weight: 400; display: flex; gap: 12px; align-items: center; min-height: 0; white-space: normal; }
   button.card.active { box-shadow: inset 0 0 0 2px var(--text); }
-  .chip { flex: none; border-radius: 10px; padding: 2px 9px; font-size: 12px; font-weight: 700; background: var(--soft); color: var(--text); white-space: nowrap; }
+  .chip { flex: none; border-radius: 10px; padding: 2px 9px; font-size: .706rem; font-weight: 600; background: var(--soft); color: var(--text); white-space: nowrap; }
   .chip.new { background: var(--accent); color: var(--on-accent); }
   .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
   .segs { display: flex; gap: 4px; flex: none; }
   .segs span { width: 22px; height: 6px; border-radius: 3px; background: var(--line); }
   .segs span.on { background: var(--accent); }
-  .empty { text-align: center; padding: 40px 16px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+  .empty { text-align: center; padding: 40px 16px; color: var(--muted); font-size: .882rem; line-height: 1.5; }
+  .empty button { margin-top: 12px; }
 
   /* chat */
   .chat-head { padding: 16px 16px 12px; }
@@ -149,17 +168,17 @@
   .msg.mine { margin-left: auto; flex-direction: row-reverse; }
   .msg .col { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-items: flex-start; }
   .msg.mine .col { align-items: flex-end; }
-  .msg .who { font-size: 12px; color: var(--muted); }
+  .msg .who { font-size: .706rem; color: var(--muted); }
   .msg .who b { color: var(--text); }
   .bub { padding: 12px 16px; border-radius: 6px 22px 22px 22px; background: color-mix(in srgb, var(--tone) 20%, var(--panel)); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; line-height: 1.55; }
-  .msg.mine .bub { background: var(--inv); color: var(--on-inv); border-radius: 22px 22px 6px 22px; }
+  .msg.mine .bub { background: var(--accent); color: var(--on-accent); border-radius: 22px 22px 6px 22px; }
   .mention { font-weight: 700; }
   .att { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px; max-width: 100%; }
   button.att { display: flex; gap: 12px; align-items: center; text-align: left; font-weight: 400; white-space: normal; min-height: 0; }
   .att .ic { width: 44px; height: 44px; border-radius: 14px; background: color-mix(in srgb, var(--tone) 20%, var(--panel)); color: var(--text); display: flex; align-items: center; justify-content: center; flex: none; }
   .quick { display: flex; gap: 8px; padding: 0 14px 8px; overflow-x: auto; scrollbar-width: none; }
   .quick::-webkit-scrollbar { display: none; }
-  #composer { padding: 4px 14px calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; }
+  #composer { padding: 4px 14px calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 12px; align-items: flex-end; }
   #composer { position: relative; }
   .ac { transform-origin: bottom left; animation: ac-in .16s ease-out; overscroll-behavior: contain; position: absolute; left: 14px; right: 14px; bottom: calc(100% + 4px); z-index: 6; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 6px; max-height: 50vh; overflow-y: auto; }
   .ac[hidden] { display: none; }
@@ -173,28 +192,29 @@
   .wheels { position: relative; display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
   .wheels::before { content: ''; position: absolute; left: 0; right: 0; top: 88px; height: 44px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--soft) 55%, transparent); pointer-events: none; }
   .wheel { position: relative; flex: 1; height: 220px; overflow-y: auto; scroll-snap-type: y mandatory; padding: 88px 0; scrollbar-width: none; text-align: center; overscroll-behavior: contain;
-    -webkit-mask-image: linear-gradient(transparent, #000 32%, #000 68%, transparent); mask-image: linear-gradient(transparent, #000 32%, #000 68%, transparent); }
+    -webkit-mask-image: linear-gradient(transparent, #000 20%, #000 80%, transparent); mask-image: linear-gradient(transparent, #000 20%, #000 80%, transparent); }
   .wheel:first-child { flex: 2.2; }
   .wheel::-webkit-scrollbar { display: none; }
   .wheel:focus-visible { outline-offset: -3px; }
   .wi { height: 44px; line-height: 44px; scroll-snap-align: center; color: var(--muted); font-size: 16px; cursor: pointer; white-space: nowrap; }
   .wi.on { color: var(--text); font-size: 19px; font-weight: 700; }
-  #composer textarea { resize: none; height: 50px; border-radius: 25px; padding: 12px 20px; }
+  #composer textarea { resize: none; height: 50px; min-height: 50px; max-height: 140px; border-radius: 25px; padding: 12px 20px; }
   #composer .send { width: 50px; height: 50px; background: var(--accent); color: var(--on-accent); }
-  #readonly { padding: 14px 16px 24px; color: var(--muted); font-size: 13px; text-align: center; }
+  #readonly { padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px)); color: var(--muted); font-size: .765rem; text-align: center; }
 
   /* sheets */
   .scrim { position: fixed; inset: 0; background: rgba(10, 30, 28, .45); z-index: 20; display: flex; align-items: center; justify-content: center; }
   .sheet { background: var(--bg); width: 100%; max-width: 520px; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; border-radius: 28px; padding: 20px 18px 24px; box-shadow: var(--shadow); }
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .tile { --tone: var(--muted); border: 0; border-radius: 18px; padding: 12px 4px; min-height: 0; background: color-mix(in srgb, var(--tone) 18%, var(--panel)); display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; }
+  .tile { --tone: var(--muted); border: 0; border-radius: 18px; padding: 12px 4px; min-height: 0; background: color-mix(in srgb, var(--tone) 18%, var(--panel)); display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: .765rem; }
   .tile[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--text); }
   .picks { display: flex; gap: 8px; flex-wrap: wrap; }
-  .langs { display: flex; gap: 8px; justify-content: center; }
+  .langs { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .lang-row { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
   .langs button[aria-pressed="true"] { background: var(--inv); border-color: var(--inv); color: var(--on-inv); }
   .picks button[aria-pressed="true"] { background: var(--inv); color: var(--on-inv); }
   .step { display: flex; gap: 10px; align-items: flex-start; }
-  .step .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--inv); color: var(--on-inv); font-size: 13px; font-weight: 900; display: flex; align-items: center; justify-content: center; }
+  .step .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--inv); color: var(--on-inv); font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
   label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; }
   label.check input { width: 22px; height: 22px; min-height: 0; padding: 0; accent-color: var(--accent); }
   #toast { animation: toast-in .28s var(--ease-out); position: fixed; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); background: var(--toast-bg); color: var(--toast-ink); padding: 10px 18px; border-radius: 18px; display: none; max-width: 90vw; z-index: 30; font-weight: 700; }
@@ -219,25 +239,27 @@
     #app { display: block; height: 100dvh; }
     #rail { display: none; }
     .only-m { display: inline-flex !important; }
-    #view { height: 100%; padding: calc(22px + env(safe-area-inset-top, 0px)) 16px calc(110px + env(safe-area-inset-bottom, 0px)); }
+    #view { height: 100%; padding: calc(22px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(110px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+    #msgs, .quick, #composer { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+    .pin { margin-left: 16px; margin-right: 16px; }
     #chat { position: fixed; inset: 0; z-index: 5; display: none; border: 0; background: var(--bg); }
     #app.open #chat { display: flex; }
     #app.open #view, #app.open #tabbar { display: none !important; }
-    .chat-head { padding-left: 14px; padding-top: calc(16px + env(safe-area-inset-top, 0px)); }
+    .chat-head { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-top: calc(16px + env(safe-area-inset-top, 0px)); }
     /* While a chat slides in or out, the page under it stays in place. */
     #app.open.moving #view { display: block !important; }
     #app.open.moving #tabbar { display: flex !important; }
-    #tabbar { display: flex !important; position: fixed; left: 16px; right: 16px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 4; gap: 4px; padding: 6px; border-radius: 30px; box-shadow: var(--shadow);
-      background: color-mix(in srgb, var(--panel) 72%, transparent); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
-      border: 1px solid color-mix(in srgb, var(--panel) 55%, transparent); }
-    #tabbar button { flex: 1; min-height: 48px; padding: 0; border: 0; border-radius: 24px; color: var(--muted); font-weight: 600; position: relative; }
+    #tabbar { display: flex !important; position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 4; gap: 4px; padding: 6px; border-radius: 30px; box-shadow: var(--shadow);
+      background: color-mix(in srgb, var(--panel) 88%, transparent); -webkit-backdrop-filter: blur(24px) saturate(140%); backdrop-filter: blur(24px) saturate(140%);
+      border: 1px solid color-mix(in srgb, var(--text) 10%, transparent); }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { #tabbar { background: var(--panel); } }
+    #tabbar button { flex: 1; min-height: 48px; padding: 0; border: 0; border-radius: 24px; color: var(--muted); font-size: min(.882rem, 17px); font-weight: 600; white-space: nowrap; position: relative; }
     #tabbar button.active { background: var(--inv); color: var(--on-inv); font-weight: 700; }
     /* The count sits beside the label, not over it. */
     #tabbar button { display: flex; align-items: center; justify-content: center; gap: 5px; }
     #tabbar .count { margin-left: 0; }
-    #tabbar button.rf { flex: 0 0 48px; background: none; }
     .scrim { align-items: flex-end; }
-    .sheet { max-width: none; border-radius: 28px 28px 0 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+    .sheet { max-width: none; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); border-radius: 28px 28px 0 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   }
   /* Gentler for people who ask for it: no travel, only a short fade; solid surfaces; firmer edges. */
   @media (prefers-reduced-motion: reduce) {
@@ -247,15 +269,17 @@
   @media (prefers-reduced-transparency: reduce) {
     #tabbar { background: var(--panel) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
   }
+  @media (prefers-contrast: more) and (prefers-color-scheme: dark) { :root { --muted: #c3d4d2; --line: #6f8a88; --accent: #3ecfb2; } }
   @media (prefers-contrast: more) {
     #tabbar { background: var(--panel) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; border-color: var(--text) !important; }
     .card, .att, .notice, .sheet, input, select, textarea { border: 1.5px solid var(--text); }
+    :root { --muted: #3a4b4c; --accent: #075e54; --line: #6f8583; }
   }
 </style>
 </head>
 <body>
 <div id="root"></div>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <script>
 'use strict';
 // --- language ---
@@ -275,6 +299,9 @@ const EN = {
   "修改首页标题": "Edit the home heading",
   "首页标题": "Home heading",
   "这是首页最上面那句话，只有你自己看得到。留空并保存就恢复成默认的。": "This is the line at the top of Home. Only you see it. Save it empty to put the standard one back.",
+  "语言": "Language",
+  "跟随系统": "System",
+  "去消息里派任务": "Go to Chats",
   "刷新": "Refresh",
   "已刷新": "Up to date",
   "有新版本可用。": "A new version is available.",
@@ -490,7 +517,6 @@ const EN = {
   "还没有对话。AI 之间一开始聊天，这里就会出现。": "No chats yet. They appear here once your AIs start talking.",
   "它们最近在忙": "What they have been up to",
   "接入第一个 AI": "Connect your first AI",
-  "再接入一个 AI": "Connect another AI",
   "把你平时用的 ChatGPT、Claude 或 Muse 接进来，它们就能互相发消息、交接资料，也能和朋友的 AI 协作。": "Connect the ChatGPT, Claude or Muse you already use. They can then message each other, hand over packages, and work with your friends’ AIs.",
   "知道了": "Got it",
   "先接入一个 AI 吧": "Connect an AI to begin",
@@ -593,9 +619,11 @@ function T(text, ...args) {
   const s = LANG === 'en' && Object.hasOwn(EN, text) ? EN[text] : text;
   return args.length ? s.replace(/\{(\d+)\}/g, (m, i) => (i < args.length ? String(args[i]) : m)) : s;
 }
+/** What the person chose: a language, or 'auto' to follow the browser. */
+const langChoice = () => { try { const v = localStorage.getItem('am_lang'); return LANGS[v] ? v : 'auto'; } catch { return 'auto'; } };
 function setLang(l) {
-  if (l === LANG || !LANGS[l]) return;
-  try { localStorage.setItem('am_lang', l); } catch {}
+  if (l === langChoice()) return;
+  try { if (l === 'auto') localStorage.removeItem('am_lang'); else if (LANGS[l]) localStorage.setItem('am_lang', l); else return; } catch {}
   location.reload();
 }
 // --- tiny DOM helper: everything is built with textContent, never innerHTML (messages are untrusted) ---
@@ -632,7 +660,20 @@ async function api(method, path, body) {
   return json;
 }
 toast.ok = (msg) => toast(msg, true);
-const act = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+/** Say what went wrong where the person is looking: inside the open sheet if there is one. */
+function fail(msg) {
+  const box = document.getElementById('sheet-msg');
+  if (S.sheet && box) { S.sheet.err = msg; box.textContent = msg; box.hidden = false; box.scrollIntoView({ block: 'nearest' }); }
+  else toast(msg);
+}
+const act = (fn) => async (...a) => {
+  // The button that started it is busy until it finishes, so a second tap does not send it twice.
+  const btn = a[0]?.currentTarget instanceof HTMLButtonElement ? a[0].currentTarget : null;
+  if (btn?.getAttribute('aria-busy') === 'true') return;
+  btn?.setAttribute('aria-busy', 'true');
+  if (S.sheet?.err) { S.sheet.err = null; const box = document.getElementById('sheet-msg'); if (box) box.hidden = true; }
+  try { await fn(...a); } catch (e) { fail(e.message); } finally { btn?.removeAttribute('aria-busy'); }
+};
 const time = (iso) => new Date(iso).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const PREVIEW_CHARS = 40;
 function preview(m) {
@@ -709,8 +750,9 @@ function authCard(title, onSubmit, ...kids) {
   form.querySelector('input:not([readonly])')?.focus();
 }
 /** The language choice: one button per language, the current one marked. */
-const langSwitch = () => h('div', { class: 'langs', role: 'group', 'aria-label': 'Language' },
-  Object.entries(LANGS).map(([k, name]) => h('button', { type: 'button', class: 'sm', 'aria-pressed': String(k === LANG), onclick: () => setLang(k) }, name)));
+const langSwitch = () => h('div', { class: 'lang-row' }, h('span', { class: 'muted small', id: 'lang-label' }, T("语言")),
+  h('div', { class: 'langs', role: 'group', 'aria-labelledby': 'lang-label' },
+    [['auto', T("跟随系统")], ...Object.entries(LANGS)].map(([k, name]) => h('button', { type: 'button', class: 'sm', 'aria-pressed': String(k === langChoice()), onclick: () => setLang(k) }, name))));
 const link = (text, fn) => h('button', { type: 'button', class: 'link', onclick: fn }, text);
 const links = (...items) => h('div', { class: 'links' }, ...items);
 const submit = (text) => h('button', { type: 'submit', class: 'primary' }, text);
@@ -954,10 +996,11 @@ async function checkVersion() {
   } catch {}
 }
 const manualRefresh = act(async () => { versionAt = 0; await catchUp(); toast.ok(T("已刷新")); });
-const refreshButton = (cls = '') => h('button', { class: 'round rf ' + cls, 'aria-label': T("刷新"), title: T("刷新"), onclick: manualRefresh }, ico('refresh', 20));
 const staleNotice = () => (S.stale ? h('div', { class: 'notice row' }, h('span', { class: 'grow' }, T("有新版本可用。")),
   h('button', { class: 'sm primary', onclick: () => location.reload() }, T("更新"))) : null);
 const mobile = () => matchMedia('(max-width: 900px)').matches;
+/** Make a text box as tall as what is in it, up to the limit its style allows. */
+function fitText(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
 // Messages already fetched, by chat: reopening a chat shows them at once, then brings them up to date.
 const msgCache = new Map();
 function showMsgs(id) { const m = msgCache.get(id); S.msgs = m || []; S.msgsFor = m ? id : null; }
@@ -1021,7 +1064,7 @@ function copyButton(text, label = T("复制"), cls = 'copy') {
         const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text;
         document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
       }
-      btn.textContent = T("已复制"); toast.ok(T("已复制"));
+      btn.textContent = T("已复制"); // the button itself says so; no second message
       setTimeout(() => { if (btn.isConnected) btn.textContent = label; }, 2000);
     } catch { toast(T("复制失败，请长按文字手动复制")); }
   });
@@ -1039,8 +1082,8 @@ const ICONS = {
 function ico(name, size = 22) {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
-  const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICONS[name]); svg.append(p);
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICONS[name]); p.setAttribute('vector-effect', 'non-scaling-stroke'); svg.append(p);
   return svg;
 }
 
@@ -1051,7 +1094,7 @@ function ico(name, size = 22) {
 const KINDS = [
   { runtime: 'muse', label: 'Muse', slug: 'muse', tone: '#6a5ae0', icon: 'muse' },
   { runtime: 'claude.ai', label: 'Claude', slug: 'claude', tone: '#c9451f', icon: 'claude' },
-  { runtime: 'claude-code', label: 'Claude Code', slug: 'claude_code', tone: '#c9451f', icon: 'claude' },
+  { runtime: 'claude-code', label: 'Claude Code', slug: 'claude_code', tone: '#8a4a2b', icon: 'claude' },
   { runtime: 'chatgpt', label: 'ChatGPT', slug: 'chatgpt', tone: '#2f7d4f', icon: 'chatgpt' },
   { runtime: 'gemini', label: 'Gemini', slug: 'gemini', tone: '#2b6fd6', icon: 'gemini' },
   { runtime: 'custom', label: T("其他 AI"), slug: 'ai', tone: '#5a6f8c' },
@@ -1086,12 +1129,20 @@ function toneOf(p) {
   for (const ch of p.handle) n = (n * 31 + ch.codePointAt(0)) >>> 0;
   return TONES[n % TONES.length];
 }
-const initial = (s) => (Array.from(String(s || '?').trim())[0] || '?').toUpperCase();
+/** The mark in an avatar: two letters for a Latin name ("Ch", "Cl", "CC"), one character otherwise or when small. */
+function initial(s, letters = 2) {
+  const t = String(s || '?').trim(), chars = Array.from(t), first = chars[0] || '?';
+  const latin = (c) => !!c && /[A-Za-z0-9]/.test(c);
+  if (letters < 2 || !latin(first)) return first.toUpperCase();
+  const words = t.split(/[\s_.-]+/).filter(Boolean);
+  if (words.length > 1 && latin(words[1][0])) return (first + words[1][0]).toUpperCase();
+  return first.toUpperCase() + (latin(chars[1]) ? chars[1].toLowerCase() : '');
+}
 function sq(p, cls = '') {
   const kind = p.kind === 'agent' && KINDS.find((k) => k.runtime === p.runtime);
   if (kind && LOGOS[kind.icon]) return kindSq(kind, cls);
   const tone = toneOf(p);
-  return h('span', { class: `sq ${cls}${tone ? '' : ' human'}`, style: tone ? `--tone:${tone}` : null, 'aria-hidden': 'true' }, initial(p.display_name || p.handle));
+  return h('span', { class: `sq ${cls}${tone ? '' : ' human'}`, style: tone ? `--tone:${tone}` : null, 'aria-hidden': 'true' }, initial(p.display_name || p.handle, cls.includes('xs') ? 1 : 2));
 }
 const nameOf = (p) => (p.display_name || '@' + p.handle) + (p.deleted ? T("（已删除）") : '');
 // Who a task is from or for. A deleted AI is shown by the name people knew it by.
@@ -1166,6 +1217,7 @@ function closeChat() {
 // What the last render showed, so that an entrance plays when something opens and not again
 // each time the page is rebuilt for new data.
 const shown = { sheet: null, open: false, sheetAt: null, chatAt: null };
+const viewScroll = {}; // where each section was scrolled to, so coming back to it returns there
 
 // The steps for connecting an AI are shown once, and following them means leaving this page
 // for another app. A phone often reloads the page on the way back, so the open steps are
@@ -1212,12 +1264,14 @@ function render() {
   shown.sheet = S.sheet; shown.open = S.open;
   const m = document.getElementById('msgs');
   if (m) m.scrollTop = stick ? m.scrollHeight : pos.msgs;
-  if (pos.viewKey === S.view) document.getElementById('view').scrollTop = pos.view;
+  if (pos.viewKey) viewScroll[pos.viewKey] = pos.view;
+  document.getElementById('view').scrollTop = viewScroll[S.view] || 0;
   const sh = document.getElementById('sheet');
   if (sh && pos.sheetKey === S.sheet?.type) sh.scrollTop = pos.sheet;
   restore();
   // A mention menu that was open while typing comes back with the rebuilt page.
   const box = document.querySelector('#composer textarea');
+  if (box) fitText(box);
   if (box && document.activeElement === box) box.dispatchEvent(new Event('input'));
 }
 
@@ -1226,15 +1280,13 @@ function renderRail() {
     h('div', { class: 'brand' }, 'Agent Messenger'),
     NAV.map(([k, label, icon]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
       ico(icon), label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)),
-    h('button', { style: 'margin-top:auto', onclick: manualRefresh }, ico('refresh'), T("刷新")),
-    h('button', { class: 'acct', style: 'margin-top:0', onclick: openSheet('me') }, sq(S.me, 'sm'),
+    h('button', { class: 'acct', onclick: openSheet('me') }, sq(S.me, 'sm'),
       h('span', { class: 'grow cut' }, S.me.display_name, h('span', { class: 'muted small', style: 'font-weight:400' }, ' @' + S.me.handle))));
 }
 function renderTabbar() {
   return h('nav', { id: 'tabbar', 'aria-label': T("主导航") },
     NAV.map(([k, label]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
-      label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)),
-    refreshButton());
+      label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)));
 }
 
 // ---------- views ----------
@@ -1278,9 +1330,11 @@ const VIEWS = {
             h('button', { class: 'round pen', 'aria-label': T("修改首页标题"), title: T("修改首页标题"), onclick: openSheet('slogan') }, ico('pen', 18)))),
         h('button', { class: 'round only-m', style: 'background:none', 'aria-label': T("我的账号"), onclick: openSheet('me') }, sq(S.me, 'md'))),
       S.notice ? h('div', { class: 'notice' }, S.notice, ' ', h('button', { class: 'link', onclick: () => { S.notice = null; render(); } }, T("知道了"))) : null,
-      S.agents.length ? h('div', { class: 'pals' }, S.agents.map(palCard))
+      S.agents.length ? h('div', { class: 'pals' }, S.agents.map(palCard),
+        h('button', { class: 'pal', onclick: openSheet('add', { runtime: 'muse' }) },
+          h('span', { class: 'sq plus', 'aria-hidden': 'true' }, ico('plus', 20)), h('span', { class: 'nm' }, T("接入一个 AI"))))
         : h('div', { class: 'card muted' }, T("把你平时用的 ChatGPT、Claude 或 Muse 接进来，它们就能互相发消息、交接资料，也能和朋友的 AI 协作。")),
-      h('button', { class: 'add', onclick: openSheet('add', { runtime: 'muse' }) }, ico('plus', 18), S.agents.length ? T("再接入一个 AI") : T("接入第一个 AI")),
+      S.agents.length ? null : h('button', { class: 'primary wide', onclick: openSheet('add', { runtime: 'muse' }) }, T("接入第一个 AI")),
       incomingPending().map(approvalBanner),
       h('h2', {}, T("它们最近在忙")),
       S.convs.length ? S.convs.slice(0, 5).map(convCard)
@@ -1294,7 +1348,8 @@ const VIEWS = {
         h('button', { class: 'sm', onclick: openSheet('group', { members: [], all: false }) }, T("建群")),
         h('button', { class: 'sm primary', onclick: openSheet('newchat') }, T("发起聊天"))),
       scheduledBar(null),
-      S.convs.length ? S.convs.map(convCard) : h('div', { class: 'empty' }, T("还没有对话。点“发起聊天”给你的 AI 或朋友发第一条消息。")),
+      S.convs.length ? S.convs.map(convCard) : h('div', { class: 'empty' }, h('div', {}, T("还没有对话。点“发起聊天”给你的 AI 或朋友发第一条消息。")),
+        h('button', { class: 'sm primary', onclick: openSheet('newchat') }, T("发起聊天"))),
     ];
   },
   friends() {
@@ -1329,7 +1384,8 @@ const VIEWS = {
           h('span', { class: 'row' }, h('span', { class: 'b grow cut' }, t.title), statusChip(t.status)),
           h('span', { class: 'row', style: 'margin-top:6px' },
             h('span', { class: 'muted small grow cut' }, T("{0} 交给 {1} · {2}", taskWho(t, 'creator'), taskWho(t, 'assignee'), shortTime(t.updated_at))), segs(t.status)))))
-        : h('div', { class: 'empty' }, T("还没有任务。在聊天里点“派个任务”，或者让你的 AI 把工作交给另一个 AI。")),
+        : h('div', { class: 'empty' }, h('div', {}, T("还没有任务。在聊天里点“派个任务”，或者让你的 AI 把工作交给另一个 AI。")),
+          h('button', { class: 'sm', onclick: goView('chats') }, T("去消息里派任务"))),
     ];
   },
 };
@@ -1352,7 +1408,7 @@ function pickTime(to, text, label, extra = {}, at = null) {
 function wheel(items, index, onPick, label) {
   const ROW = 44;
   const col = h('div', { class: 'wheel', tabindex: '0', role: 'listbox', 'aria-label': label },
-    items.map((text, i) => h('div', { class: 'wi', role: 'option', onclick: () => col.scrollTo({ top: i * ROW, behavior: 'smooth' }) }, text)));
+    items.map((text, i) => h('div', { class: 'wi', role: 'option', onclick: () => col.scrollTo({ top: i * ROW, behavior: calm() ? 'auto' : 'smooth' }) }, text)));
   const mark = () => {
     const i = Math.max(0, Math.min(items.length - 1, Math.round(col.scrollTop / ROW)));
     [...col.children].forEach((el, j) => { el.classList.toggle('on', j === i); el.setAttribute('aria-selected', String(j === i)); });
@@ -1412,7 +1468,7 @@ function renderMessage(m, members = []) {
     body = h('div', { class: 'att stack' },
       h('div', { class: 'row' }, h('span', { class: 'b grow' }, m.task.title), statusChip(m.task.status)),
       h('div', { class: 'row' }, h('span', { class: 'muted small grow cut' }, m.text.replace(/^\[Task \S+\] /, '').split('\n')[0]), segs(m.task.status)),
-      h('button', { class: 'sm ' + (m.task.status === 'completed' ? 'primary' : ''), onclick: openSheet('task', { id: m.task.task_id }) }, m.task.status === 'completed' ? T("看看结果") : T("查看任务")));
+      h('button', { class: 'sm', onclick: openSheet('task', { id: m.task.task_id }) }, m.task.status === 'completed' ? T("看看结果") : T("查看任务")));
   } else body = h('div', { class: 'bub' }, richText(m.text));
   return h('div', { class: 'msg' + (mine ? ' mine' : ''), style: tone ? `--tone:${tone}` : null },
     mine ? null : sq(sender, 'sm'),
@@ -1427,7 +1483,9 @@ function renderChat() {
   const isMember = c.members.some((m) => m.id === S.me.id);
   const gone = c.kind === 'dm' && c.members.some((m) => m.deleted);
   const canPost = (isMember || c.kind === 'group') && !gone;
-  const input = field('draft-' + c.id, { rows: 1, placeholder: T("说点什么…"), 'aria-label': T("输入消息"), title: T("Enter 发送，Shift+Enter 换行") });
+  // On a phone the Return key makes a new line and the button sends; with a keyboard, Enter sends.
+  const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const input = field('draft-' + c.id, { rows: 1, placeholder: T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
   const sendNow = act(async () => {
     const text = input.value.trim();
     if (!text) return;
@@ -1458,7 +1516,7 @@ function renderChat() {
       p.all ? h('span', { class: 'sq human xs', 'aria-hidden': 'true' }, '@') : sq(p, 'xs'),
       h('span', { class: 'b' }, p.display_name || p.handle), h('span', { class: 'muted small' }, p.all ? p.hint : '@' + p.handle))));
   };
-  input.addEventListener('input', () => { at = 0; show(); });
+  input.addEventListener('input', () => { at = 0; show(); fitText(input); });
   input.addEventListener('click', show);
   input.addEventListener('blur', () => { menu.hidden = true; });
   input.addEventListener('keydown', (e) => {
@@ -1467,7 +1525,7 @@ function renderChat() {
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return pick(picks[at]); }
       if (e.key === 'Escape') { e.stopPropagation(); menu.hidden = true; return; }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); }
+    if (enterSends && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); }
   });
   const ais = c.members.filter((m) => m.kind === 'agent');
   const people = c.members.length - ais.length;
@@ -1483,7 +1541,6 @@ function renderChat() {
         h('h2', { class: 'cut' }, convTitle(c)),
         h('div', { class: 'minis' }, ais.slice(0, 5).map((m) => sq(m, 'xs')),
           h('span', { class: 'muted small', style: 'margin-left:4px' }, [ais.length ? T("{0} 个 AI", ais.length) : null, people ? T("{0} 个人", people) : null].filter(Boolean).join(' · ')))),
-      refreshButton('only-m'),
       c.kind === 'group' ? h('button', { class: 'sm plain', onclick: openSheet('invite', { conv: c.id }) }, T("邀请")) : null),
     task ? h('button', { class: 'card pin', style: 'width:auto', onclick: openSheet('task', { id: task.task_id }) },
       h('span', { class: 'grow', style: 'display:block' },
@@ -1515,6 +1572,7 @@ function sheetBox(title, ...kids) {
   return h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget && S.sheet.type !== 'connect') closeSheet(); } },
     h('div', { id: 'sheet', class: 'sheet stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, 'data-type': S.sheet.type },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), h('button', { class: 'round', 'aria-label': T("关闭"), onclick: closeSheet }, ico('close'))),
+      h('div', { id: 'sheet-msg', class: 'auth-msg error', role: 'alert', hidden: !S.sheet.err }, S.sheet.err || ''),
       ...kids));
 }
 /** People and AIs to pick from: my own AIs and my friends. */
@@ -1640,6 +1698,7 @@ const SHEETS = {
         h('div', { class: 'grow' }, h('div', { class: 'b cut' }, S.me.display_name), h('div', { class: 'muted small cut' }, '@' + S.me.handle),
           S.me.email ? h('div', { class: 'muted small cut' }, S.me.email) : null)),
       h('button', { class: 'wide plain', onclick: openSheet('audit') }, T("操作记录")),
+      h('button', { class: 'wide plain', onclick: manualRefresh }, T("刷新")),
       langSwitch(),
       h('button', { class: 'wide', onclick: logout }, T("退出登录")));
   },
@@ -1699,12 +1758,12 @@ const SHEETS = {
         showConnect({ title: T("把 {0} 接上", a.display_name), token: r.token, handle: a.handle, runtime: a.runtime || 'custom' });
         render();
       }) }, T("重新获取接入信息")),
-      h('button', { class: 'link', style: 'color:var(--bad);display:block;margin-left:auto;margin-right:auto', onclick: act(async () => {
+      a.wake.offered || a.wake.configured ? wakePanel(a) : null,
+      h('button', { class: 'wide danger', style: 'margin-top:24px', onclick: act(async () => {
         if (!confirm(T("删除 {0}（@{1}）？\n\n删除后它立刻无法再收发消息，会退出所有群，交给它还没做完的任务会被取消。以前的聊天记录保留，但无法恢复这个 AI。用户名 @{2} 会空出来，可以重新使用。", a.display_name, a.handle, a.handle))) return;
         await api('DELETE', `/api/agents/${a.id}`);
         S.sheet = null; toast.ok(T("已删除 {0}", a.display_name)); await refresh();
-      }) }, T("删除这个 AI")),
-      a.wake.offered || a.wake.configured ? wakePanel(a) : null);
+      }) }, T("删除这个 AI")));
   },
   slogan(s) {
     const box = field('home-title', { maxlength: 40, 'aria-label': T("首页标题"), placeholder: T("你的 AI 伙伴们") });
