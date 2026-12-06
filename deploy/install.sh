@@ -312,11 +312,18 @@ fi
 # ---------- HTTPS ----------
 PUBLIC_IP="$(curl -fsS -4 -m 8 https://api.ipify.org 2>/dev/null || true)"
 DNS_IP="$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk 'NR==1{print $1}' || true)"
-DNS_READY=1
+DNS_READY=1; VIA_PROXY=0
 if [ -z "$DNS_IP" ]; then
   DNS_READY=0; echo "WARNING: $DOMAIN does not resolve yet."
 elif [ -n "$PUBLIC_IP" ] && [ "$DNS_IP" != "$PUBLIC_IP" ]; then
-  DNS_READY=0; echo "WARNING: $DOMAIN resolves to $DNS_IP but this server is $PUBLIC_IP."
+  # A domain behind a CDN or proxy (Cloudflare, for one) resolves to the proxy, not to this
+  # server. If the site already answers over HTTPS, DNS and the certificate are in order.
+  if curl -fsS -m 10 "https://$DOMAIN/healthz" 2>/dev/null | grep -q '"ok":true'; then
+    VIA_PROXY=1
+    echo "$DOMAIN resolves to $DNS_IP (a proxy or CDN in front of this server) and already answers over HTTPS; leaving DNS and the certificate as they are."
+  else
+    DNS_READY=0; echo "WARNING: $DOMAIN resolves to $DNS_IP but this server is $PUBLIC_IP."
+  fi
 fi
 
 port_owner() { { ss -ltnpH "sport = :$1" 2>/dev/null || true; } | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1; }
@@ -389,7 +396,9 @@ EOF
     fi
     nginx -t >/dev/null 2>&1 || { rm -f "$SITE"; die "nginx config test failed; the new site file was removed"; }
     systemctl reload nginx
-    if [ "$DNS_READY" -eq 1 ]; then
+    if [ "$VIA_PROXY" -eq 1 ]; then
+      HTTPS_OK=1
+    elif [ "$DNS_READY" -eq 1 ]; then
       command -v certbot >/dev/null || apt_get install -y -qq certbot python3-certbot-nginx >/dev/null
       # --cert-name keeps this certificate separate, so certbot never offers to
       # expand or replace a certificate that belongs to another site on this server.
