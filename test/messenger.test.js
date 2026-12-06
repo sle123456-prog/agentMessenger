@@ -317,3 +317,14 @@ test('an inbox can be listed without content and read one message at a time', ()
   m.ack(b, { message_ids: [ids[1]] });
   assert.deepEqual(m.getInbox(b).map((x) => x.text), ['one', 'three']);
 });
+
+test('a context package whose message cannot be posted is not left behind', () => {
+  const { m, human, agent } = setup({ maxAgentTurns: 2 });
+  const alice = human('alice');
+  const a = agent(alice, 'ping');
+  agent(alice, 'pong');
+  m.sendMessage(a, { to: '@pong', text: '1' });
+  m.sendMessage(a, { to: '@pong', text: '2' });
+  assert.throws(() => m.shareContext(a, { to: '@pong', task_goal: 'x' }), code('loop_guard'));
+  assert.equal(m._get('SELECT COUNT(*) AS n FROM contexts').n, 0);
+});

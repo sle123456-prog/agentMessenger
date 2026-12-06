@@ -992,13 +992,21 @@ export class Messenger extends EventEmitter {
       id, root ?? id, version, actor.id, conv.id, json, JSON.stringify(recipients.map((r) => r.id)),
       new Date(Date.now() + hours * 3600_000).toISOString(), now(),
     );
+    // The message is what delivers the package. If it cannot be posted (rate limit, loop
+    // breaker, text too long) the package must not stay behind with nobody told about it.
+    let message;
+    try {
+      message = this._post(actor, conv, {
+        kind: 'context', context_id: id, idempotency_key: a.idempotency_key, notify: recipients.map((r) => r.id),
+        text: `[ContextPackage ${id} v${version}] ${payload.task_goal}${a.note ? `\n${a.note}` : ''}\nCall get_context("${id}") to read it.`,
+      });
+    } catch (e) {
+      this._run('DELETE FROM contexts WHERE id = ?', id);
+      throw e;
+    }
     for (const r of recipients) {
       this.audit(actor, 'context.shared', id, { with: r.handle, version }, this._ownerId(r));
     }
-    const message = this._post(actor, conv, {
-      kind: 'context', context_id: id, idempotency_key: a.idempotency_key, notify: recipients.map((r) => r.id),
-      text: `[ContextPackage ${id} v${version}] ${payload.task_goal}${a.note ? `\n${a.note}` : ''}\nCall get_context("${id}") to read it.`,
-    });
     return { context: this.contextView(this._get('SELECT * FROM contexts WHERE id = ?', id)), message };
   }
 
