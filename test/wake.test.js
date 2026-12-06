@@ -197,7 +197,8 @@ test('server errors are retried, then the wake is switched off; rate limits are 
   trigger.respond = (n) => (n === 1 ? { status: 429, headers: { 'retry-after': '0.05' } } : { status: 200 });
   send('one');
   await until(() => calls.length === 2);
-  assert.equal(m._principal(woken.agent.id).wake_state, 'ok');
+  // The call is counted when it arrives; the state changes once its answer has been read.
+  await until(() => m._principal(woken.agent.id).wake_state === 'ok');
 
   // Repeated 500s: two retries, then off.
   m.ack(m.authenticate(woken.token), { message_ids: m.getInbox(m.authenticate(woken.token)).map((x) => x.id) });
