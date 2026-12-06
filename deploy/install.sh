@@ -79,9 +79,23 @@ command -v systemctl >/dev/null || die "systemd is required"
 export DEBIAN_FRONTEND=noninteractive
 
 # ---------- packages ----------
-say "Installing base packages"
-apt-get update -qq
-apt-get install -y -qq curl ca-certificates git gnupg >/dev/null
+# The system's own daily package update can hold apt's lock for a minute or two; an upgrade
+# that lands on that moment should wait for it, not fail.
+apt_get() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    apt-get -o DPkg::Lock::Timeout=120 "$@" && return 0
+    sleep 20
+  done
+  return 1
+}
+if command -v curl >/dev/null && command -v git >/dev/null && command -v gpg >/dev/null; then
+  say "Base packages already installed"
+else
+  say "Installing base packages"
+  apt_get update -qq
+  apt_get install -y -qq curl ca-certificates git gnupg >/dev/null
+fi
 
 node_ok() {
   command -v node >/dev/null || return 1
@@ -92,7 +106,7 @@ if node_ok; then
 else
   say "Installing Node.js 22"
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null
-  apt-get install -y -qq nodejs >/dev/null
+  apt_get install -y -qq nodejs >/dev/null
   node_ok || die "Node.js >= 22.13 is required but $(node -v 2>/dev/null || echo none) is installed"
 fi
 NODE_BIN="$(command -v node)"
@@ -291,7 +305,7 @@ EOF
 elif [ "$AUTO_UPGRADE" = off ]; then
   say "Disabling automatic upgrades"
   systemctl disable --quiet --now "$SVC-upgrade.timer" 2>/dev/null || true
-  rm -f "/etc/systemd/system/$SVC-upgrade.timer" "/etc/systemd/system/$SVC-upgrade.service" "$CONF_DIR/auto-upgrade.tag"
+  rm -f "/etc/systemd/system/$SVC-upgrade.timer" "/etc/systemd/system/$SVC-upgrade.service" "$CONF_DIR/auto-upgrade.tag" "$CONF_DIR/auto-upgrade.failed"
   systemctl daemon-reload
 fi
 
@@ -326,7 +340,7 @@ case "$PROXY" in
       FRESH_CADDY=1
       curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
       curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
-      apt-get update -qq && apt-get install -y -qq caddy >/dev/null
+      apt_get update -qq && apt_get install -y -qq caddy >/dev/null
     fi
     mkdir -p /etc/caddy/conf.d
     # A Caddy we just installed ships a placeholder site on :80: replace it.
@@ -376,7 +390,7 @@ EOF
     nginx -t >/dev/null 2>&1 || { rm -f "$SITE"; die "nginx config test failed; the new site file was removed"; }
     systemctl reload nginx
     if [ "$DNS_READY" -eq 1 ]; then
-      command -v certbot >/dev/null || apt-get install -y -qq certbot python3-certbot-nginx >/dev/null
+      command -v certbot >/dev/null || apt_get install -y -qq certbot python3-certbot-nginx >/dev/null
       # --cert-name keeps this certificate separate, so certbot never offers to
       # expand or replace a certificate that belongs to another site on this server.
       if [ -n "$EMAIL" ]; then CB_ID=(--email "$EMAIL"); else CB_ID=(--register-unsafely-without-email); fi

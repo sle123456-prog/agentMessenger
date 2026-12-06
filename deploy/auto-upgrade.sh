@@ -18,6 +18,8 @@ DATA_DIR="${AM_DATA_DIR:-/var/lib/$SVC}"
 CONF_DIR="${AM_CONF_DIR:-/etc/$SVC}"
 STATE="$CONF_DIR/auto-upgrade.tag"   # the newest release tag, or branch commit, this server has seen or installed
 KEEP_BACKUPS=5
+FAILED="$CONF_DIR/auto-upgrade.failed"   # "<version> <attempts>" while a version keeps failing
+MAX_ATTEMPTS=3
 
 log() { echo "[auto-upgrade] $*"; }
 NAME=""; FOLLOW=""
@@ -88,6 +90,7 @@ git -C "$APP_DIR" fetch --quiet --depth 1 origin "$FETCH"
 if git -C "$APP_DIR" show "FETCH_HEAD:deploy/install.sh" | bash -s -- "${ARGS[@]}" \
    && curl -fsS -m 10 "http://127.0.0.1:$PORT/healthz" >/dev/null; then
   echo "$LATEST" > "$STATE"
+  rm -f "$FAILED"
   log "now running $WHAT $LATEST"
   exit 0
 fi
@@ -102,6 +105,18 @@ if curl -fsS -m 10 "http://127.0.0.1:$PORT/healthz" >/dev/null; then
 else
   log "previous version did NOT come back up; see: journalctl -u $SVC -n 50"
 fi
-# Remember what failed so the same version is not retried on every check; a newer one will be tried.
-echo "$LATEST" > "$STATE"
+# A failure can be passing (a busy package lock, a network hiccup), so the same version gets a
+# few tries on the following checks. After that it is remembered as failed and left alone until
+# something newer is published. To try it again by hand: write the previous version into
+# $STATE and start this unit.
+TRIED=1
+if [ -f "$FAILED" ] && [ "$(cut -d' ' -f1 "$FAILED")" = "$LATEST" ]; then TRIED=$(( $(cut -d' ' -f2 "$FAILED") + 1 )); fi
+if [ "$TRIED" -lt "$MAX_ATTEMPTS" ]; then
+  echo "$LATEST $TRIED" > "$FAILED"
+  log "attempt $TRIED of $MAX_ATTEMPTS failed; will try $LATEST again at the next check"
+else
+  rm -f "$FAILED"
+  echo "$LATEST" > "$STATE"
+  log "attempt $TRIED of $MAX_ATTEMPTS failed; giving up on $LATEST until something newer is published"
+fi
 exit 1

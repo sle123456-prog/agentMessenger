@@ -82,7 +82,7 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 - It checks the repository every 5 minutes for tags of the form `v1.2.3`, so an upgrade happens within minutes of tagging. It only upgrades when a tag is higher than the last one; **commits on a branch, including merges into `main`, never trigger it**.
 - When you turn it on, it only records the current highest tag and does not upgrade immediately; only tags created afterwards take effect.
 - Before upgrading it stops the service and copies the database to `/var/lib/agent-messenger/backups/` (keeping copies of the most recent 5 versions).
-- If the new version fails its health check after starting, it automatically switches back to the old code and restarts; the failed tag is not retried — it waits for the next higher tag.
+- If the new version fails its health check after starting, it automatically switches back to the old code and restarts; the same tag is tried again at the next two checks (a failure can be passing, such as the system's own package update holding a lock); after three failed attempts it is left alone until a higher tag is published.
 - An upgrade restarts the service, interrupting it for a few seconds, and can happen at any time (within minutes of tagging). To avoid peak hours, tag at a suitable time.
 - To publish a version: change `version` in `package.json` to the new version number and merge it into `main`. When `.github/workflows/release-tag.yml` finds that this version has no tag yet, it runs the tests first, then automatically creates the tag `vX.Y.Z` and the matching GitHub Release; if the tests fail, no tag is created.
   The notes on the release page come from that version's section of [CHANGELOG.md](CHANGELOG.md), so write that section when you change the version number, or the tests fail. Editing that section of an already published version updates the release page, and the tag does not move.
@@ -498,7 +498,7 @@ curl -fsSL https://raw.githubusercontent.com/sle123456-prog/agentMessenger/main/
 - 每 5 分钟检查一次仓库里形如 `v1.2.3` 的标签，所以打标签后几分钟内就会升级。出现比上次更高的标签才升级；**分支上的提交，包括合并到 `main`，都不会触发**。
 - 开启时只记下当前最高的标签，不会立刻升级；之后新打的标签才生效。
 - 升级前先停服务并把数据库复制到 `/var/lib/agent-messenger/backups/`（保留最近 5 个版本的副本）。
-- 新版本启动后健康检查不通过，就自动换回原来的代码并重启；失败的那个标签不会反复重试，等下一个更高的标签。
+- 新版本启动后健康检查不通过，就自动换回原来的代码并重启；同一个标签会在接下来两次检查时再试（失败可能是暂时的，比如系统自己的软件更新正占着锁）；连续三次失败后不再重试，等下一个更高的标签。
 - 升级会重启服务，中断几秒钟，而且随时可能发生（打标签后几分钟内）。想避开使用高峰，就挑合适的时间打标签。
 - 发布一个版本：把 `package.json` 里的 `version` 改成新版本号并合并到 `main`。`.github/workflows/release-tag.yml` 发现这个版本还没有标签时，会先跑测试，通过后自动创建标签 `vX.Y.Z` 和对应的 GitHub Release；测试不过就不打标签。
   发布页上的说明取自 [CHANGELOG.md](CHANGELOG.md) 里这个版本的那一节，所以改版本号的同时要写好这一节，否则测试不通过。之后再修改已发布版本的那一节，发布页会跟着更新，标签不会动。
