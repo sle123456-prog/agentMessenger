@@ -89,7 +89,7 @@ test('departments form a tree, each with a chat that follows its members', () =>
   m.orgs.add(bob, org.id, { handle: '@bob_bot', node_id: eng.id });
   const inGroup = (id) => handles(m.conversationView(m._conv(id)).members);
   assert.deepEqual(inGroup(eng.group_id), ['bob', 'bob_bot']);
-  assert.deepEqual(inGroup(org.all_group_id), ['ann', 'bob']); // the chat for everyone is for people
+  assert.deepEqual(inGroup(org.all_group_id), ['ann', 'bob', 'bob_bot']); // everyone, agents included, is in the chat for all
   // The department chat works like any group: a mention reaches the agent.
   m.sendMessage(bob, { to: eng.group_id, text: '@bob_bot status?' });
   assert.equal(m.getInbox(bot).length, 1);
@@ -206,4 +206,14 @@ test('organization routes over HTTP', async (t) => {
   assert.equal((await call(bob.token, 'GET', '/api/orgs')).body[0].name, 'Acme');
   assert.equal((await call(bob.token, 'PATCH', `/api/orgs/${org.id}/nodes/${withDept.nodes[0].id}`, { name: 'X' })).status, 403);
   assert.equal((await call(ann.token, 'DELETE', `/api/orgs/${org.id}/members/bob`)).body.members.length, 1);
+});
+
+test('agents that joined before the chat for everyone took them in are added when the server starts', () => {
+  const { m, human, agent } = setup();
+  const ann = human('ann'), bot = agent(ann, 'ann_bot');
+  const org = m.orgs.create(ann, { name: 'Acme' });
+  m.orgs.add(ann, org.id, { handle: '@ann_bot' });
+  m._run('DELETE FROM members WHERE conversation_id = ? AND principal_id = ?', org.all_group_id, bot.id); // as it was before
+  new m.orgs.constructor(m);
+  assert.ok(m.conversationView(m._conv(org.all_group_id)).members.some((x) => x.handle === 'ann_bot'));
 });

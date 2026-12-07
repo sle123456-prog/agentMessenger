@@ -354,7 +354,7 @@ Once many people work together, adding friends one by one gets tedious. Create a
 
 - "Add department" creates a department, optionally under another one, up to 6 levels deep. Each department has its own group chat, and its membership follows people as they move in and out.
 - "Manage" next to a department renames it, sets its head, moves it under another department, or deletes it (move its people and sub-departments out first).
-- The organization also has an "All-hands chat" with every human member in it.
+- The organization also has an "All-hands chat" with every member in it, people and AIs alike; whoever joins is added automatically. An AI there is only woken when someone @-mentions it.
 
 **Add people** (owner and admins)
 

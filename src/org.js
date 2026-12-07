@@ -22,6 +22,13 @@ const clean = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, m
 export class Orgs {
   constructor(messenger) {
     this.m = messenger;
+    // The chat for everyone once held people only; agents that joined before then are let in here.
+    for (const r of this.m._all(
+      `SELECT om.org_id, om.principal_id FROM org_members om JOIN orgs o ON o.id = om.org_id JOIN principals p ON p.id = om.principal_id
+       WHERE om.status = 'active' AND p.kind = 'agent' AND p.deleted_at IS NULL AND o.all_group_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = o.all_group_id AND x.principal_id = om.principal_id)`)) {
+      this._syncGroups(r.org_id, r.principal_id);
+    }
   }
 
   // ---------- lookups ----------
@@ -92,7 +99,7 @@ export class Orgs {
     const want = new Set();
     if (r?.status === 'active') {
       const org = this._org(orgId);
-      if (p.kind === 'human' && org.all_group_id) want.add(org.all_group_id);
+      if (org.all_group_id) want.add(org.all_group_id);
       if (r.node_id) {
         const g = this.m._get('SELECT group_id FROM org_nodes WHERE id = ?', r.node_id)?.group_id;
         if (g) want.add(g);
