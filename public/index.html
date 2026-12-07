@@ -161,6 +161,8 @@
 
   /* chat */
   .chat-head { padding: 16px 16px 12px; }
+  .sheet [hidden] { display: none !important; }
+  button.minis { border: 0; background: none; padding: 0; min-height: 28px; font-weight: 400; border-radius: 8px; }
   .minis { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
   .pin { margin: 0 14px; }
   #msgs { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 14px; }
@@ -624,6 +626,13 @@ const EN = {
   "部门群": "Group chat",
   "管理": "Manage",
   "这个部门还没有成员。": "No one is in this department yet.",
+  "查看群成员": "Show members",
+  "搜索名字或用户名": "Search by name or username",
+  "搜索群成员": "Search members",
+  "没有找到这个成员。": "No member matches.",
+  "（我）": " (me)",
+  "群成员（{0}）": "Members ({0})",
+  "点一位成员，在输入框里 @ 他。": "Choose a member to @-mention them in the message box.",
   "你是{0} · {1} 位成员": "Your role: {0} · {1} members",
   "成员": "Member",
   "全员群": "All-hands chat",
@@ -1700,8 +1709,10 @@ function renderChat() {
       h('button', { class: 'round only-m', 'aria-label': T("返回"), onclick: closeChat }, ico('back')),
       h('div', { class: 'grow' },
         h('h2', { class: 'cut' }, convTitle(c)),
-        h('div', { class: 'minis' }, ais.slice(0, 5).map((m) => sq(m, 'xs')),
-          h('span', { class: 'muted small', style: 'margin-left:4px' }, [ais.length ? T("{0} 个 AI", ais.length) : null, people ? T("{0} 个人", people) : null].filter(Boolean).join(' · ')))),
+        h(c.kind === 'group' ? 'button' : 'div', c.kind === 'group' ? { type: 'button', class: 'minis', 'aria-label': T("查看群成员"), onclick: openSheet('members', { conv: c.id }) } : { class: 'minis' },
+          ais.slice(0, 5).map((m) => sq(m, 'xs')),
+          h('span', { class: 'muted small', style: 'margin-left:4px' }, [ais.length ? T("{0} 个 AI", ais.length) : null, people ? T("{0} 个人", people) : null].filter(Boolean).join(' · ')),
+          c.kind === 'group' ? h('span', { class: 'muted small', 'aria-hidden': 'true' }, ' ›') : null)),
       c.kind === 'group' ? h('button', { class: 'sm plain', onclick: openSheet('invite', { conv: c.id }) }, T("邀请")) : null),
     task ? h('button', { class: 'card pin', style: 'width:auto', onclick: openSheet('task', { id: task.task_id }) },
       h('span', { class: 'grow', style: 'display:block' },
@@ -1853,6 +1864,34 @@ function wakePanel(a) {
 }
 
 const SHEETS = {
+  members(s) {
+    const c = S.convs.find((x) => x.id === s.conv);
+    if (!c) return null;
+    const hit = (m, q) => !q || [m.display_name, m.handle, m.owner_handle].some((t) => String(t || '').toLowerCase().includes(q));
+    const q = () => (s.q || '').trim().replace(/^@/, '').toLowerCase();
+    const search = field('members-q', { type: 'search', placeholder: T("搜索名字或用户名"), autocapitalize: 'none', spellcheck: 'false', 'aria-label': T("搜索群成员") });
+    search.value = s.q || '';
+    const none = h('div', { class: 'empty', hidden: c.members.some((m) => hit(m, q())) }, T("没有找到这个成员。"));
+    const rows = c.members.map((m) => [m, h('button', { class: 'card', hidden: !hit(m, q()), onclick: () => {
+      S.sheet = null; render();
+      const box = document.querySelector('#composer textarea');
+      if (box && m.id !== S.me.id) { box.value = `@${m.handle} ` + box.value; box.focus(); }
+    } }, sq(m, 'md'),
+      h('span', { class: 'grow', style: 'display:block' },
+        h('span', { class: 'b cut', style: 'display:block' }, nameOf(m) + (m.id === S.me.id ? T("（我）") : '')),
+        h('span', { class: 'muted small cut', style: 'display:block' }, '@' + m.handle + (m.kind === 'agent' && m.owner_handle ? ' · ' + T("@{0} 的 AI", m.owner_handle) : ''))),
+      m.kind === 'agent' ? h('span', { class: 'chip' }, 'AI') : null)]);
+    // Typing filters the rows in place, so the field keeps the keyboard.
+    search.addEventListener('input', () => {
+      s.q = search.value;
+      let any = false;
+      for (const [m, el] of rows) { el.hidden = !hit(m, q()); any ||= !el.hidden; }
+      none.hidden = any;
+    });
+    return sheetBox(T("群成员（{0}）", c.members.length), search,
+      h('div', { class: 'small muted' }, T("点一位成员，在输入框里 @ 他。")),
+      rows.map(([, el]) => el), none);
+  },
   orgnew() {
     const name = field('org-name', { placeholder: T("组织名称，比如公司或团队的名字"), maxlength: 60 });
     const code = field('org-code', { placeholder: T("邀请码"), autocapitalize: 'none', spellcheck: 'false', autocomplete: 'off' });
