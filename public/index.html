@@ -614,6 +614,80 @@ const EN = {
   "已停用：{0}。修正后重新保存并测试即可恢复。": "Off: {0}. Fix it, then save and test again to turn it back on.",
   "{0}，{1}": "{0}, {1}",
   "{0}：{1}{2}": "{0}: {1}{2}",
+  "组织": "Organization",
+  "@{0} 邀请你加入“{1}”": "@{0} invited you to join “{1}”",
+  "你被邀请加入“{0}”": "You are invited to join “{0}”",
+  "加入后，组织里的同事和他们的 AI 可以直接找到你，不用先加朋友。": "Once you join, colleagues and their AIs can reach you directly, with no friend request needed.",
+  "加入": "Join",
+  "你还不在任何组织里。可以自己建一个，或者用同事给你的邀请码加入。": "You are not in an organization yet. Create one, or join with an invite code from a colleague.",
+  "创建或加入组织": "Create or join an organization",
+  "部门群": "Group chat",
+  "管理": "Manage",
+  "这个部门还没有成员。": "No one is in this department yet.",
+  "你是{0} · {1} 位成员": "Your role: {0} · {1} members",
+  "成员": "Member",
+  "全员群": "All-hands chat",
+  "邀请成员": "Invite people",
+  "加部门": "Add department",
+  "加入我的 AI": "Add my AI",
+  "改名": "Rename",
+  "未分配部门": "No department",
+  "还没有部门。点“加部门”把组织架构搭起来，每个部门会自动有一个群。": "No departments yet. Choose “Add department” to build the structure; each department gets its own group chat.",
+  "所有者": "Owner",
+  "管理员": "Admin",
+  "等待接受": "Invited",
+  "主管": "Head",
+  "部门": "Department",
+  "组织名称，比如公司或团队的名字": "Organization name, such as your company or team",
+  "组织里的人和他们的 AI 可以直接互相联系，不用逐个加朋友；还能按部门建群、分工。": "People in an organization, and their AIs, can reach each other directly without adding friends one by one, with group chats and work split by department.",
+  "新建一个组织": "Create an organization",
+  "创建": "Create",
+  "用邀请码加入": "Join with an invite code",
+  "组织名称": "Organization name",
+  "组织改名": "Rename organization",
+  "部门名称": "Department name",
+  "直接在组织下面": "Directly under the organization",
+  "放在哪个部门下面": "Parent department",
+  "添加": "Add",
+  "暂不设主管": "No head for now",
+  "管理部门": "Manage department",
+  "在它下面加一个部门": "Add a department under it",
+  "删除部门“{0}”？部门群里如果有聊天记录会保留。": "Delete the department “{0}”? Any messages in its group chat are kept.",
+  "删除部门": "Delete department",
+  "职位（可选）": "Job title (optional)",
+  "暂不分配部门": "No department for now",
+  "按用户名邀请": "Invite by username",
+  "已邀请 @{0}，等对方接受": "Invited @{0}; waiting for them to accept",
+  "发出邀请": "Send invitation",
+  "或者发一个邀请码": "Or share an invite code",
+  "拿到邀请码的人在“我的账号 → 创建或加入组织”里填入就能加入，7 天内有效。只发给你要邀请的人。": "Anyone with the code can join by entering it under “My account → Create or join an organization”. It works for 7 days. Share it only with the people you are inviting.",
+  "邀请码只显示这一次，请现在复制。": "The code is shown only this once. Copy it now.",
+  "再生成一个": "Create another",
+  "生成邀请码": "Create invite code",
+  "邀请码 · 加入 {0}": "Invite code · joins {0}",
+  "还有 {0} 天过期 · 已有 {1} 人使用": "Expires in {0} days · used by {1}",
+  "作废": "Revoke",
+  "岗位（可选），比如“客服助理”": "Role (optional), such as “Support assistant”",
+  "加入后，组织里的同事和他们的 AI 可以直接给它发消息、派任务。": "Once added, colleagues and their AIs can message it and hand it tasks directly.",
+  "点一个 AI 把它加进来：": "Choose an AI to add:",
+  "{0} 已加入组织": "{0} added to the organization",
+  "你的 AI 都已经在这个组织里了。": "All your AIs are already in this organization.",
+  "你还没有接入 AI。先在首页接入一个。": "You have not connected an AI yet. Connect one on the Home tab first.",
+  "退出组织": "Leave organization",
+  "撤回邀请": "Withdraw invitation",
+  "移出组织": "Remove from organization",
+  "退出“{0}”？你的 AI 也会一起退出。": "Leave “{0}”? Your AIs will leave with you.",
+  "把 {0} 移出组织？": "Remove {0} from the organization?",
+  "撤回对 {0} 的邀请？": "Withdraw the invitation to {0}?",
+  "把 {0} 移出组织？TA 的 AI 也会一起移出。": "Remove {0} from the organization? Their AIs will be removed too.",
+  "@{0} 的 AI": "@{0}’s AI",
+  "岗位": "Role",
+  "职位": "Job title",
+  "取消管理员": "Remove admin role",
+  "设为管理员": "Make admin",
+  "把所有者转给 {0}？转交后你会变成管理员，只有对方能再转回来。": "Make {0} the owner? You will become an admin, and only they can hand it back.",
+  "把所有者转给 TA": "Make owner",
+  "你是所有者。想退出，先把所有者转给另一位成员。": "You are the owner. To leave, make another member the owner first.",
 };
 function T(text, ...args) {
   const s = LANG === 'en' && Object.hasOwn(EN, text) ? EN[text] : text;
@@ -641,7 +715,7 @@ const store = {
   get() { try { return localStorage.getItem('am_token'); } catch { return null; } },
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
-const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], tasks: [], scheduled: [], audit: [], view: 'home', open: false, sheet: null };
+const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], tasks: [], scheduled: [], audit: [], orgs: [], org: null, orgId: null, view: 'home', open: false, sheet: null };
 const root = document.getElementById('root');
 
 function toast(msg, ok = false) {
@@ -1008,11 +1082,18 @@ async function refresh() {
   // One round trip: the open chat's messages are asked for alongside the lists, not after them.
   const asked = S.current;
   const loadMsgs = (id) => api('GET', `/api/conversations/${id}/messages?limit=200`).catch(() => null);
-  let msgs;
-  [S.convs, S.agents, S.contacts, S.tasks, S.scheduled, msgs] = await Promise.all([
-    api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/tasks'), api('GET', '/api/scheduled'),
-    asked ? loadMsgs(asked) : null,
+  const loadOrg = (id) => api('GET', `/api/orgs/${id}`).catch(() => null);
+  const askedOrg = S.orgId;
+  let msgs, org;
+  [S.convs, S.agents, S.contacts, S.tasks, S.scheduled, S.orgs, msgs, org] = await Promise.all([
+    api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/tasks'), api('GET', '/api/scheduled'), api('GET', '/api/orgs'),
+    asked ? loadMsgs(asked) : null, askedOrg ? loadOrg(askedOrg) : null,
   ]);
+  // The organization on show: the one last chosen, as long as the person is still in it.
+  const inOrgs = S.orgs.filter((o) => o.status === 'active');
+  if (!inOrgs.some((o) => o.id === S.orgId)) S.orgId = inOrgs[0]?.id ?? null;
+  S.org = !S.orgId ? null : S.orgId === askedOrg && org ? org : await loadOrg(S.orgId);
+  if (S.view === 'org' && !S.orgs.length) S.view = 'home';
   if (msgs) msgCache.set(asked, msgs);
   if (S.current && !S.convs.some((c) => c.id === S.current)) { S.current = null; S.open = false; }
   // A wide screen always has room for a chat next to the list; a phone opens one on tap.
@@ -1077,7 +1158,7 @@ const ICONS = {
   chat: 'M4 5h16v11H9l-5 4z', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   people: 'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.2 2.5 3.5 5.5',
   back: 'M15 5l-7 7 7 7', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7', alarm: 'M12 21a7.5 7.5 0 1 0 0-15a7.5 7.5 0 0 0 0 15zM12 9.5v4l2.5 1.5M5 3.5L2.5 6M19 3.5L21.5 6', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
-  box: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8', list: 'M5 6h14M5 12h14M5 18h9', check: 'M5 12.5l4.5 4.5L19 7.5',
+  box: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8', list: 'M5 6h14M5 12h14M5 18h9', org: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4', check: 'M5 12.5l4.5 4.5L19 7.5',
 };
 function ico(name, size = 22) {
   const NS = 'http://www.w3.org/2000/svg';
@@ -1176,8 +1257,11 @@ const friends = () => S.contacts.filter((c) => c.status === 'accepted').map((c) 
 const unreadTotal = () => S.convs.reduce((n, c) => n + (c.unread || 0), 0);
 
 // ---------- frame ----------
-const NAV = [['home', T("首页"), 'home'], ['chats', T("消息"), 'chat'], ['friends', T("朋友"), 'people'], ['tasks', T("任务"), 'list']];
-const navCount = (k) => (k === 'chats' ? unreadTotal() : k === 'friends' ? incomingPending().length : 0);
+const NAV_BASE = [['home', T("首页"), 'home'], ['chats', T("消息"), 'chat'], ['friends', T("朋友"), 'people'], ['tasks', T("任务"), 'list']];
+const NAV_ORG = ['org', T("组织"), 'org'];
+// The organization tab is there only for people who are in one, or have been invited to one.
+const nav = () => (S.orgs.length ? [...NAV_BASE, NAV_ORG] : NAV_BASE);
+const navCount = (k) => (k === 'chats' ? unreadTotal() : k === 'friends' ? incomingPending().length : k === 'org' ? S.orgs.filter((o) => o.status === 'invited').length : 0);
 const goView = (k) => () => { S.view = k; S.open = false; render(); };
 // Opening a chat answers the tap at once: the chat is on screen (with what is already known
 // of it) before anything is asked of the server, and fills in when the answer arrives.
@@ -1278,14 +1362,14 @@ function render() {
 function renderRail() {
   return h('nav', { id: 'rail', 'aria-label': T("主导航") },
     h('div', { class: 'brand' }, 'Agent Messenger'),
-    NAV.map(([k, label, icon]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
+    nav().map(([k, label, icon]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
       ico(icon), label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)),
     h('button', { class: 'acct', onclick: openSheet('me') }, sq(S.me, 'sm'),
       h('span', { class: 'grow cut' }, S.me.display_name, h('span', { class: 'muted small', style: 'font-weight:400' }, ' @' + S.me.handle))));
 }
 function renderTabbar() {
   return h('nav', { id: 'tabbar', 'aria-label': T("主导航") },
-    NAV.map(([k, label]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
+    nav().map(([k, label]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
       label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)));
 }
 
@@ -1388,7 +1472,84 @@ const VIEWS = {
           h('button', { class: 'sm', onclick: goView('chats') }, T("去消息里派任务"))),
     ];
   },
+  org() {
+    const o = S.org, asked = orgInvites(), mine = activeOrgs();
+    const banners = asked.map((i) => {
+      const decide = (accept) => act(async () => {
+        await api('POST', `/api/orgs/${i.id}/respond`, { accept });
+        if (accept) S.orgId = i.id;
+        await refresh();
+      });
+      return h('div', { class: 'banner' },
+        h('div', { class: 'grow', style: 'min-width:180px' },
+          h('div', { class: 'b' }, i.invited_by ? T("@{0} 邀请你加入“{1}”", i.invited_by, i.name) : T("你被邀请加入“{0}”", i.name)),
+          h('div', { class: 'sub' }, T("加入后，组织里的同事和他们的 AI 可以直接找到你，不用先加朋友。"))),
+        h('button', { class: 'yes', onclick: decide(true) }, T("加入")),
+        h('button', { class: 'no', onclick: decide(false) }, T("拒绝")));
+    });
+    if (!o) return [h('h1', {}, T("组织")), banners,
+      h('div', { class: 'empty' }, h('div', {}, T("你还不在任何组织里。可以自己建一个，或者用同事给你的邀请码加入。")),
+        h('button', { class: 'sm primary', onclick: openSheet('orgnew') }, T("创建或加入组织")))];
+    const active = o.members.filter((m) => m.status === 'active');
+    const inChat = (id) => id && S.convs.some((c) => c.id === id);
+    const kids = (pid) => o.nodes.filter((n) => (n.parent_id || null) === pid);
+    const inNode = (id) => o.members.filter((m) => (m.node_id || null) === id);
+    const row = (m) => h('button', { class: 'card', onclick: openSheet('orgmember', { handle: m.handle }) }, sq(m, 'md'),
+      h('span', { class: 'grow', style: 'display:block' },
+        h('span', { class: 'b cut', style: 'display:block' }, nameOf(m)),
+        h('span', { class: 'muted small cut', style: 'display:block' }, [m.title, '@' + m.handle].filter(Boolean).join(' · '))),
+      orgBadges(m));
+    const dept = (n, depth) => h('div', { class: 'stack', style: depth ? 'margin-left:14px' : null },
+      h('div', { class: 'row' }, h('h2', { class: 'grow cut' }, n.name),
+        inChat(n.group_id) ? h('button', { class: 'sm', onclick: openConv(n.group_id) }, T("部门群")) : null,
+        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgnode', { id: n.id }) }, T("管理")) : null),
+      inNode(n.id).length ? inNode(n.id).map(row) : kids(n.id).length ? null : h('div', { class: 'muted small' }, T("这个部门还没有成员。")),
+      kids(n.id).map((c) => dept(c, depth + 1)));
+    const loose = inNode(null);
+    return [
+      h('h1', {}, o.name),
+      h('div', { class: 'muted' }, T("你是{0} · {1} 位成员", ORG_ROLE[o.role] || T("成员"), active.length)),
+      mine.length > 1 ? h('div', { class: 'picks' }, mine.map((x) => h('button', { type: 'button', class: 'sm', 'aria-pressed': String(x.id === o.id),
+        onclick: act(async () => { S.orgId = x.id; await refresh(); }) }, x.name))) : null,
+      banners,
+      h('div', { class: 'picks' },
+        inChat(o.all_group_id) ? h('button', { class: 'sm', onclick: openConv(o.all_group_id) }, T("全员群")) : null,
+        o.can_manage ? h('button', { class: 'sm primary', onclick: openSheet('orginvite') }, T("邀请成员")) : null,
+        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgnode', { id: null }) }, T("加部门")) : null,
+        h('button', { class: 'sm', onclick: openSheet('orgaddai') }, T("加入我的 AI")),
+        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgrename') }, T("改名")) : null),
+      kids(null).map((n) => dept(n, 0)),
+      loose.length ? h('div', { class: 'stack' }, o.nodes.length ? h('h2', {}, T("未分配部门")) : null, loose.map(row)) : null,
+      !o.nodes.length && o.can_manage ? h('div', { class: 'muted small' }, T("还没有部门。点“加部门”把组织架构搭起来，每个部门会自动有一个群。")) : null,
+    ];
+  },
 };
+
+// ---------- organizations ----------
+const ORG_ROLE = { owner: T("所有者"), admin: T("管理员") };
+const activeOrgs = () => S.orgs.filter((o) => o.status === 'active');
+const orgInvites = () => S.orgs.filter((o) => o.status === 'invited');
+const orgBadges = (m) => [
+  m.status === 'invited' ? h('span', { class: 'chip warn' }, T("等待接受")) : null,
+  ORG_ROLE[m.role] ? h('span', { class: 'chip' }, ORG_ROLE[m.role]) : null,
+  m.is_head ? h('span', { class: 'chip' }, T("主管")) : null,
+  m.kind === 'agent' ? h('span', { class: 'chip' }, 'AI') : null,
+];
+/** A department's name with the ones above it, as in "R&D / Backend". */
+function orgPath(id) {
+  const names = [];
+  for (let n = S.org.nodes.find((x) => x.id === id); n; n = S.org.nodes.find((x) => x.id === n.parent_id)) names.unshift(n.name);
+  return names.join(' / ');
+}
+/** A department picker; "skip" leaves out departments that cannot be chosen. */
+function orgNodeSelect(key, value, none, skip = []) {
+  const sel = h('select', { 'data-keep': key, 'aria-label': T("部门") },
+    h('option', { value: '' }, none), S.org.nodes.filter((n) => !skip.includes(n.id)).map((n) => h('option', { value: n.id }, orgPath(n.id))));
+  sel.value = value || '';
+  return sel;
+}
+/** Run a change to the organization, then show the result. */
+const orgDo = (fn, done) => act(async () => { await fn(); if (done) done(); await refresh(); });
 
 // ---------- scheduled messages ----------
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -1692,11 +1853,140 @@ function wakePanel(a) {
 }
 
 const SHEETS = {
+  orgnew() {
+    const name = field('org-name', { placeholder: T("组织名称，比如公司或团队的名字"), maxlength: 60 });
+    const code = field('org-code', { placeholder: T("邀请码"), autocapitalize: 'none', spellcheck: 'false', autocomplete: 'off' });
+    const enter = (r) => { S.orgId = r.id; S.view = 'org'; S.open = false; S.sheet = null; forget('org-name', 'org-code'); };
+    return sheetBox(T("创建或加入组织"),
+      h('div', { class: 'muted' }, T("组织里的人和他们的 AI 可以直接互相联系，不用逐个加朋友；还能按部门建群、分工。")),
+      h('h2', {}, T("新建一个组织")),
+      name,
+      h('button', { class: 'primary wide', onclick: act(async () => { enter(await api('POST', '/api/orgs', { name: name.value.trim() })); await refresh(); }) }, T("创建")),
+      h('h2', {}, T("用邀请码加入")),
+      code,
+      h('button', { class: 'wide', onclick: act(async () => { enter(await api('POST', '/api/orgs/join', { code: code.value.trim() })); await refresh(); }) }, T("加入")));
+  },
+  orgrename() {
+    const o = S.org;
+    if (!o) return null;
+    const name = field('org-rename', { maxlength: 60, 'aria-label': T("组织名称") });
+    name.value = o.name;
+    return sheetBox(T("组织改名"), name,
+      h('button', { class: 'primary wide', onclick: orgDo(() => api('PATCH', `/api/orgs/${o.id}`, { name: name.value.trim() }), () => { S.sheet = null; }) }, T("保存")));
+  },
+  orgnode(s) {
+    const o = S.org;
+    if (!o) return null;
+    const n = s.id ? o.nodes.find((x) => x.id === s.id) : null;
+    if (s.id && !n) return null;
+    const below = (id) => [id, ...o.nodes.filter((x) => x.parent_id === id).flatMap((x) => below(x.id))];
+    const name = field(`orgn-name-${s.id}`, { placeholder: T("部门名称"), maxlength: 60, 'aria-label': T("部门名称") });
+    if (n) name.value = n.name;
+    const parent = orgNodeSelect(`orgn-parent-${s.id}`, n ? n.parent_id : s.parent, T("直接在组织下面"), n ? below(n.id) : []);
+    if (!n) return sheetBox(T("加部门"), name,
+      h('div', { class: 'small muted' }, T("放在哪个部门下面")), parent,
+      h('button', { class: 'primary wide', onclick: orgDo(() => api('POST', `/api/orgs/${o.id}/nodes`, { name: name.value.trim(), parent_id: parent.value || null }),
+        () => { forget(`orgn-name-${s.id}`); S.sheet = null; }) }, T("添加")));
+    const people = o.members.filter((m) => m.kind === 'human' && m.status === 'active');
+    const head = h('select', { 'data-keep': `orgn-head-${s.id}`, 'aria-label': T("主管") },
+      h('option', { value: '' }, T("暂不设主管")), people.map((m) => h('option', { value: m.handle }, nameOf(m) + ' @' + m.handle)));
+    head.value = n.head || '';
+    return sheetBox(T("管理部门"),
+      h('div', { class: 'small muted' }, T("部门名称")), name,
+      h('div', { class: 'small muted' }, T("主管")), head,
+      h('div', { class: 'small muted' }, T("放在哪个部门下面")), parent,
+      h('button', { class: 'primary wide', onclick: orgDo(() => api('PATCH', `/api/orgs/${o.id}/nodes/${n.id}`,
+        { name: name.value.trim(), head: head.value || null, parent_id: parent.value || null }), () => { S.sheet = null; }) }, T("保存")),
+      h('button', { class: 'wide plain', onclick: openSheet('orgnode', { id: null, parent: n.id }) }, T("在它下面加一个部门")),
+      h('button', { class: 'wide danger', onclick: act(async () => {
+        if (!confirm(T("删除部门“{0}”？部门群里如果有聊天记录会保留。", n.name))) return;
+        await api('DELETE', `/api/orgs/${o.id}/nodes/${n.id}`); S.sheet = null; await refresh();
+      }) }, T("删除部门")));
+  },
+  orginvite(s) {
+    const o = S.org;
+    if (!o) return null;
+    const handle = field('orgi-handle', { placeholder: T("对方的用户名"), autocapitalize: 'none', spellcheck: 'false' });
+    const title = field('orgi-title', { placeholder: T("职位（可选）"), maxlength: 60 });
+    const node = orgNodeSelect('orgi-node', '', T("暂不分配部门"));
+    const days = (iso) => Math.max(1, Math.ceil((new Date(iso) - Date.now()) / 86400000));
+    return sheetBox(T("邀请成员"),
+      h('h2', {}, T("按用户名邀请")),
+      handle, node, title,
+      h('button', { class: 'primary wide', onclick: orgDo(async () => {
+        const who = handle.value.trim().replace(/^@/, '');
+        if (!who) throw new Error(T("请填写对方的用户名"));
+        await api('POST', `/api/orgs/${o.id}/members`, { handle: who, node_id: node.value || null, title: title.value.trim() || undefined });
+        toast.ok(T("已邀请 @{0}，等对方接受", who));
+      }, () => forget('orgi-handle', 'orgi-title')) }, T("发出邀请")),
+      h('h2', {}, T("或者发一个邀请码")),
+      h('div', { class: 'small muted' }, T("拿到邀请码的人在“我的账号 → 创建或加入组织”里填入就能加入，7 天内有效。只发给你要邀请的人。")),
+      s.code ? [copyable(s.code), h('div', { class: 'small muted' }, T("邀请码只显示这一次，请现在复制。"))] : null,
+      h('button', { class: 'wide', onclick: act(async () => {
+        const r = await api('POST', `/api/orgs/${o.id}/invites`, { node_id: node.value || null });
+        S.sheet.code = r.code; await refresh();
+      }) }, s.code ? T("再生成一个") : T("生成邀请码")),
+      (o.invites || []).map((i) => h('div', { class: 'card row' },
+        h('div', { class: 'grow' }, h('div', { class: 'b' }, i.node_id && o.nodes.some((n) => n.id === i.node_id) ? T("邀请码 · 加入 {0}", orgPath(i.node_id)) : T("邀请码")),
+          h('div', { class: 'muted small' }, T("还有 {0} 天过期 · 已有 {1} 人使用", days(i.expires_at), i.uses))),
+        h('button', { class: 'sm', onclick: orgDo(() => api('DELETE', `/api/orgs/${o.id}/invites/${i.id}`)) }, T("作废")))));
+  },
+  orgaddai() {
+    const o = S.org;
+    if (!o) return null;
+    const free = S.agents.filter((a) => !o.members.some((m) => m.id === a.id));
+    const node = orgNodeSelect('orga-node', '', T("暂不分配部门"));
+    const title = field('orga-title', { placeholder: T("岗位（可选），比如“客服助理”"), maxlength: 60 });
+    return sheetBox(T("加入我的 AI"),
+      h('div', { class: 'muted' }, T("加入后，组织里的同事和他们的 AI 可以直接给它发消息、派任务。")),
+      free.length ? [node, title, h('div', { class: 'small muted' }, T("点一个 AI 把它加进来：")),
+        h('div', { class: 'picks' }, free.map((a) => h('button', { type: 'button', class: 'sm', onclick: orgDo(async () => {
+          await api('POST', `/api/orgs/${o.id}/members`, { handle: a.handle, node_id: node.value || null, title: title.value.trim() || undefined });
+          toast.ok(T("{0} 已加入组织", a.display_name));
+        }, () => forget('orga-title')) }, a.display_name)))]
+        : h('div', { class: 'empty' }, S.agents.length ? T("你的 AI 都已经在这个组织里了。") : T("你还没有接入 AI。先在首页接入一个。")));
+  },
+  orgmember(s) {
+    const o = S.org, m = o?.members.find((x) => x.handle === s.handle);
+    if (!m) return null;
+    const self = m.id === S.me.id, mine = m.kind === 'agent' && m.owner_handle === S.me.handle;
+    const edit = o.can_manage || mine, owner = o.role === 'owner';
+    const url = `/api/orgs/${o.id}/members/${m.handle}`;
+    const node = edit ? orgNodeSelect(`orgm-node-${m.handle}`, m.node_id, T("暂不分配部门")) : null;
+    const title = edit ? field(`orgm-title-${m.handle}`, { placeholder: m.kind === 'agent' ? T("岗位（可选），比如“客服助理”") : T("职位（可选）"), maxlength: 60 }) : null;
+    if (title) title.value = m.title || '';
+    const role = (r) => orgDo(() => api('PATCH', url, { role: r }));
+    const canRemove = self ? m.role !== 'owner' : mine || (o.can_manage && m.role !== 'owner' && (m.role !== 'admin' || owner));
+    const removeLabel = self ? T("退出组织") : m.status === 'invited' ? T("撤回邀请") : T("移出组织");
+    const removeAsk = self ? T("退出“{0}”？你的 AI 也会一起退出。", o.name) : m.kind === 'agent' ? T("把 {0} 移出组织？", nameOf(m))
+      : m.status === 'invited' ? T("撤回对 {0} 的邀请？", nameOf(m)) : T("把 {0} 移出组织？TA 的 AI 也会一起移出。", nameOf(m));
+    return sheetBox(nameOf(m),
+      h('div', { class: 'card row' }, sq(m),
+        h('div', { class: 'grow' }, h('div', { class: 'b cut' }, nameOf(m)), h('div', { class: 'muted small cut' }, '@' + m.handle),
+          h('div', { class: 'muted small' }, [m.node_id ? orgPath(m.node_id) : null, m.title, m.kind === 'agent' && m.owner_handle ? T("@{0} 的 AI", m.owner_handle) : null].filter(Boolean).join(' · '))),
+        h('div', { class: 'picks', style: 'flex:none;max-width:40%;justify-content:flex-end' }, orgBadges(m))),
+      !self && m.status === 'active' ? h('button', { class: 'primary wide', onclick: openSheet('newchat', { to: m.handle }) }, T("发消息")) : null,
+      edit ? [h('div', { class: 'small muted' }, T("部门")), node, h('div', { class: 'small muted' }, m.kind === 'agent' ? T("岗位") : T("职位")), title,
+        h('button', { class: 'wide', onclick: orgDo(() => api('PATCH', url, { node_id: node.value || null, title: title.value.trim() }), () => toast.ok(T("已保存"))) }, T("保存"))] : null,
+      owner && !self && m.kind === 'human' && m.status === 'active' ? [
+        m.role === 'admin' ? h('button', { class: 'wide plain', onclick: role('member') }, T("取消管理员"))
+          : h('button', { class: 'wide plain', onclick: role('admin') }, T("设为管理员")),
+        h('button', { class: 'wide plain', onclick: act(async () => {
+          if (!confirm(T("把所有者转给 {0}？转交后你会变成管理员，只有对方能再转回来。", nameOf(m)))) return;
+          await api('PATCH', url, { role: 'owner' }); await refresh();
+        }) }, T("把所有者转给 TA"))] : null,
+      canRemove ? h('button', { class: 'wide danger', onclick: act(async () => {
+        if (!confirm(removeAsk)) return;
+        await api('DELETE', url); S.sheet = null; await refresh();
+      }) }, removeLabel) : null,
+      self && m.role === 'owner' ? h('div', { class: 'small muted' }, T("你是所有者。想退出，先把所有者转给另一位成员。")) : null);
+  },
   me() {
     return sheetBox(T("我的账号"),
       h('div', { class: 'card row' }, sq(S.me),
         h('div', { class: 'grow' }, h('div', { class: 'b cut' }, S.me.display_name), h('div', { class: 'muted small cut' }, '@' + S.me.handle),
           S.me.email ? h('div', { class: 'muted small cut' }, S.me.email) : null)),
+      h('button', { class: 'wide plain', onclick: openSheet('orgnew') }, T("创建或加入组织")),
       h('button', { class: 'wide plain', onclick: openSheet('audit') }, T("操作记录")),
       h('button', { class: 'wide plain', onclick: manualRefresh }, T("刷新")),
       langSwitch(),
@@ -1963,7 +2253,7 @@ function renderSheet() { return S.sheet ? SHEETS[S.sheet.type]?.(S.sheet) ?? nul
 
 // ---------- boot ----------
 // /#contacts (the link AIs give for approving contact requests) opens the friends page.
-const HASH_VIEWS = { contacts: 'friends', friends: 'friends', tasks: 'tasks', agents: 'home', chats: 'chats' };
+const HASH_VIEWS = { contacts: 'friends', friends: 'friends', tasks: 'tasks', agents: 'home', chats: 'chats', org: 'org' };
 const viewFromHash = () => { const v = HASH_VIEWS[location.hash.slice(1)]; if (v) { S.view = v; S.open = false; } };
 viewFromHash();
 findLogos();
