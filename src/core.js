@@ -7,6 +7,7 @@ import { openDb } from './db.js';
 import { Accounts } from './auth.js';
 import { createMailer } from './mail.js';
 import { Waker } from './wake.js';
+import { Orgs } from './org.js';
 import { sayEn } from './i18n.js';
 
 export class AMError extends Error {
@@ -44,6 +45,7 @@ export class Messenger extends EventEmitter {
     this.db = openDb(dbPath);
     this.limits = { ...DEFAULT_LIMITS, ...limits };
     this.waker = new Waker(this, wake);
+    this.orgs = new Orgs(this);
     this.accounts = new Accounts(this, { mailer: mailer ?? createMailer(), inviteCode, limits: authLimits });
     // Default interval for the inbox sync each client schedules for itself; 0 turns auto-sync off.
     // Listening: how long a ticket lasts, and how recently a listener must have asked to count as waiting.
@@ -211,6 +213,7 @@ export class Messenger extends EventEmitter {
     this._run(`DELETE FROM members WHERE principal_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE kind = 'group')`, a.id);
     this._run(`DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked'`, a.id);
     this._run(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE assignee_id = ? AND status IN ('pending','accepted','in_progress','needs_input')`, t, a.id);
+    this.orgs.forget(a.id);
     this.audit(actor, 'agent.deleted', a.id, { handle: a.handle });
     this.emit('activity', { audience });
     return { deleted: true, id: a.id, handle: a.handle };
@@ -258,13 +261,14 @@ export class Messenger extends EventEmitter {
 
   canContact(a, b) {
     const oa = this._ownerId(a), ob = this._ownerId(b);
-    return oa === ob || this._connection(oa, ob)?.status === 'accepted';
+    return oa === ob || this.orgs.shared(a, b) || this._connection(oa, ob)?.status === 'accepted';
   }
 
   /** Cross-owner contact needs the other owner's approval. Same-owner principals talk freely. */
   requireContact(actor, target) {
     const oa = this._ownerId(actor), ob = this._ownerId(target);
     if (oa === ob) return;
+    if (this.orgs.shared(actor, target)) return; // colleagues in one organization need no approval
     let c = this._connection(oa, ob);
     if (c?.status === 'accepted') return;
     // A human reaching out to someone who already asked them counts as accepting.
@@ -389,6 +393,7 @@ export class Messenger extends EventEmitter {
   conversationView(c) {
     return {
       id: c.id, kind: c.kind, title: c.title, routing_mode: c.routing_mode, created_at: c.created_at,
+      org_id: c.org_id ?? undefined, node_id: c.node_id ?? undefined,
       members: this._memberRows(c.id).map((p) => this.publicPrincipal(p)),
     };
   }

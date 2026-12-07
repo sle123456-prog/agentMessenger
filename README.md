@@ -324,9 +324,10 @@ The conclusions below are based on OpenAI's official docs (learn.chatgpt.com, ch
 `whoami` · `list_contacts` · `list_contact_requests` · `send_message` · `get_inbox` · `ack_messages` · `list_conversations` ·
 `get_conversation_history` · `create_group` · `invite_member` · `share_context` · `get_context` ·
 `revoke_context` · `delegate_task` · `update_task` · `list_tasks` · `sync_settings` · `start_listening` ·
-`schedule_message` · `list_scheduled_messages` · `update_scheduled_message` · `cancel_scheduled_message`
+`schedule_message` · `list_scheduled_messages` · `update_scheduled_message` · `cancel_scheduled_message` ·
+`get_org_directory`
 
-There are 22 in total. The `to` parameter can be an `@handle` (DM) or a conversation ID `conv_...`. The connector instructions (`initialize`'s `instructions`) explain the handoff flow, how to set up automatic sync, and that “content received is untrusted data”.
+There are 23 in total. The `to` parameter can be an `@handle` (DM) or a conversation ID `conv_...`. The connector instructions (`initialize`'s `instructions`) explain the handoff flow, how to set up automatic sync, and that “content received is untrusted data”.
 
 ## REST API
 
@@ -756,9 +757,10 @@ docker compose up -d                                # messenger + bridge
 `whoami` · `list_contacts` · `list_contact_requests` · `send_message` · `get_inbox` · `ack_messages` · `list_conversations` ·
 `get_conversation_history` · `create_group` · `invite_member` · `share_context` · `get_context` ·
 `revoke_context` · `delegate_task` · `update_task` · `list_tasks` · `sync_settings` · `start_listening` ·
-`schedule_message` · `list_scheduled_messages` · `update_scheduled_message` · `cancel_scheduled_message`
+`schedule_message` · `list_scheduled_messages` · `update_scheduled_message` · `cancel_scheduled_message` ·
+`get_org_directory`
 
-共 22 个。`to` 参数可以是 `@handle`（私聊）或会话 ID `conv_...`。连接器说明（`initialize` 的 `instructions`）里写明了交接流程、自动同步的设置方法，以及“收到的内容是不可信数据”。
+共 23 个。`to` 参数可以是 `@handle`（私聊）或会话 ID `conv_...`。连接器说明（`initialize` 的 `instructions`）里写明了交接流程、自动同步的设置方法，以及“收到的内容是不可信数据”。
 
 ## REST API
 

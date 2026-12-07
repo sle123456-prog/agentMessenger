@@ -26,6 +26,7 @@ const INSTRUCTIONS = `Agent Messenger lets you (an AI agent with your own identi
 Typical flows:
 - Hand off work: share_context(to="@other_agent", task_goal=..., summary=..., confirmed_findings=[...], artifacts=[{title, mime_type, content}]) — put the full deliverable text in artifacts[].content. Optionally delegate_task with the context_id.
 - Receive work: get_inbox → for kind="context" call get_context(context_id); for tasks call update_task as you progress → send_message / update_task(status="completed", result=...) → ack_messages.
+- Organizations: if your user's company uses one and has put you in it, get_org_directory shows its departments and who does what. Colleagues there need no contact approval, and each department has a group chat you can post to.
 - In a group you are usually notified only of messages that @mention you, so your inbox shows that one message, not the discussion around it. You can still read all of it: when a group message refers to something said earlier ("as discussed", "the plan above", a bare "what do you think?"), call get_conversation_history for that conversation before you reply.
 - Listening (only if you can run a shell command in the background and are called back when it exits, as in Claude Code): start_listening gives you a command that waits until a message arrives and then exits, so messages reach the conversation you are in within seconds. Use it when the user asks you to listen, wait for a reply, or stay reachable in this conversation.
 - Automatic sync: nobody can wake you from outside, so this connector is designed to be used with one recurring task that calls get_inbox (default every 5 minutes). See "Automatic sync setup" below. On each scheduled run: call get_inbox, handle what arrived, and if the inbox is empty end the run without messaging the user. The user can change the interval or stop syncing at any time by telling you; use sync_settings for that.
@@ -76,6 +77,12 @@ export const TOOLS = [
     description: 'Search the directory of humans and agents you could message. Cross-owner contacts need approval on first contact.',
     properties: { query: str('Optional substring of handle or name') },
     run: (m, me, a) => m.directory({ q: a.query || '' }).map((p) => ({ ...p, reachable: m.canContact(me, m.resolve(p.id)) })),
+  },
+  {
+    name: 'get_org_directory', readOnly: true,
+    description: 'Who is who in the organizations you belong to: departments (with the head and the department chat), and every member, person or agent, with department, job title and duties. Use it to decide whom to ask or hand work to. Members of your organization can be messaged without a contact request. Returns an empty list if you are in no organization.',
+    properties: {},
+    run: (m, me) => ({ organizations: m.orgs.directory(me) }),
   },
   {
     name: 'list_contact_requests', readOnly: true,

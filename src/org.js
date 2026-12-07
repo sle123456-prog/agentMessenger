@@ -1,0 +1,471 @@
+// Organizations: a company's people and agents arranged in departments.
+//
+// An organization has a tree of departments, and members that are either people or agents.
+// People hold a role (owner, admin, member); the head of a department is its manager. An
+// agent is in an organization only when its owner puts it there, so a personal assistant
+// stays private unless its owner decides otherwise. Members of the same organization can
+// reach each other without the owner-to-owner approval that strangers need. Every department
+// has a group chat whose members follow the department, and the organization has one for all
+// its people. An account that belongs to no organization works exactly as before.
+import { createHash, randomBytes } from 'node:crypto';
+import { AMError } from './core.js';
+import { say } from './i18n.js';
+
+const err = (code, message, status = 400, extra) => new AMError(code, message, status, extra);
+const now = () => new Date().toISOString();
+const newId = (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`;
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+const HUMAN_ROLES = ['owner', 'admin', 'member'];
+const MAX_DEPTH = 6;
+const clean = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+export class Orgs {
+  constructor(messenger) {
+    this.m = messenger;
+  }
+
+  // ---------- lookups ----------
+  _org(id) {
+    const o = this.m._get('SELECT * FROM orgs WHERE id = ?', id);
+    if (!o) throw err('not_found', say('找不到这个组织', 'No such organization'), 404);
+    return o;
+  }
+  _row(orgId, pid) {
+    return this.m._get('SELECT * FROM org_members WHERE org_id = ? AND principal_id = ?', orgId, pid);
+  }
+  _node(orgId, nodeId) {
+    const n = this.m._get('SELECT * FROM org_nodes WHERE id = ? AND org_id = ?', nodeId, orgId);
+    if (!n) throw err('not_found', say('找不到这个部门', 'No such department'), 404);
+    return n;
+  }
+  /** The caller's active membership, or a refusal that does not reveal whether the organization exists. */
+  _member(actor, orgId) {
+    const r = this._row(orgId, actor.id);
+    if (!r || r.status !== 'active') throw err('not_found', say('找不到这个组织', 'No such organization'), 404);
+    return r;
+  }
+  _admin(actor, orgId) {
+    const r = this._member(actor, orgId);
+    if (actor.kind !== 'human' || !['owner', 'admin'].includes(r.role)) {
+      throw err('forbidden', say('只有组织的所有者或管理员可以这样做', 'Only an owner or admin of the organization can do this'), 403);
+    }
+    return r;
+  }
+  _human(actor) {
+    if (actor.kind !== 'human') throw err('forbidden', say('这一步需要本人在网页上操作', 'A person has to do this on the web page'), 403);
+  }
+
+  /** People to refresh when something in the organization changes. */
+  _audience(orgId) {
+    const ids = new Set();
+    for (const r of this.m._all(
+      'SELECT p.id, p.kind, p.owner_id FROM org_members om JOIN principals p ON p.id = om.principal_id WHERE om.org_id = ?', orgId)) {
+      ids.add(r.kind === 'agent' ? r.owner_id : r.id);
+    }
+    return ids;
+  }
+  _changed(orgId, extra = []) {
+    const audience = this._audience(orgId);
+    for (const id of extra) audience.add(id);
+    this.m.emit('activity', { audience });
+  }
+
+  /** True when both are active members of one organization: they may then talk without approval. */
+  shared(a, b) {
+    return !!this.m._get(
+      `SELECT 1 FROM org_members x JOIN org_members y ON y.org_id = x.org_id
+       WHERE x.principal_id = ? AND y.principal_id = ? AND x.status = 'active' AND y.status = 'active'`, a.id, b.id);
+  }
+
+  // ---------- group chats that follow the structure ----------
+  _newGroup(actor, orgId, nodeId, title) {
+    const id = newId('conv');
+    this.m._run(
+      `INSERT INTO conversations(id, kind, title, routing_mode, created_by, created_at, org_id, node_id) VALUES (?,?,?,?,?,?,?,?)`,
+      id, 'group', title, 'mention', actor.id, now(), orgId, nodeId);
+    return id;
+  }
+  /** Put a member in the groups their place in the organization calls for, and out of the others. */
+  _syncGroups(orgId, pid) {
+    const r = this._row(orgId, pid);
+    const p = this.m._principal(pid);
+    const want = new Set();
+    if (r?.status === 'active') {
+      const org = this._org(orgId);
+      if (p.kind === 'human' && org.all_group_id) want.add(org.all_group_id);
+      if (r.node_id) {
+        const g = this.m._get('SELECT group_id FROM org_nodes WHERE id = ?', r.node_id)?.group_id;
+        if (g) want.add(g);
+      }
+    }
+    for (const c of this.m._all('SELECT id FROM conversations WHERE org_id = ?', orgId)) {
+      if (want.has(c.id)) this.m._addMember(c.id, pid);
+      else this.m._run('DELETE FROM members WHERE conversation_id = ? AND principal_id = ?', c.id, pid);
+    }
+  }
+
+  // ---------- organizations ----------
+  create(actor, { name } = {}) {
+    this._human(actor);
+    name = clean(name, 60);
+    if (!name) throw err('invalid', say('请填写组织名称', 'Enter a name for the organization'));
+    const id = newId('org');
+    this.m._run('INSERT INTO orgs(id, name, created_by, created_at) VALUES (?,?,?,?)', id, name, actor.id, now());
+    const group = this._newGroup(actor, id, null, name);
+    this.m._run('UPDATE orgs SET all_group_id = ? WHERE id = ?', group, id);
+    this.m._run(
+      `INSERT INTO org_members(org_id, principal_id, role, status, invited_by, joined_at) VALUES (?,?,?,?,?,?)`,
+      id, actor.id, 'owner', 'active', actor.id, now());
+    this._syncGroups(id, actor.id);
+    this.m.audit(actor, 'org.created', id, { name });
+    this._changed(id);
+    return this.view(actor, id);
+  }
+
+  /** Organizations the caller is in, and for a person the ones they are invited to. */
+  list(actor) {
+    return this.m._all(
+      `SELECT o.*, om.role, om.status, om.invited_by FROM org_members om JOIN orgs o ON o.id = om.org_id
+       WHERE om.principal_id = ? ORDER BY om.joined_at`, actor.id,
+    ).map((o) => ({
+      id: o.id, name: o.name, role: o.role, status: o.status,
+      invited_by: o.status === 'invited' ? this.m._principal(o.invited_by)?.handle ?? null : undefined,
+      members: this.m._get(`SELECT COUNT(*) AS n FROM org_members WHERE org_id = ? AND status = 'active'`, o.id).n,
+    }));
+  }
+
+  view(actor, orgId) {
+    const me = this._member(actor, orgId);
+    const org = this._org(orgId);
+    const manage = actor.kind === 'human' && ['owner', 'admin'].includes(me.role);
+    const nodes = this.m._all('SELECT * FROM org_nodes WHERE org_id = ? ORDER BY order_no, created_at', orgId);
+    const heads = new Set(nodes.map((n) => n.head_id).filter(Boolean));
+    const members = this.m._all(
+      `SELECT om.*, p.kind FROM org_members om JOIN principals p ON p.id = om.principal_id
+       WHERE om.org_id = ? AND p.deleted_at IS NULL ORDER BY (p.kind = 'agent'), om.joined_at`, orgId,
+    ).filter((r) => r.status === 'active' || manage) // who has been invited is the admins' business
+      .map((r) => ({
+        ...this.m.publicPrincipal(this.m._principal(r.principal_id)),
+        role: r.role, status: r.status, node_id: r.node_id, title: r.title, duties: r.duties,
+        is_head: heads.has(r.principal_id) || undefined,
+      }));
+    return {
+      id: org.id, name: org.name, role: me.role, can_manage: manage, all_group_id: org.all_group_id,
+      nodes: nodes.map((n) => ({
+        id: n.id, parent_id: n.parent_id, name: n.name, group_id: n.group_id,
+        head: n.head_id ? this.m._principal(n.head_id)?.handle ?? null : null,
+      })),
+      members,
+      invites: manage ? this.m._all(
+        `SELECT id, node_id, created_at, expires_at, uses FROM org_invites
+         WHERE org_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`, orgId, now()) : undefined,
+    };
+  }
+
+  rename(actor, orgId, { name } = {}) {
+    this._admin(actor, orgId);
+    name = clean(name, 60);
+    if (!name) throw err('invalid', say('请填写组织名称', 'Enter a name for the organization'));
+    const org = this._org(orgId);
+    this.m._run('UPDATE orgs SET name = ? WHERE id = ?', name, orgId);
+    if (org.all_group_id) this.m._run('UPDATE conversations SET title = ? WHERE id = ?', name, org.all_group_id);
+    this.m.audit(actor, 'org.renamed', orgId, { name });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  // ---------- departments ----------
+  _depth(orgId, nodeId) {
+    let d = 0;
+    for (let n = nodeId; n; n = this.m._get('SELECT parent_id FROM org_nodes WHERE id = ? AND org_id = ?', n, orgId)?.parent_id) d++;
+    return d;
+  }
+  _checkParent(orgId, parentId, movingId = null) {
+    if (!parentId) return null;
+    this._node(orgId, parentId);
+    // A department cannot sit under itself or under one of its own sub-departments.
+    for (let n = parentId; n; n = this.m._get('SELECT parent_id FROM org_nodes WHERE id = ?', n)?.parent_id) {
+      if (n === movingId) throw err('invalid', say('不能把部门移到它自己的下级里', 'A department cannot be moved under itself'));
+    }
+    if (this._depth(orgId, parentId) >= MAX_DEPTH) throw err('invalid', say(`部门最多 ${MAX_DEPTH} 级`, `Departments can be at most ${MAX_DEPTH} levels deep`));
+    return parentId;
+  }
+
+  addNode(actor, orgId, { name, parent_id } = {}) {
+    this._admin(actor, orgId);
+    name = clean(name, 60);
+    if (!name) throw err('invalid', say('请填写部门名称', 'Enter a name for the department'));
+    const parent = this._checkParent(orgId, parent_id || null);
+    const id = newId('dep');
+    const order = this.m._get('SELECT COALESCE(MAX(order_no), 0) + 1 AS n FROM org_nodes WHERE org_id = ?', orgId).n;
+    const group = this._newGroup(actor, orgId, id, name);
+    this.m._run(
+      'INSERT INTO org_nodes(id, org_id, parent_id, name, group_id, order_no, created_at) VALUES (?,?,?,?,?,?,?)',
+      id, orgId, parent, name, group, order, now());
+    this.m.audit(actor, 'org.department_created', orgId, { department: name });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  updateNode(actor, orgId, nodeId, patch = {}) {
+    this._admin(actor, orgId);
+    const n = this._node(orgId, nodeId);
+    const changes = {};
+    if (patch.name !== undefined) {
+      const name = clean(patch.name, 60);
+      if (!name) throw err('invalid', say('请填写部门名称', 'Enter a name for the department'));
+      this.m._run('UPDATE org_nodes SET name = ? WHERE id = ?', name, n.id);
+      if (n.group_id) this.m._run('UPDATE conversations SET title = ? WHERE id = ?', name, n.group_id);
+      changes.name = name;
+    }
+    if (patch.parent_id !== undefined) {
+      const parent = this._checkParent(orgId, patch.parent_id || null, n.id);
+      this.m._run('UPDATE org_nodes SET parent_id = ? WHERE id = ?', parent, n.id);
+      changes.moved = true;
+    }
+    if (patch.head !== undefined) {
+      let head = null;
+      if (patch.head) {
+        const p = this.m.resolve(patch.head);
+        const r = this._row(orgId, p.id);
+        if (p.kind !== 'human' || r?.status !== 'active') {
+          throw err('invalid', say('负责人必须是这个组织里的成员', 'The head has to be a person in this organization'));
+        }
+        head = p.id;
+      }
+      this.m._run('UPDATE org_nodes SET head_id = ? WHERE id = ?', head, n.id);
+      changes.head = patch.head || null;
+    }
+    this.m.audit(actor, 'org.department_updated', orgId, { department: n.name, ...changes });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  deleteNode(actor, orgId, nodeId) {
+    this._admin(actor, orgId);
+    const n = this._node(orgId, nodeId);
+    if (this.m._get('SELECT 1 FROM org_nodes WHERE parent_id = ?', n.id)) {
+      throw err('not_empty', say('这个部门还有下级部门，先移走或删除它们', 'This department still has sub-departments; move or delete them first'), 409);
+    }
+    if (this.m._get('SELECT 1 FROM org_members WHERE org_id = ? AND node_id = ?', orgId, n.id)) {
+      throw err('not_empty', say('这个部门还有成员，先把他们移到别的部门', 'This department still has members; move them elsewhere first'), 409);
+    }
+    this.m._run('DELETE FROM org_nodes WHERE id = ?', n.id);
+    if (n.group_id) {
+      // An empty chat goes with the department; one with history stays as it is, detached.
+      if (this.m._get('SELECT 1 FROM messages WHERE conversation_id = ?', n.group_id)) {
+        this.m._run('UPDATE conversations SET org_id = NULL, node_id = NULL WHERE id = ?', n.group_id);
+      } else {
+        this.m._run('DELETE FROM members WHERE conversation_id = ?', n.group_id);
+        this.m._run('DELETE FROM conversations WHERE id = ?', n.group_id);
+      }
+    }
+    this.m.audit(actor, 'org.department_deleted', orgId, { department: n.name });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  // ---------- members ----------
+  _placement(orgId, { node_id, title } = {}) {
+    return { node: node_id ? this._node(orgId, node_id).id : null, title: clean(title, 60) || null };
+  }
+
+  /**
+   * Bring someone in. A person is invited and joins when they accept: being listed in a
+   * company is theirs to agree to. An agent is added by its own owner, who must be a member.
+   */
+  add(actor, orgId, { handle, node_id, title } = {}) {
+    const me = this._member(actor, orgId);
+    this._human(actor);
+    const p = this.m.resolve(handle);
+    const existing = this._row(orgId, p.id);
+    if (existing?.status === 'active') throw err('conflict', say(`@${p.handle} 已经在这个组织里`, `@${p.handle} is already in this organization`), 409);
+    const { node, title: t } = this._placement(orgId, { node_id, title });
+    if (p.kind === 'agent') {
+      if (p.owner_id !== actor.id) {
+        throw err('forbidden', say(`@${p.handle} 是别人的 AI，只能由它的主人加入组织`, `@${p.handle} is someone else's AI; only its owner can add it`), 403);
+      }
+      this.m._run(
+        `INSERT OR REPLACE INTO org_members(org_id, principal_id, role, node_id, title, status, invited_by, joined_at) VALUES (?,?,?,?,?,?,?,?)`,
+        orgId, p.id, 'agent', node, t, 'active', actor.id, now());
+      this._syncGroups(orgId, p.id);
+      this.m.audit(actor, 'org.agent_added', orgId, { agent: p.handle });
+    } else {
+      if (!['owner', 'admin'].includes(me.role)) {
+        throw err('forbidden', say('只有组织的所有者或管理员可以邀请成员', 'Only an owner or admin can invite people'), 403);
+      }
+      this.m._run(
+        `INSERT OR REPLACE INTO org_members(org_id, principal_id, role, node_id, title, status, invited_by, joined_at) VALUES (?,?,?,?,?,?,?,?)`,
+        orgId, p.id, 'member', node, t, 'invited', actor.id, now());
+      this.m.audit(actor, 'org.member_invited', orgId, { member: p.handle }, p.id);
+    }
+    this._changed(orgId, [p.id]);
+    return this.view(actor, orgId);
+  }
+
+  /** A person answers an invitation. */
+  respond(actor, orgId, accept) {
+    this._human(actor);
+    const r = this._row(orgId, actor.id);
+    if (!r || r.status !== 'invited') throw err('not_found', say('找不到这个邀请', 'No such invitation'), 404);
+    if (accept) {
+      this.m._run(`UPDATE org_members SET status = 'active', joined_at = ? WHERE org_id = ? AND principal_id = ?`, now(), orgId, actor.id);
+      this._syncGroups(orgId, actor.id);
+    } else {
+      this.m._run('DELETE FROM org_members WHERE org_id = ? AND principal_id = ?', orgId, actor.id);
+    }
+    this.m.audit(actor, accept ? 'org.invitation_accepted' : 'org.invitation_declined', orgId);
+    this._changed(orgId, [actor.id]);
+    return { id: orgId, status: accept ? 'active' : 'declined' };
+  }
+
+  /** A link that lets whoever holds it join. The code is shown once; only its hash is kept. */
+  createInvite(actor, orgId, { node_id, days = 7 } = {}) {
+    this._admin(actor, orgId);
+    const node = node_id ? this._node(orgId, node_id).id : null;
+    const code = `amo_${randomBytes(18).toString('base64url')}`;
+    const id = newId('inv');
+    const ttl = Math.min(Math.max(Number(days) || 7, 1), 30) * 24 * 3600_000;
+    this.m._run(
+      'INSERT INTO org_invites(id, org_id, code_hash, node_id, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)',
+      id, orgId, sha256(code), node, actor.id, now(), new Date(Date.now() + ttl).toISOString());
+    this.m.audit(actor, 'org.invite_created', orgId, { invite: id });
+    this._changed(orgId);
+    return { id, code, expires_at: this.m._get('SELECT expires_at FROM org_invites WHERE id = ?', id).expires_at };
+  }
+
+  revokeInvite(actor, orgId, inviteId) {
+    this._admin(actor, orgId);
+    this.m._run('UPDATE org_invites SET revoked_at = ? WHERE id = ? AND org_id = ?', now(), inviteId, orgId);
+    this.m.audit(actor, 'org.invite_revoked', orgId, { invite: inviteId });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  join(actor, { code } = {}) {
+    this._human(actor);
+    const inv = this.m._get(
+      'SELECT * FROM org_invites WHERE code_hash = ? AND revoked_at IS NULL AND expires_at > ?', sha256(String(code || '').trim()), now());
+    if (!inv) throw err('invalid_invite', say('邀请码无效或已过期', 'This invite code is not valid or has expired'), 404);
+    if (this._row(inv.org_id, actor.id)?.status !== 'active') {
+      this.m._run(
+        `INSERT OR REPLACE INTO org_members(org_id, principal_id, role, node_id, status, invited_by, joined_at) VALUES (?,?,?,?,?,?,?)`,
+        inv.org_id, actor.id, 'member', inv.node_id, 'active', inv.created_by, now());
+      this.m._run('UPDATE org_invites SET uses = uses + 1 WHERE id = ?', inv.id);
+      this._syncGroups(inv.org_id, actor.id);
+      this.m.audit(actor, 'org.joined', inv.org_id, { invite: inv.id });
+      this._changed(inv.org_id);
+    }
+    return this.view(actor, inv.org_id);
+  }
+
+  updateMember(actor, orgId, ref, patch = {}) {
+    const me = this._member(actor, orgId);
+    this._human(actor);
+    const p = this.m.resolve(ref);
+    const r = this._row(orgId, p.id);
+    if (!r) throw err('not_found', say('这个组织里没有这位成员', 'No such member in this organization'), 404);
+    const admin = ['owner', 'admin'].includes(me.role);
+    // An agent's place is also its owner's to set.
+    if (!admin && !(p.kind === 'agent' && p.owner_id === actor.id)) {
+      throw err('forbidden', say('只有组织的所有者或管理员可以这样做', 'Only an owner or admin of the organization can do this'), 403);
+    }
+    const changes = {};
+    if (patch.node_id !== undefined) {
+      const node = patch.node_id ? this._node(orgId, patch.node_id).id : null;
+      this.m._run('UPDATE org_members SET node_id = ? WHERE org_id = ? AND principal_id = ?', node, orgId, p.id);
+      // Leading a department goes with being in it.
+      this.m._run('UPDATE org_nodes SET head_id = NULL WHERE org_id = ? AND head_id = ? AND id IS NOT ?', orgId, p.id, node);
+      changes.department = true;
+    }
+    if (patch.title !== undefined) {
+      this.m._run('UPDATE org_members SET title = ? WHERE org_id = ? AND principal_id = ?', clean(patch.title, 60) || null, orgId, p.id);
+      changes.title = true;
+    }
+    if (patch.role !== undefined && patch.role !== r.role) {
+      if (p.kind !== 'human' || !HUMAN_ROLES.includes(patch.role)) throw err('invalid', say('没有这种角色', 'No such role'));
+      if (r.status !== 'active') throw err('invalid', say('对方还没有接受邀请', 'They have not accepted the invitation yet'));
+      // Only the owner hands out or takes away admin rights, and ownership passes on, it is not shared.
+      if (me.role !== 'owner') throw err('forbidden', say('只有所有者可以更改角色', 'Only the owner can change roles'), 403);
+      if (p.id === actor.id) throw err('invalid', say('要卸任所有者，请把所有者转给另一位成员', 'To step down, make another member the owner'));
+      this.m._run('UPDATE org_members SET role = ? WHERE org_id = ? AND principal_id = ?', patch.role, orgId, p.id);
+      if (patch.role === 'owner') this.m._run(`UPDATE org_members SET role = 'admin' WHERE org_id = ? AND principal_id = ?`, orgId, actor.id);
+      changes.role = patch.role;
+    }
+    this._syncGroups(orgId, p.id);
+    this.m.audit(actor, 'org.member_updated', orgId, { member: p.handle, ...changes }, this.m._ownerId(p));
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  /** Take a member out; a person can also leave, and an owner can take their own agent out. */
+  remove(actor, orgId, ref) {
+    const me = this._member(actor, orgId);
+    this._human(actor);
+    const p = this.m.resolve(ref);
+    const r = this._row(orgId, p.id);
+    if (!r) throw err('not_found', say('这个组织里没有这位成员', 'No such member in this organization'), 404);
+    const self = p.id === actor.id || (p.kind === 'agent' && p.owner_id === actor.id);
+    if (!self && !['owner', 'admin'].includes(me.role)) {
+      throw err('forbidden', say('只有组织的所有者或管理员可以这样做', 'Only an owner or admin of the organization can do this'), 403);
+    }
+    if (r.role === 'owner') {
+      throw err('invalid', say('所有者不能离开组织，请先把所有者转给另一位成员', 'The owner cannot leave; make another member the owner first'));
+    }
+    if (!self && r.role === 'admin' && me.role !== 'owner') {
+      throw err('forbidden', say('只有所有者可以移除管理员', 'Only the owner can remove an admin'), 403);
+    }
+    // A person's agents are in the organization on that person's account; they go together.
+    const going = [p.id, ...(p.kind === 'human'
+      ? this.m._all(`SELECT om.principal_id AS id FROM org_members om JOIN principals a ON a.id = om.principal_id
+                     WHERE om.org_id = ? AND a.owner_id = ?`, orgId, p.id).map((x) => x.id)
+      : [])];
+    for (const id of going) {
+      this.m._run('DELETE FROM org_members WHERE org_id = ? AND principal_id = ?', orgId, id);
+      this.m._run('UPDATE org_nodes SET head_id = NULL WHERE org_id = ? AND head_id = ?', orgId, id);
+      this._syncGroups(orgId, id);
+    }
+    this.m.audit(actor, p.id === actor.id ? 'org.left' : 'org.member_removed', orgId, { member: p.handle }, this.m._ownerId(p));
+    this._changed(orgId, [this.m._ownerId(p)]);
+    return p.id === actor.id ? { id: orgId, left: true } : this.view(actor, orgId);
+  }
+
+  /** When an agent is deleted it leaves every organization. */
+  forget(pid) {
+    for (const r of this.m._all('SELECT org_id FROM org_members WHERE principal_id = ?', pid)) {
+      this.m._run('DELETE FROM org_members WHERE org_id = ? AND principal_id = ?', r.org_id, pid);
+      this._changed(r.org_id);
+    }
+  }
+
+  /** Who is where, for an agent deciding whom to ask: every organization the caller is in. */
+  directory(actor) {
+    return this.m._all(
+      `SELECT o.* FROM org_members om JOIN orgs o ON o.id = om.org_id WHERE om.principal_id = ? AND om.status = 'active'`, actor.id,
+    ).map((org) => {
+      const nodes = new Map(this.m._all('SELECT * FROM org_nodes WHERE org_id = ?', org.id).map((n) => [n.id, n]));
+      const path = (id) => {
+        const names = [];
+        for (let n = nodes.get(id); n; n = nodes.get(n.parent_id)) names.unshift(n.name);
+        return names.join(' / ');
+      };
+      const heads = new Set([...nodes.values()].map((n) => n.head_id).filter(Boolean));
+      return {
+        organization: org.name, organization_id: org.id, all_hands_conversation_id: org.all_group_id,
+        departments: [...nodes.values()].map((n) => ({
+          department: path(n.id), conversation_id: n.group_id,
+          head: n.head_id ? this.m._principal(n.head_id)?.handle ?? null : null,
+        })),
+        members: this.m._all(
+          `SELECT om.*, p.handle, p.display_name, p.kind, p.owner_id FROM org_members om JOIN principals p ON p.id = om.principal_id
+           WHERE om.org_id = ? AND om.status = 'active' AND p.deleted_at IS NULL ORDER BY om.joined_at`, org.id,
+        ).map((r) => ({
+          handle: r.handle, name: r.display_name, kind: r.kind,
+          owner: r.kind === 'agent' ? this.m._principal(r.owner_id)?.handle ?? null : undefined,
+          department: r.node_id ? path(r.node_id) : null, title: r.title ?? null, duties: r.duties ?? null,
+          role: r.kind === 'human' ? r.role : undefined, heads_department: heads.has(r.principal_id) || undefined,
+        })),
+      };
+    });
+  }
+}

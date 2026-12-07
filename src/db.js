@@ -47,6 +47,20 @@ CREATE TABLE IF NOT EXISTS scheduled_messages(
   id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, target TEXT NOT NULL, text TEXT NOT NULL, send_at TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending', error TEXT, error_code TEXT, message_id TEXT, created_at TEXT NOT NULL, done_at TEXT);
 CREATE INDEX IF NOT EXISTS sched_due ON scheduled_messages(status, send_at);
+CREATE TABLE IF NOT EXISTS orgs(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, all_group_id TEXT);
+CREATE TABLE IF NOT EXISTS org_nodes(
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, parent_id TEXT, name TEXT NOT NULL, head_id TEXT, group_id TEXT,
+  order_no INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS org_nodes_org ON org_nodes(org_id);
+CREATE TABLE IF NOT EXISTS org_members(
+  org_id TEXT NOT NULL, principal_id TEXT NOT NULL, role TEXT NOT NULL, node_id TEXT, title TEXT, duties TEXT,
+  status TEXT NOT NULL DEFAULT 'active', invited_by TEXT, joined_at TEXT NOT NULL,
+  PRIMARY KEY(org_id, principal_id));
+CREATE INDEX IF NOT EXISTS org_members_who ON org_members(principal_id, status);
+CREATE TABLE IF NOT EXISTS org_invites(
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE, node_id TEXT, created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, uses INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
@@ -70,6 +84,9 @@ export function openDb(path = ':memory:') {
   const scols = new Set(db.prepare('PRAGMA table_info(scheduled_messages)').all().map((c) => c.name));
   if (!scols.has('error_code')) db.exec('ALTER TABLE scheduled_messages ADD COLUMN error_code TEXT');
   if (!vcols.has('display_name')) db.exec('ALTER TABLE verifications ADD COLUMN display_name TEXT'); // optional nickname
+  // Group chats that belong to an organization (all hands, or one department).
+  const ccols = new Set(db.prepare('PRAGMA table_info(conversations)').all().map((c) => c.name));
+  for (const name of ['org_id', 'node_id']) if (!ccols.has(name)) db.exec(`ALTER TABLE conversations ADD COLUMN ${name} TEXT`);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
 }
