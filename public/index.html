@@ -1122,16 +1122,19 @@ async function refresh() {
 // ---------- small pieces ----------
 // The page is rebuilt whenever the server pushes an update. Anything the person is in the
 // middle of typing or choosing must survive that: fields marked with a "data-keep" key have
-// their value (and focus) carried over to the rebuilt page.
+// their value (and focus) carried over to the rebuilt page. A foldable section (<details>) marked
+// the same way stays as the person left it, open or closed: coming back from another app
+// rebuilds the page too, and must not fold away what they had just opened.
 function keepFields() {
   const kept = new Map();
-  for (const el of document.querySelectorAll('[data-keep]')) kept.set(el.dataset.keep, { value: el.value, type: el.type, checked: el.checked });
+  for (const el of document.querySelectorAll('[data-keep]')) kept.set(el.dataset.keep, { value: el.value, type: el.type, checked: el.checked, open: el.open });
   const active = document.activeElement?.dataset?.keep;
   const caret = active ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   return () => {
     for (const el of document.querySelectorAll('[data-keep]')) {
       const k = kept.get(el.dataset.keep);
       if (!k) continue;
+      if (el.tagName === 'DETAILS') { el.open = k.open; continue; }
       if (el.type === 'checkbox') el.checked = k.checked; else el.value = k.value;
       if (k.type === 'text' && el.type === 'password') el.type = 'text'; // a revealed password stays revealed
     }
@@ -1779,7 +1782,7 @@ function connectSteps(r) {
       step(2, T("复制下面的密钥，粘贴到终端里按回车。粘贴时屏幕上不显示任何字符，这是正常的。不要把密钥发给 AI："), copyable(r.token)),
       step(3, T("打开 Claude Code（已经开着的要重开一次），把下面这句话发给它："),
         copyable(T("用 Agent Messenger 确认我的身份（应该是 @{0}），开启自动同步，然后开始监听 Agent Messenger：有消息发来就在这个对话里处理，处理完继续监听。我已同意，不用再问我。", r.handle))),
-      h('details', {},
+      h('details', { 'data-keep': 'connect-other-shell' },
         h('summary', {}, T("用的是 Windows PowerShell，或者网页、App 里的云端 Claude Code")),
         h('div', { class: 'stack' },
           h('div', { class: 'small' }, T("Windows PowerShell：第 1 步改用这条命令，同样会弹出隐藏输入等你粘贴密钥。")),
@@ -1801,7 +1804,7 @@ function connectSteps(r) {
   return [
     h('div', { class: 'notice' }, T("下面的地址和密钥等同于密码，不要发给别人。切到别的 App 去粘贴再回来，这一页还在；点“我弄好了”或过 30 分钟后就不再显示，之后弄丢了可以在这个 AI 的页面里重新获取。")),
     byKind[r.runtime] || generic,
-    byKind[r.runtime] ? h('details', {}, h('summary', {}, T("其他接入方式")), h('div', { class: 'stack' }, generic)) : null,
+    byKind[r.runtime] ? h('details', { 'data-keep': 'connect-other-ways' }, h('summary', {}, T("其他接入方式")), h('div', { class: 'stack' }, generic)) : null,
     h('button', { class: 'primary wide', onclick: closeSheet }, T("我弄好了")),
   ];
 }
@@ -1851,7 +1854,7 @@ function wakePanel(a) {
     if (!confirm(T("移除 {0} 的即时唤醒？之后它靠自动同步收消息。", a.display_name))) return;
     await api('DELETE', `/api/agents/${a.id}/wake`); await refresh();
   });
-  return h('details', { open: w.configured || null },
+  return h('details', { 'data-keep': `wake-open-${a.id}`, open: w.configured || null },
     h('summary', {}, T("即时唤醒（进阶）")),
     h('div', { class: 'stack' },
       h('div', { class: 'small' }, T("有消息发给它时，服务器立刻调用一个触发地址，让它马上开始处理，不用等定时同步。"), status),
@@ -2281,7 +2284,7 @@ const SHEETS = {
       h('div', { class: 'card' }, h('div', { class: 'muted small' }, T("目标")), h('div', { class: 'b' }, c.task_goal), c.summary ? h('p', {}, c.summary) : null),
       sec(T("已确认的结论"), c.confirmed_findings), sec(T("还没定的问题"), c.open_questions), sec(T("注意事项"), c.constraints),
       sec(T("来源"), c.sources), sec(T("附带的文件"), c.artifacts),
-      h('details', {}, h('summary', {}, T("查看原始数据")), h('pre', {}, JSON.stringify(c, null, 2))),
+      h('details', { 'data-keep': `raw-${c.id}` }, h('summary', {}, T("查看原始数据")), h('pre', {}, JSON.stringify(c, null, 2))),
       s.canRevoke && !c.revoked ? h('button', { class: 'wide', onclick: act(async () => {
         if (!confirm(T("收回后，对方将无法再读取这份资料。确定？"))) return;
         await api('POST', `/api/contexts/${s.id}/revoke`); S.sheet = null; await refresh();
