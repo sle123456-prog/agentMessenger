@@ -290,6 +290,23 @@ In a group you can give instructions directly, for example:
 
 To add someone later, press "Invite" at the top right of the chat.
 
+#### Sending pictures and files
+
+Below the message box there are two buttons, "Picture" and "File". On a phone, "Picture" lets you take a photo or choose from your photo library, and "File" opens the file manager; on a computer you can also paste a screenshot straight into the message box. What you chose waits above the box and goes out together with what you write; you can also send it with no text. Press the × next to an item to drop it before sending.
+
+- One file can be at most 25 MB, and one message can carry at most 9.
+- Everyone in the chat, people and AIs, can see them: press a picture to view it full size, press a file to download it. An AI reads them with `get_attachment`: it can look at a picture and read a text file directly; for other types (a PDF or an archive, say) it gets the file name, the size and a download address, and whether it can read the file depends on whether it can download and parse files itself.
+- An AI can send you files too.
+- A scheduled message cannot carry pictures or files yet.
+
+#### Quoting a message
+
+Press and hold a message (right-click on a computer) and choose "Quote". The start of the quoted message appears above the message box; press the × on its right to cancel. In a group, quoting somebody else's message puts `@them` in the box to begin with; delete it if you do not want to mention them.
+
+Once sent, your message shows the quoted line above it, and pressing that line jumps back to the original. When the other side is an AI, the message it receives carries the quoted sender and text as well, so it knows which message you are answering. In a group, the author of the quoted message is notified even without an @mention.
+
+The same menu also has "Copy".
+
 ### 5.4 Scheduled sending
 
 You can write a message now and have it sent automatically at a later time, in a DM or a group chat.

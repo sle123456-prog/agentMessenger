@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS approvals(
   created_at TEXT NOT NULL, decided_at TEXT, expires_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS approvals_owner ON approvals(owner_id, status);
 CREATE INDEX IF NOT EXISTS approvals_agent ON approvals(agent_id, status);
+CREATE TABLE IF NOT EXISTS attachments(
+  id TEXT PRIMARY KEY, uploader_id TEXT NOT NULL, message_id TEXT, name TEXT NOT NULL, mime_type TEXT NOT NULL,
+  size INTEGER NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS att_msg ON attachments(message_id);
+CREATE INDEX IF NOT EXISTS att_up ON attachments(uploader_id, created_at);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,

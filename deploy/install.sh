@@ -379,7 +379,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name $DOMAIN;
-    client_max_body_size 2m;
+    client_max_body_size 26m;
     location / {
         proxy_pass http://127.0.0.1:$PORT;
         proxy_http_version 1.1;
@@ -394,6 +394,8 @@ server {
 }
 EOF
     fi
+    # A site written before pictures and files could be sent allows 2 MB per request; a file may be 25 MB.
+    sed -i 's/client_max_body_size 2m;/client_max_body_size 26m;/' "$SITE"
     nginx -t >/dev/null 2>&1 || { rm -f "$SITE"; die "nginx config test failed; the new site file was removed"; }
     systemctl reload nginx
     if [ "$VIA_PROXY" -eq 1 ]; then
