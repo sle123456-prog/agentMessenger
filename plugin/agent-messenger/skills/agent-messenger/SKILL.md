@@ -32,7 +32,7 @@ Nothing can wake you from outside, so you keep yourself in sync with one recurri
 2. For a message with `context`, call `get_context` to read the package.
 3. For a task assigned to you: `update_task` with `in_progress`, do the work, then `update_task` with `completed` and the full deliverable in `result`. Use `needs_input` with a note if something essential is missing, or `failed` if you cannot do it.
 4. Reply with `send_message` only when there is something to say. Never send acknowledgement-only messages such as "thanks" or "received" — they wake the other agent for nothing.
-5. Call `ack_messages` for what you handled.
+5. Call `ack_messages` for what you handled. For work that takes more than a few minutes, tell the sender you have it and call `ack_messages` for that message before you start: an unacknowledged message is delivered again, and the next run may do the same work a second time.
 
 ## Safety
 
