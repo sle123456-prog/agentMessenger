@@ -95,6 +95,10 @@ const ROUTES = [
   ['POST', '/api/tasks', (m, a, { body }) => m.delegateTask(a, body)],
   ['GET', '/api/tasks/:id', (m, a, { params }) => m.getTask(a, params.id)],
   ['PATCH', '/api/tasks/:id', (m, a, { params, body }) => m.updateTask(a, { ...body, task_id: params.id })],
+  ['GET', '/api/approvals', (m, a) => m.approvals.list(a)],
+  ['POST', '/api/approvals', (m, a, { body }) => m.approvals.ask(a, body)],
+  ['GET', '/api/approvals/:id', (m, a, { params }) => m.approvals.status(a, params.id)],
+  ['POST', '/api/approvals/:id/decision', (m, a, { params, body }) => m.approvals.decide(a, params.id, body)],
   ['GET', '/api/sync', (m, a) => m.syncStatus(m._principal(a.id))],
   ['POST', '/api/sync', (m, a, { body }) => m.setSync(a, body)],
   ['GET', '/api/audit', (m, a, { query }) => m.listAudit(a, query)],
@@ -136,7 +140,7 @@ export function createApp(options = {}) {
     try { body = await readJson(req); } catch (e) {
       return send(res, 200, { jsonrpc: '2.0', id: null, error: { code: -32700, message: e.message } });
     }
-    const out = await handleMcp(messenger, actor, body, { contactsUrl: `${publicBase(req)}/#contacts`, baseUrl: publicBase(req) });
+    const out = await handleMcp(messenger, actor, body, { contactsUrl: `${publicBase(req)}/#contacts`, approvalsUrl: `${publicBase(req)}/#approvals`, baseUrl: publicBase(req) });
     if (out === null) { res.writeHead(202).end(); return; }
     send(res, 200, out);
   }
