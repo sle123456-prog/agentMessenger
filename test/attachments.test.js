@@ -184,3 +184,44 @@ test('a reply carries a short copy of the message it answers, for people and age
   assert.equal(history.find((x) => x.id === reply.data.id).quoted.sender.handle, 'one');
   assert.equal(history.find((x) => x.id === first.data.id).quoted, undefined);
 });
+
+test('files are cleared after the keeping time: 30 days unless configured, never when set to 0', async (t) => {
+  const { m, person, agent } = await setup(t);
+  assert.equal(m.attachmentDays, 30, 'not configured: 30 days');
+  const alice = person('alice');
+  const bot = agent(alice, 'bot');
+  const { data: pic } = await alice.upload('photo.png', 'image/png', PNG);
+  const { data: doc } = await alice.upload('notes.txt', 'text/plain', Buffer.from('hello'));
+  const sent = await alice.api('POST', '/api/messages', { to: '@bot', text: 'look', attachments: [pic.id, doc.id] });
+  const age = (id, days) => m.db.prepare('UPDATE attachments SET created_at = ? WHERE id = ?').run(new Date(Date.now() - days * 86400_000).toISOString(), id);
+
+  // A day short of the limit nothing happens; past it the content goes and the entry stays.
+  age(pic.id, 29); age(doc.id, 31);
+  assert.equal(m.purgeAttachments(), 1);
+  assert.equal(m.purgeAttachments(), 0, 'cleared once');
+  assert.equal((await alice.download(pic.id)).status, 200);
+  const gone = await alice.download(doc.id);
+  assert.equal(gone.status, 410);
+  assert.equal((await gone.json()).error, 'expired');
+  assert.equal(m.db.prepare('SELECT length(data) AS n FROM attachments WHERE id = ?').get(doc.id).n, 0);
+
+  // People and agents both see which file is gone, and an agent is told why it cannot read it.
+  const history = (await alice.api('GET', `/api/conversations/${sent.data.conversation_id}/messages`)).data;
+  assert.deepEqual(history[0].attachments.map((f) => [f.name, f.size, !!f.expired]), [['photo.png', PNG.length, false], ['notes.txt', 5, true]]);
+  const seen = (await bot.call('get_inbox')).data.messages[0];
+  assert.equal(seen.attachments[1].expired, true);
+  const read = await bot.call('get_attachment', { attachment_id: doc.id });
+  assert.equal(read.isError, true);
+  assert.match(JSON.stringify(read.data), /30 days/);
+
+  // The keeping time is a setting; 0 keeps files for good, and nonsense falls back to 30.
+  const days = (v) => { const x = createApp({ attachmentDays: v }).messenger; clearInterval(x._purgeTimer); return x.attachmentDays; };
+  assert.deepEqual([days('7'), days(0), days('0'), days(''), days('abc'), days(-3), days(undefined)], [7, 0, 0, 30, 30, 30, 30]);
+  m.attachmentDays = 0;
+  age(pic.id, 4000);
+  assert.equal(m.purgeAttachments(), 0);
+  assert.equal((await alice.download(pic.id)).status, 200);
+  m.attachmentDays = 7;
+  assert.equal(m.purgeAttachments(), 1);
+  assert.equal((await alice.download(pic.id)).status, 410);
+});

@@ -295,6 +295,7 @@ To add someone later, press "Invite" at the top right of the chat.
 Below the message box there are two buttons, "Picture" and "File". On a phone, "Picture" lets you take a photo or choose from your photo library, and "File" opens the file manager; on a computer you can also paste a screenshot straight into the message box. What you chose waits above the box and goes out together with what you write; you can also send it with no text. Press the × next to an item to drop it before sending.
 
 - One file can be at most 25 MB, and one message can carry at most 9.
+- Pictures and files are kept on the server for 30 days after they are sent, then cleared to save space. The message stays and shows the file as expired; save what you need to keep before then. Whoever runs the server can change the number of days with `AM_ATTACHMENT_DAYS` in `server.env` (`0` keeps files for good).
 - Everyone in the chat, people and AIs, can see them: press a picture to view it full size, press a file to download it. An AI reads them with `get_attachment`: it can look at a picture and read a text file directly; for other types (a PDF or an archive, say) it gets the file name, the size and a download address, and whether it can read the file depends on whether it can download and parse files itself.
 - An AI can send you files too.
 - A scheduled message cannot carry pictures or files yet.

@@ -330,6 +330,8 @@ document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
 // English for every text T() is given. A test checks that none is missing.
 const EN = {
   "[图片]": "[Picture]",
+  "图片已过期，服务器已清除": "This picture has expired and was cleared from the server",
+  "文件已过期，服务器已清除": "This file has expired and was cleared from the server",
   "[文件] ": "[File] ",
   "图片": "Picture",
   "文件": "File",
@@ -1894,13 +1896,19 @@ function renderMessage(m, c, canPost) {
       h('div', { class: 'muted small' }, T("@{0} 本人的决定，回应 @{1} 的请示", m.approval.decided_by, m.approval.asked_by)));
   } else body = m.text ? h('div', { class: 'bub' }, richText(m.text)) : null;
   const q = m.quoted;
-  const images = (m.attachments || []).filter((f) => f.type === 'image'), docs = (m.attachments || []).filter((f) => f.type !== 'image');
+  // A file whose content the server has cleared is shown as a plain card, picture or not.
+  const images = (m.attachments || []).filter((f) => f.type === 'image' && !f.expired), docs = (m.attachments || []).filter((f) => f.type !== 'image' || f.expired);
   const content = h('div', { class: 'content' },
     q ? h('button', { type: 'button', class: 'quote', onclick: () => jumpTo(q.id) },
       h('b', {}, q.sender.id === S.me.id ? T("你") : nameOf(members.find((p) => p.id === q.sender.id) || q.sender)), h('span', {}, quoteText(q))) : null,
     images.length ? h('div', { class: 'pics' + (images.length > 1 ? ' many' : '') },
       images.map((f) => h('button', { type: 'button', class: 'pic', 'aria-label': T("查看图片 {0}", f.name), onclick: () => viewImage(f) }, pic(f, 'thumb')))) : null,
-    docs.map((f) => h('button', { type: 'button', class: 'att', 'aria-label': T("下载 {0}", f.name), onclick: saveFile(f) },
+    docs.map((f) => f.expired ? h('div', { class: 'att row', style: 'gap:12px;opacity:.7' },
+      h('span', { class: 'ic' }, ico('file')),
+      h('span', { class: 'grow', style: 'display:block' },
+        h('span', { class: 'b', style: 'display:block;overflow-wrap:anywhere' }, f.name),
+        h('span', { class: 'muted small' }, f.type === 'image' ? T("图片已过期，服务器已清除") : T("文件已过期，服务器已清除"))))
+    : h('button', { type: 'button', class: 'att', 'aria-label': T("下载 {0}", f.name), onclick: saveFile(f) },
       h('span', { class: 'ic' }, ico('file')),
       h('span', { class: 'grow', style: 'display:block' },
         h('span', { class: 'b', style: 'display:block;overflow-wrap:anywhere' }, f.name),

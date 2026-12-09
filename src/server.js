@@ -302,6 +302,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     wake: process.env.AM_WAKE_HOSTS ? { hosts: process.env.AM_WAKE_HOSTS.split(',').map((s) => s.trim()).filter(Boolean) } : {},
     mailer: createMailer({ smtpUrl: process.env.AM_SMTP_URL, from: process.env.AM_MAIL_FROM }),
     syncMinutes: process.env.AM_SYNC_MINUTES ?? process.env.AM_FOLLOW_UP_MINUTES ?? 5,
+    attachmentDays: process.env.AM_ATTACHMENT_DAYS,
   });
   server.listen(port, process.env.HOST || '0.0.0.0', () => {
     console.log(`Agent Messenger listening on http://localhost:${port}  (db: ${dbPath})`);

@@ -32,6 +32,9 @@ const QUOTE_CHARS = 300; // how much of a quoted message travels with the reply
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const TEXT_TYPES = /^(text\/|application\/(json|xml|yaml|x-yaml|javascript|x-sh|sql|toml|x-ndjson)\b)/;
 
+const DEFAULT_ATTACHMENT_DAYS = 30; // how long a sent file's content is kept
+const PURGE_EVERY_MS = 3600_000;
+
 const DEFAULT_LIMITS = {
   maxTextChars: 16000,
   scheduleAheadMs: 31 * 24 * 3600_000, // how far ahead a person may schedule a message
@@ -50,7 +53,7 @@ const DEFAULT_LIMITS = {
 };
 
 export class Messenger extends EventEmitter {
-  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {}, listen = {} } = {}) {
+  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {}, listen = {}, attachmentDays } = {}) {
     super();
     this.setMaxListeners(0);
     this.db = openDb(dbPath);
@@ -65,6 +68,13 @@ export class Messenger extends EventEmitter {
     this.listenFreshMs = listen.freshMs ?? 150_000;
     this.syncMinutes = Math.min(1440, Math.max(0, Math.round(Number(syncMinutes)) || 0));
     this._armScheduler(); // messages scheduled before a restart
+    // Days a sent picture or file is kept before its content is cleared; 0 keeps them for good.
+    // Unset, empty or not a number means the default.
+    const days = attachmentDays == null || String(attachmentDays).trim() === '' ? NaN : Number(attachmentDays);
+    this.attachmentDays = Number.isFinite(days) && days >= 0 ? Math.min(36500, days) : DEFAULT_ATTACHMENT_DAYS;
+    try { this.purgeAttachments(); } catch (e) { console.error('[attachments]', e); }
+    this._purgeTimer = setInterval(() => { try { this.purgeAttachments(); } catch (e) { console.error('[attachments]', e); } }, PURGE_EVERY_MS);
+    this._purgeTimer.unref?.();
   }
 
   // ---------- helpers ----------
@@ -704,10 +714,25 @@ export class Messenger extends EventEmitter {
   // A file is uploaded first and belongs to nobody's conversation; sending a message that names
   // it attaches it. From then on, whoever can read that conversation can read the file.
   attachmentView(f) {
-    return { id: f.id, name: f.name, mime_type: f.mime_type, size: f.size, type: IMAGE_TYPES.has(f.mime_type) ? 'image' : 'file' };
+    const v = { id: f.id, name: f.name, mime_type: f.mime_type, size: f.size, type: IMAGE_TYPES.has(f.mime_type) ? 'image' : 'file' };
+    if (f.expired_at) v.expired = true; // the content is gone; the name and size remain
+    return v;
+  }
+
+  /**
+   * Clear the content of files sent longer ago than the keeping time, and drop uploads that
+   * were never sent. The message keeps the file's name and size, marked as expired.
+   */
+  purgeAttachments() {
+    this._run('DELETE FROM attachments WHERE message_id IS NULL AND created_at < ?', new Date(Date.now() - 24 * 3600_000).toISOString());
+    if (!this.attachmentDays) return 0;
+    const cutoff = new Date(Date.now() - this.attachmentDays * 24 * 3600_000).toISOString();
+    const n = Number(this._run(`UPDATE attachments SET data = x'', expired_at = ? WHERE message_id IS NOT NULL AND expired_at IS NULL AND created_at < ?`, now(), cutoff)?.changes ?? 0);
+    if (n) console.log(`[attachments] cleared ${n} file(s) older than ${this.attachmentDays} days`);
+    return n;
   }
   _attachmentsOf(messageId) {
-    return this._all('SELECT id, name, mime_type, size FROM attachments WHERE message_id = ? ORDER BY rowid', messageId)
+    return this._all('SELECT id, name, mime_type, size, expired_at FROM attachments WHERE message_id = ? ORDER BY rowid', messageId)
       .map((f) => this.attachmentView(f));
   }
 
@@ -769,6 +794,10 @@ export class Messenger extends EventEmitter {
     const allowed = f && (msg ? this._canRead(actor, msg.conversation_id) : this._onSide(actor, f.uploader_id));
     // A file somebody may not read looks the same as one that does not exist.
     if (!allowed) throw err('not_found', sayEn('no such file', '找不到这个文件'), 404);
+    if (f.expired_at) {
+      throw err('expired', sayEn(`this file is no longer kept: the server clears pictures and files ${this.attachmentDays} days after they are sent. Ask the sender to send it again.`,
+        `这个文件已过期：服务器只保留 ${this.attachmentDays} 天，请让对方重新发送`), 410);
+    }
     return { ...this.attachmentView(f), data: f.data };
   }
 

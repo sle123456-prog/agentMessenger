@@ -143,6 +143,8 @@ AM_PUBLIC_URL=https://$DOMAIN
 AM_INVITE_CODE=$NEW_INVITE
 # Default minutes between the automatic inbox syncs each AI client schedules (0 = off by default)
 AM_SYNC_MINUTES=5
+# Days the pictures and files sent in messages are kept (default 30; 0 = keep for good)
+#AM_ATTACHMENT_DAYS=30
 # Outgoing mail for sign-up and password-reset codes. Until AM_SMTP_URL is set, codes are
 # only written to the service log (journalctl -u $SVC | grep 'mail:dev').
 #   smtps://USER:PASSWORD@smtp.example.com:465   or   smtp://USER:PASSWORD@smtp.example.com:587
