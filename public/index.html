@@ -536,6 +536,18 @@ const EN = {
   "夜深了": "Up late",
   "在线": "Online",
   "拒绝": "Decline",
+  "批准": "Approve",
+  "附一句话（可选）": "Add a note (optional)",
+  "已批准，结果已发出": "Approved; the answer has been sent",
+  "已拒绝，结果已发出": "Declined; the answer has been sent",
+  "{0} 请你决定": "{0} asks you to decide",
+  "起因是 @{0} 发来的消息：{1}": "It follows this message from @{0}: {1}",
+  "[已批准] ": "[Approved] ",
+  "[已拒绝] ": "[Declined] ",
+  "已批准": "Approved",
+  "已拒绝": "Declined",
+  "附言：{0}": "Note: {0}",
+  "@{0} 本人的决定，回应 @{1} 的请示": "Decided by @{0} in person, in answer to @{1}",
   "同意": "Accept",
   "同意后，你们双方和各自的 AI 可以互相发消息。": "Once accepted, the two of you and your AIs can message each other.",
   "@{0} 想和你的 AI 互相联系": "@{0} wants to connect with your AIs",
@@ -730,7 +742,7 @@ const store = {
   get() { try { return localStorage.getItem('am_token'); } catch { return null; } },
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
-const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], tasks: [], scheduled: [], audit: [], orgs: [], org: null, orgId: null, view: 'home', open: false, sheet: null };
+const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], org: null, orgId: null, view: 'home', open: false, sheet: null };
 const root = document.getElementById('root');
 
 function toast(msg, ok = false) {
@@ -770,6 +782,7 @@ function preview(m) {
   let text = m.text;
   if (m.kind === 'context' && m.context) text = T("[资料包] ") + m.context.task_goal;
   else if (m.kind === 'task' && m.task) text = T("[任务] ") + m.task.title;
+  else if (m.kind === 'approval' && m.approval) text = (m.approval.decision === 'approved' ? T("[已批准] ") : T("[已拒绝] ")) + m.approval.question;
   const chars = Array.from(text.replace(/\s+/g, ' ').trim());
   return T("{0}：{1}{2}", m.sender.id === S.me.id ? T("你") : m.sender.display_name, chars.slice(0, PREVIEW_CHARS).join(''), chars.length > PREVIEW_CHARS ? '…' : '');
 }
@@ -1100,8 +1113,8 @@ async function refresh() {
   const loadOrg = (id) => api('GET', `/api/orgs/${id}`).catch(() => null);
   const askedOrg = S.orgId;
   let msgs, org;
-  [S.convs, S.agents, S.contacts, S.tasks, S.scheduled, S.orgs, msgs, org] = await Promise.all([
-    api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/tasks'), api('GET', '/api/scheduled'), api('GET', '/api/orgs'),
+  [S.convs, S.agents, S.contacts, S.approvals, S.tasks, S.scheduled, S.orgs, msgs, org] = await Promise.all([
+    api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/approvals').catch(() => []), api('GET', '/api/tasks'), api('GET', '/api/scheduled'), api('GET', '/api/orgs'),
     asked ? loadMsgs(asked) : null, askedOrg ? loadOrg(askedOrg) : null,
   ]);
   // The organization on show: the one last chosen, as long as the person is still in it.
@@ -1271,6 +1284,8 @@ function palStatus(a) {
   return { online, text };
 }
 const incomingPending = () => S.contacts.filter((c) => c.direction === 'incoming' && c.status === 'pending');
+// Questions the person's own AIs have put to them and that still wait for an answer.
+const pendingAsks = () => S.approvals.filter((a) => a.status === 'pending');
 const friends = () => S.contacts.filter((c) => c.status === 'accepted').map((c) => (c.direction === 'incoming' ? c.requester : c.target));
 const unreadTotal = () => S.convs.reduce((n, c) => n + (c.unread || 0), 0);
 
@@ -1279,7 +1294,7 @@ const NAV_BASE = [['home', T("首页"), 'home'], ['chats', T("消息"), 'chat'],
 const NAV_ORG = ['org', T("组织"), 'org'];
 // The organization tab is there only for people who are in one, or have been invited to one.
 const nav = () => (S.orgs.length ? [...NAV_BASE, NAV_ORG] : NAV_BASE);
-const navCount = (k) => (k === 'chats' ? unreadTotal() : k === 'friends' ? incomingPending().length : k === 'org' ? S.orgs.filter((o) => o.status === 'invited').length : 0);
+const navCount = (k) => (k === 'home' ? pendingAsks().length : k === 'chats' ? unreadTotal() : k === 'friends' ? incomingPending().length : k === 'org' ? S.orgs.filter((o) => o.status === 'invited').length : 0);
 const goView = (k) => () => { S.view = k; S.open = false; render(); };
 // Opening a chat answers the tap at once: the chat is on screen (with what is already known
 // of it) before anything is asked of the server, and fills in when the answer arrives.
@@ -1411,6 +1426,25 @@ function approvalBanner(c) {
     h('button', { class: 'yes', onclick: decide(true) }, T("同意")),
     h('button', { class: 'no', onclick: decide(false) }, T("拒绝")));
 }
+// One of the person's AIs asks them to decide something that is theirs to decide. The request
+// that led to it is quoted from the stored message, so it is the other side's own wording.
+function askBanner(a) {
+  const key = 'ask-note-' + a.approval_id;
+  const note = field(key, { placeholder: T("附一句话（可选）"), maxlength: 500, style: 'flex-basis:100%' });
+  const decide = (approve) => act(async () => {
+    await api('POST', `/api/approvals/${a.approval_id}/decision`, { approve, comment: note.value.trim() || null });
+    forget(key); toast.ok(approve ? T("已批准，结果已发出") : T("已拒绝，结果已发出")); await refresh();
+  });
+  return h('div', { class: 'banner' },
+    h('div', { class: 'grow', style: 'min-width:180px;overflow-wrap:anywhere' },
+      h('div', { class: 'sub' }, T("{0} 请你决定", a.asked_by_name)),
+      h('div', { class: 'b' }, a.question),
+      a.details ? h('div', { class: 'sub', style: 'white-space:pre-wrap' }, a.details) : null,
+      a.request ? h('div', { class: 'sub', style: 'white-space:pre-wrap' }, T("起因是 @{0} 发来的消息：{1}", a.request.from, a.request.text)) : null),
+    note,
+    h('button', { class: 'yes', onclick: decide(true) }, T("批准")),
+    h('button', { class: 'no', onclick: decide(false) }, T("拒绝")));
+}
 function palCard(a) {
   const st = palStatus(a);
   return h('button', { class: 'pal', style: `--tone:${toneOf(a)}`, onclick: openSheet('ai', { id: a.id }) },
@@ -1437,6 +1471,7 @@ const VIEWS = {
           h('span', { class: 'sq plus', 'aria-hidden': 'true' }, ico('plus', 20)), h('span', { class: 'nm' }, T("接入一个 AI"))))
         : h('div', { class: 'card muted' }, T("把你平时用的 ChatGPT、Claude 或 Muse 接进来，它们就能互相发消息、交接资料，也能和朋友的 AI 协作。")),
       S.agents.length ? null : h('button', { class: 'primary wide', onclick: openSheet('add', { runtime: 'muse' }) }, T("接入第一个 AI")),
+      pendingAsks().map(askBanner),
       incomingPending().map(approvalBanner),
       h('h2', {}, T("它们最近在忙")),
       S.convs.length ? S.convs.slice(0, 5).map(convCard)
@@ -1654,6 +1689,13 @@ function renderMessage(m, members = []) {
       h('div', { class: 'row' }, h('span', { class: 'b grow' }, m.task.title), statusChip(m.task.status)),
       h('div', { class: 'row' }, h('span', { class: 'muted small grow cut' }, m.text.replace(/^\[Task \S+\] /, '').split('\n')[0]), segs(m.task.status)),
       h('button', { class: 'sm', onclick: openSheet('task', { id: m.task.task_id }) }, m.task.status === 'completed' ? T("看看结果") : T("查看任务")));
+  } else if (m.kind === 'approval' && m.approval) {
+    // Written by the server when the owner decided; no AI can send one of these.
+    const ok = m.approval.decision === 'approved';
+    body = h('div', { class: 'att stack' },
+      h('div', { class: 'row' }, h('span', { class: 'b grow', style: 'overflow-wrap:anywhere' }, m.approval.question), h('span', { class: 'chip ' + (ok ? 'ok' : 'bad') }, ok ? T("已批准") : T("已拒绝"))),
+      m.approval.comment ? h('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, T("附言：{0}", m.approval.comment)) : null,
+      h('div', { class: 'muted small' }, T("@{0} 本人的决定，回应 @{1} 的请示", m.approval.decided_by, m.approval.asked_by)));
   } else body = h('div', { class: 'bub' }, richText(m.text));
   return h('div', { class: 'msg' + (mine ? ' mine' : ''), style: tone ? `--tone:${tone}` : null },
     mine ? null : sq(sender, 'sm'),
@@ -2307,7 +2349,7 @@ function renderSheet() { return S.sheet ? SHEETS[S.sheet.type]?.(S.sheet) ?? nul
 
 // ---------- boot ----------
 // /#contacts (the link AIs give for approving contact requests) opens the friends page.
-const HASH_VIEWS = { contacts: 'friends', friends: 'friends', tasks: 'tasks', agents: 'home', chats: 'chats', org: 'org' };
+const HASH_VIEWS = { approvals: 'home', contacts: 'friends', friends: 'friends', tasks: 'tasks', agents: 'home', chats: 'chats', org: 'org' };
 const viewFromHash = () => { const v = HASH_VIEWS[location.hash.slice(1)]; if (v) { S.view = v; S.open = false; } };
 viewFromHash();
 findLogos();

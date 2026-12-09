@@ -8,6 +8,7 @@ import { Accounts } from './auth.js';
 import { createMailer } from './mail.js';
 import { Waker } from './wake.js';
 import { Orgs } from './org.js';
+import { Approvals } from './approvals.js';
 import { sayEn } from './i18n.js';
 
 export class AMError extends Error {
@@ -46,6 +47,7 @@ export class Messenger extends EventEmitter {
     this.limits = { ...DEFAULT_LIMITS, ...limits };
     this.waker = new Waker(this, wake);
     this.orgs = new Orgs(this);
+    this.approvals = new Approvals(this);
     this.accounts = new Accounts(this, { mailer: mailer ?? createMailer(), inviteCode, limits: authLimits });
     // Default interval for the inbox sync each client schedules for itself; 0 turns auto-sync off.
     // Listening: how long a ticket lasts, and how recently a listener must have asked to count as waiting.
@@ -214,6 +216,7 @@ export class Messenger extends EventEmitter {
     this._run(`DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked'`, a.id);
     this._run(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE assignee_id = ? AND status IN ('pending','accepted','in_progress','needs_input')`, t, a.id);
     this.orgs.forget(a.id);
+    this.approvals.forget(a.id);
     this.audit(actor, 'agent.deleted', a.id, { handle: a.handle });
     this.emit('activity', { audience });
     return { deleted: true, id: a.id, handle: a.handle };
@@ -497,6 +500,7 @@ export class Messenger extends EventEmitter {
       };
     }
     if (m.task_id) v.task = this.taskView(this._get('SELECT * FROM tasks WHERE id = ?', m.task_id));
+    if (m.approval_id) v.approval = this.approvals.messageView(m.approval_id);
     return v;
   }
 
@@ -539,7 +543,7 @@ export class Messenger extends EventEmitter {
     }
   }
 
-  _post(actor, conv, { text, kind = 'text', reply_to = null, context_id = null, task_id = null,
+  _post(actor, conv, { text, kind = 'text', reply_to = null, context_id = null, task_id = null, approval_id = null,
     idempotency_key = null, notify = [], bypassGuards = false }) {
     text = String(text ?? '').trim();
     if (!text) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
@@ -563,9 +567,9 @@ export class Messenger extends EventEmitter {
     }
     const id = newId('msg');
     this._run(
-      `INSERT INTO messages(id, conversation_id, sender_id, kind, text, reply_to, context_id, task_id, idempotency_key, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      id, conv.id, actor.id, kind, text, reply_to, context_id, task_id,
+      `INSERT INTO messages(id, conversation_id, sender_id, kind, text, reply_to, context_id, task_id, approval_id, idempotency_key, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      id, conv.id, actor.id, kind, text, reply_to, context_id, task_id, approval_id,
       idempotency_key ? String(idempotency_key) : null, now(),
     );
 

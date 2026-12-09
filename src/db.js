@@ -61,6 +61,12 @@ CREATE INDEX IF NOT EXISTS org_members_who ON org_members(principal_id, status);
 CREATE TABLE IF NOT EXISTS org_invites(
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE, node_id TEXT, created_by TEXT NOT NULL,
   created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, uses INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS approvals(
+  id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, owner_id TEXT NOT NULL, request_message_id TEXT, conversation_id TEXT,
+  question TEXT NOT NULL, details TEXT, status TEXT NOT NULL DEFAULT 'pending', comment TEXT, message_id TEXT,
+  created_at TEXT NOT NULL, decided_at TEXT, expires_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS approvals_owner ON approvals(owner_id, status);
+CREATE INDEX IF NOT EXISTS approvals_agent ON approvals(agent_id, status);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
@@ -90,6 +96,9 @@ export function openDb(path = ':memory:') {
   // When the recipient first fetched the message with get_inbox; acked_at is when they confirmed it.
   const dcols = new Set(db.prepare('PRAGMA table_info(deliveries)').all().map((c) => c.name));
   if (!dcols.has('delivered_at')) db.exec('ALTER TABLE deliveries ADD COLUMN delivered_at TEXT');
+  // The owner's answer to one of their agent's questions, on the message that carries it.
+  const mcols = new Set(db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name));
+  if (!mcols.has('approval_id')) db.exec('ALTER TABLE messages ADD COLUMN approval_id TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
 }
