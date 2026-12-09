@@ -87,6 +87,9 @@ export function openDb(path = ':memory:') {
   // Group chats that belong to an organization (all hands, or one department).
   const ccols = new Set(db.prepare('PRAGMA table_info(conversations)').all().map((c) => c.name));
   for (const name of ['org_id', 'node_id']) if (!ccols.has(name)) db.exec(`ALTER TABLE conversations ADD COLUMN ${name} TEXT`);
+  // When the recipient first fetched the message with get_inbox; acked_at is when they confirmed it.
+  const dcols = new Set(db.prepare('PRAGMA table_info(deliveries)').all().map((c) => c.name));
+  if (!dcols.has('delivered_at')) db.exec('ALTER TABLE deliveries ADD COLUMN delivered_at TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
 }

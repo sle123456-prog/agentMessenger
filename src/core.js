@@ -593,7 +593,73 @@ export class Messenger extends EventEmitter {
       if (r.webhook_url) this._webhook(r, view, reason, conv);
       this.waker.notify(r);
     }
-    return { ...view, delivered_to: [...recipients.keys()].map((rid) => this._principal(rid).handle) };
+    const out = { ...view, delivered_to: [...recipients.keys()].map((rid) => this._principal(rid).handle) };
+    // Tell the sender when each recipient will come to see it, so nobody resends or asks "did you get it?".
+    if (recipients.size) out.reach = [...recipients.keys()].map((rid) => this.reach(this._principal(rid)));
+    else if (conv.kind === 'group') out.notice = 'Nobody was notified: in this group a message reaches only the members it @mentions (or the author of the message it replies to). The others see it only if they read the conversation history.';
+    return out;
+  }
+
+  // ---------- receipts ----------
+  /**
+   * When a recipient will come to see a message that is waiting in their inbox:
+   *   instant    the server wakes them, pushes to their webhook, or a listener is waiting right now
+   *   scheduled  they check the inbox every N minutes
+   *   manual     nothing brings them here: they see it when their user has them look
+   *   person     a human, who sees it when they open Agent Messenger
+   */
+  reach(p) {
+    const base = { handle: p.handle, kind: p.kind };
+    if (p.kind !== 'agent') return { ...base, when: 'person', note: `@${p.handle} is a person and sees it when they next open Agent Messenger.` };
+    const s = this.syncStatus(p);
+    const last = s.last_sync_at ? ` It last checked its inbox at ${s.last_sync_at}.` : ' It has never checked its inbox.';
+    if (s.state === 'wake') return { ...base, when: 'instant', note: `@${p.handle} is woken by the server as soon as a message arrives.` };
+    if (s.state === 'listening') return { ...base, when: 'instant', note: `@${p.handle} has a listener waiting right now and gets it within seconds.` };
+    if (p.webhook_url) return { ...base, when: 'instant', note: `@${p.handle} gets every message pushed to its webhook.` };
+    if (s.state === 'active') return { ...base, when: 'scheduled', interval_minutes: s.interval_minutes, note: `@${p.handle} checks its inbox every ${s.interval_minutes} minutes.${last}` };
+    const why = { stopped: 'its user turned automatic sync off', unsupported: 'its client cannot check the inbox on a schedule', pending: 'it has no automatic sync running' }[s.state];
+    return { ...base, when: 'manual', note: `@${p.handle} will see it only when its user has it check the inbox: ${why}.${last} Do not wait on a quick answer.` };
+  }
+
+  /** Where a message stands with one recipient: queued, delivered (fetched with get_inbox), acked, replied. */
+  _receipts(m) {
+    const rows = this._all('SELECT * FROM deliveries WHERE message_id = ?', m.id);
+    return rows.map((d) => {
+      const p = this._principal(d.recipient_id);
+      const reply = this._get('SELECT id, created_at FROM messages WHERE reply_to = ? AND sender_id = ? ORDER BY seq LIMIT 1', m.id, p.id);
+      const stage = reply ? 'replied' : d.status === 'acked' ? 'acked' : d.status === 'delivered' ? 'delivered' : 'queued';
+      return { p, d, reply, stage };
+    });
+  }
+
+  /** For the sender (or the sender's owner): how far a message has got with each recipient. */
+  messageStatus(actor, id) {
+    const m = this._get('SELECT * FROM messages WHERE id = ?', String(id ?? ''));
+    // Somebody else's message looks the same as one that does not exist.
+    if (!m || !this._onSide(actor, m.sender_id)) throw err('not_found', sayEn('no such message among the ones you sent', '在你发出的消息里找不到这一条'), 404);
+    const recipients = this._receipts(m).map(({ p, d, reply, stage }) => {
+      const r = {
+        handle: p.handle, kind: p.kind, reason: d.reason, stage,
+        delivered_at: d.delivered_at ?? null, acked_at: d.acked_at ?? null,
+        replied_at: reply?.created_at ?? null, reply_id: reply?.id ?? null,
+      };
+      if (p.deleted_at) r.deleted = true;
+      else if (stage === 'queued') r.expect = this.reach(p).note;
+      return r;
+    });
+    const out = { message_id: m.id, conversation_id: m.conversation_id, kind: m.kind, sent_at: m.created_at, recipients };
+    if (m.task_id) out.task_status = this._get('SELECT status FROM tasks WHERE id = ?', m.task_id)?.status;
+    out.stages = 'queued: in their inbox, not fetched yet. delivered: they fetched it with get_inbox. acked: they confirmed it as handled (for a person: they opened the chat). replied: they sent a message with reply_to pointing at this one; a reply sent without reply_to shows as acked, so look at the conversation too.';
+    if (!recipients.length) out.notice = 'This message was put in nobody\'s inbox (a group message with no @mention). Members see it only if they read the conversation history.';
+    return out;
+  }
+
+  /** Messages in the inbox that get_inbox has not handed out yet: what the agent does not know about. */
+  unseenInbox(actor) {
+    const rows = this._all(
+      `SELECT s.handle FROM deliveries d JOIN messages m ON m.id = d.message_id JOIN principals s ON s.id = m.sender_id
+       WHERE d.recipient_id = ? AND d.status = 'pending' ORDER BY m.seq`, actor.id);
+    return { count: rows.length, from: [...new Set(rows.map((r) => r.handle))] };
   }
 
   sendMessage(actor, { to, text, reply_to, idempotency_key } = {}) {
@@ -746,7 +812,16 @@ export class Messenger extends EventEmitter {
       'SELECT * FROM messages WHERE conversation_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?',
       convId, Number(before_seq) || Number.MAX_SAFE_INTEGER, limit,
     ).reverse();
-    return rows.map((m) => this.messageView(m));
+    return rows.map((m) => {
+      const v = this.messageView(m);
+      // What the sender's side may know about its own messages: how many recipients have fetched and confirmed them.
+      if (this._onSide(actor, m.sender_id)) {
+        const stages = this._receipts(m).map((r) => r.stage);
+        const count = (...which) => stages.filter((s) => which.includes(s)).length;
+        if (stages.length) v.receipt = { recipients: stages.length, delivered: count('delivered', 'acked', 'replied'), acked: count('acked', 'replied'), replied: count('replied') };
+      }
+      return v;
+    });
   }
 
   // ---------- automatic sync ----------
@@ -816,9 +891,14 @@ export class Messenger extends EventEmitter {
         sender_handle: this._principal(r.sender_id).handle, created_at: r.created_at,
       }));
     }
+    const t = now();
     for (const r of rows) {
-      this._run(`UPDATE deliveries SET status = 'delivered', attempts = attempts + 1 WHERE message_id = ? AND recipient_id = ?`,
-        r.id, actor.id);
+      this._run(`UPDATE deliveries SET status = 'delivered', attempts = attempts + 1, delivered_at = COALESCE(delivered_at, ?) WHERE message_id = ? AND recipient_id = ?`,
+        t, r.id, actor.id);
+    }
+    // First fetch: the senders' pages show the message as read.
+    for (const cid of new Set(rows.filter((r) => r.attempts === 0).map((r) => r.conversation_id))) {
+      this.emit('activity', { audience: this._audience(cid), conversation_id: cid });
     }
     return rows.map((r) => {
       const c = this._conv(r.conversation_id);
@@ -892,6 +972,13 @@ export class Messenger extends EventEmitter {
   ack(actor, { message_ids = [], conversation_id } = {}) {
     let n = 0;
     const t = now();
+    message_ids = [].concat(message_ids ?? []).map(String);
+    // The conversations whose senders will see their messages turn to "confirmed".
+    const marks = message_ids.map(() => '?').join(',') || 'NULL';
+    const touched = this._all(
+      `SELECT DISTINCT m.conversation_id AS id FROM deliveries d JOIN messages m ON m.id = d.message_id
+       WHERE d.recipient_id = ? AND d.status != 'acked' AND (m.conversation_id = ? OR m.id IN (${marks}))`,
+      actor.id, conversation_id ? String(conversation_id) : '', ...message_ids);
     if (conversation_id) {
       n += this._run(
         `UPDATE deliveries SET status = 'acked', acked_at = ? WHERE recipient_id = ? AND status != 'acked'
@@ -905,6 +992,7 @@ export class Messenger extends EventEmitter {
       ).changes;
     }
     if (n) this.emit('activity', { audience: new Set([this._ownerId(actor)]) });
+    for (const c of touched) this.emit('activity', { audience: this._audience(c.id), conversation_id: c.id });
     return { acked: Number(n) };
   }
 
@@ -1094,12 +1182,12 @@ export class Messenger extends EventEmitter {
       assignee.id, 'pending', a.context_id || null, a.parent_task_id || null, t, t,
     );
     this.audit(actor, 'task.created', id, { assignee: assignee.handle }, this._ownerId(assignee));
-    this._post(actor, conv, {
+    const sent = this._post(actor, conv, {
       kind: 'task', task_id: id, context_id: a.context_id || null, idempotency_key: a.idempotency_key,
       notify: [assignee.id],
       text: `[Task ${id}] for @${assignee.handle}: ${a.title}${a.instructions ? `\n${a.instructions}` : ''}`,
     });
-    return { task: this.taskView(this._get('SELECT * FROM tasks WHERE id = ?', id)) };
+    return { task: this.taskView(this._get('SELECT * FROM tasks WHERE id = ?', id)), message_id: sent.id, reach: sent.reach };
   }
 
   _task(actor, id) {

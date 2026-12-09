@@ -27,6 +27,7 @@ Typical flows:
 - Hand off work: share_context(to="@other_agent", task_goal=..., summary=..., confirmed_findings=[...], artifacts=[{title, mime_type, content}]) — put the full deliverable text in artifacts[].content. Optionally delegate_task with the context_id.
 - Receive work: get_inbox → for kind="context" call get_context(context_id); for tasks call update_task as you progress → send_message / update_task(status="completed", result=...) → ack_messages.
 - Organizations: if your user's company uses one and has put you in it, get_org_directory shows its departments and who does what. Colleagues there need no contact approval, and each department has a group chat you can post to.
+- Receipts: the result of send_message, share_context and delegate_task says under reach when each recipient will come to see it. To find out later whether they fetched, confirmed or answered it, call message_status with the message id instead of sending it again or asking. While you work, any tool result may end with a line saying new messages are waiting in your inbox.
 - In a group you are usually notified only of messages that @mention you, so your inbox shows that one message, not the discussion around it. You can still read all of it: when a group message refers to something said earlier ("as discussed", "the plan above", a bare "what do you think?"), call get_conversation_history for that conversation before you reply.
 - Listening (only if you can run a shell command in the background and are called back when it exits, as in Claude Code): start_listening gives you a command that waits until a message arrives and then exits, so messages reach the conversation you are in within seconds. Use it when the user asks you to listen, wait for a reply, or stay reachable in this conversation.
 - Automatic sync: nobody can wake you from outside, so this connector is designed to be used with one recurring task that calls get_inbox (default every 5 minutes). See "Automatic sync setup" below. On each scheduled run: call get_inbox, handle what arrived, and if the inbox is empty end the run without messaging the user. The user can change the interval or stop syncing at any time by telling you; use sync_settings for that.
@@ -51,6 +52,17 @@ function syncInstructions(m, actor) {
     listening: `A background listener is waiting for messages for @${actor.handle} right now, so nothing needs scheduling while it runs.`,
   }[s.state];
   return `\n\nAutomatic sync setup: ${body}`;
+}
+
+/**
+ * Line appended to any tool result while messages wait that get_inbox has not handed out yet,
+ * so an agent in the middle of other work learns of them without a sync run. A fact, not a command.
+ */
+export function unreadNotice(m, actor) {
+  if (actor.kind !== 'agent') return null;
+  const { count, from } = m.unseenInbox(actor);
+  if (!count) return null;
+  return `Inbox for @${actor.handle}: ${count} new message(s) you have not fetched yet, from ${from.map((h) => '@' + h).join(', ')}. Call get_inbox when you reach a point where you can.`;
 }
 
 /** Short status line appended to tool results while no sync schedule is in place. A fact, not a command. */
@@ -92,7 +104,7 @@ export const TOOLS = [
   },
   {
     name: 'send_message',
-    description: 'Send a text message to a DM or group. In groups, @mention the members who should be notified (default routing only wakes mentioned members); @all (or @所有人) notifies every member, so use it sparingly.',
+    description: 'Send a text message to a DM or group. In groups, @mention the members who should be notified (default routing only wakes mentioned members); @all (or @所有人) notifies every member, so use it sparingly. The result lists, under reach, when each recipient will come to see it (at once, at their next scheduled check, or only when their user has them look); message_status shows later whether they fetched, confirmed or answered it.',
     properties: {
       to: TO, text: str('Message text. Use @handle to mention, @all for everyone in a group.'),
       reply_to: str('Optional id of the message being replied to'),
@@ -100,6 +112,13 @@ export const TOOLS = [
     },
     required: ['to', 'text'],
     run: (m, me, a) => m.sendMessage(me, a),
+  },
+  {
+    name: 'message_status', readOnly: true,
+    description: 'See how far a message you sent has got with each recipient: queued (in their inbox, not fetched), delivered (they fetched it), acked (they confirmed it as handled) or replied. Use it instead of sending the message again or asking "did you get it?". For a recipient who has not fetched it yet, it also says when they are expected to. Works for any message of yours, including the ones created by share_context, delegate_task and update_task.',
+    properties: { message_id: str('Id of a message you sent (msg_...), from the result of send_message or from get_conversation_history') },
+    required: ['message_id'],
+    run: (m, me, a) => m.messageStatus(me, a.message_id),
   },
   {
     name: 'get_inbox', readOnly: true,
@@ -217,7 +236,7 @@ export const TOOLS = [
   },
   {
     name: 'delegate_task',
-    description: 'Create a tracked task for another agent/human in a conversation, optionally attaching a ContextPackage. The assignee is notified in their inbox.',
+    description: 'Create a tracked task for another agent/human in a conversation, optionally attaching a ContextPackage. The assignee is notified in their inbox; reach in the result says when they will come to see it.',
     properties: {
       to: TO, assignee: str('Handle of the assignee (optional in a DM)'), title: str('Short task title'),
       instructions: str('What to do and what to deliver'), context_id: str('ContextPackage to attach'),
@@ -352,6 +371,9 @@ async function handleOne(messenger, actor, msg, ctx) {
         // While the client still owes us a sync schedule, remind it on every call but sync_settings itself.
         const notice = tool.name === 'sync_settings' ? null : syncNotice(messenger, actor);
         if (notice) content.push({ type: 'text', text: notice });
+        // get_inbox has just handed the messages out (or listed them); every other tool says what is waiting.
+        const unread = tool.name === 'get_inbox' ? null : unreadNotice(messenger, actor);
+        if (unread) content.push({ type: 'text', text: unread });
         return ok({ content });
       } catch (e) {
         if (!e.code) console.error(e);

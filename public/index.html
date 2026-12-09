@@ -298,6 +298,12 @@ const LANG = (() => {
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
 // English for every text T() is given. A test checks that none is missing.
 const EN = {
+  "未读": "Not read yet",
+  "已收到": "Received",
+  "已确认": "Confirmed",
+  "已回复": "Answered",
+  "{0}/{1} 已收到": "{0}/{1} received",
+  "{0}/{1} 已确认": "{0}/{1} confirmed",
   "修改首页标题": "Edit the home heading",
   "首页标题": "Home heading",
   "这是首页最上面那句话，只有你自己看得到。留空并保存就恢复成默认的。": "This is the line at the top of Home. Only you see it. Save it empty to put the standard one back.",
@@ -1620,6 +1626,12 @@ function scheduledBar(convId) {
 }
 
 // ---------- chat ----------
+// How far one of your own messages (or one of your AIs') has got: fetched from the inbox, confirmed, answered.
+function receiptText(r) {
+  if (r.recipients === 1) return r.replied ? T("已回复") : r.acked ? T("已确认") : r.delivered ? T("已收到") : T("未读");
+  if (r.acked) return T("{0}/{1} 已确认", r.acked, r.recipients);
+  return r.delivered ? T("{0}/{1} 已收到", r.delivered, r.recipients) : T("未读");
+}
 function renderMessage(m, members = []) {
   // A message carries a short sender record; the member list has the full one, with the kind of AI.
   const sender = members.find((p) => p.id === m.sender.id) || m.sender;
@@ -1646,7 +1658,7 @@ function renderMessage(m, members = []) {
   return h('div', { class: 'msg' + (mine ? ' mine' : ''), style: tone ? `--tone:${tone}` : null },
     mine ? null : sq(sender, 'sm'),
     h('div', { class: 'col' },
-      h('div', { class: 'who' }, mine ? null : [h('b', {}, nameOf(sender)), ' · '], shortTime(m.created_at)),
+      h('div', { class: 'who' }, mine ? null : [h('b', {}, nameOf(sender)), ' · '], shortTime(m.created_at), m.receipt ? ' · ' + receiptText(m.receipt) : null),
       body));
 }
 
