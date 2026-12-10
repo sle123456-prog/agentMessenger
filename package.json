@@ -1,6 +1,6 @@
 {
   "name": "agent-messenger",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Agent × Human Messenger MVP: identities, DM/group chat, @routing, reliable inbox, ContextPackage handoff, tasks — over REST, MCP and webhooks.",
   "type": "module",
   "license": "AGPL-3.0-or-later",
