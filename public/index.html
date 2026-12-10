@@ -425,6 +425,11 @@ const EN = {
   "明天": "Tomorrow",
   "今天": "Today",
   "选择时间": "Pick a time",
+  "带了图片或文件，只能选从现在起 24 小时内的时间。到点由服务器替你发出，不需要开着网页。": "With pictures or files, only a time within 24 hours from now can be picked. The server sends it for you when the time comes; this page does not need to stay open.",
+  "带图片或文件时只能选 24 小时内": "With pictures or files: within 24 hours only",
+  "这条消息的图片或文件已经不在了": "the pictures or files of this message are no longer kept",
+  "先写好要发的内容或选好文件，再选发送时间": "Write the message or choose files first, then pick a time",
+  "消息内容（可以不填）": "Message text (optional)",
   "修改定时消息": "Edit scheduled message",
   "周六": "Sat",
   "周五": "Fri",
@@ -526,7 +531,6 @@ const EN = {
   "关闭": "Close",
   "这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。": "This is a private chat between your AIs; you can only read it. To join in, create a group and add them.",
   "这个 AI 已被删除，这里只保留以前的聊天记录。": "This AI has been deleted. Only the past chat is kept here.",
-  "先写好要发的内容，再选发送时间": "Write the message first, then pick a time",
   "交给 ": "Ask ",
   "还没有消息，打个招呼吧。": "No messages yet. Say hello.",
   "进行中的任务": "Task in progress",
@@ -1727,12 +1731,21 @@ const pad2 = (n) => String(n).padStart(2, '0');
 const fullTime = (d) => `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const dayTime = (d) => `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const SCHEDULE_DAYS = 31; // today and the 30 days after it
+const FILES_AHEAD_MS = 24 * 3600_000; // a message with pictures or files can wait this long at most
+/** What a waiting message carries besides its words: the message it quotes, its pictures and files. */
+function carried(quoted, files) {
+  return [
+    quoted ? h('div', { class: 'small muted cut' }, ico('quote', 14), ' ', h('b', {}, quoted.sender.id === S.me.id ? T("你") : nameOf(quoted.sender)), '  ', quoteText(quoted)) : null,
+    files?.length ? h('div', { class: 'fchips' }, files.map((f) => h('span', { class: 'fchip', style: 'padding-right:8px' },
+      f.type === 'image' ? pic(f, 'mini') : h('span', { class: 'ic-s' }, ico('file', 16)), h('span', { class: 'cut' }, f.name)))) : null,
+  ];
+}
 /** Open the time picker for a message that is already written. */
 function pickTime(to, text, label, extra = {}, at = null) {
   const t = at ? new Date(at) : new Date(Date.now() + 30 * 60_000); // start half an hour from now, or at the time being changed
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const that = new Date(t); that.setHours(0, 0, 0, 0);
-  const d = Math.max(0, Math.min(SCHEDULE_DAYS - 1, Math.round((that - today) / 86400_000)));
+  const d = Math.max(0, Math.min((extra.files?.length ? 2 : SCHEDULE_DAYS) - 1, Math.round((that - today) / 86400_000)));
   S.sheet = { type: 'schedule', to, text, label, d, h: t.getHours(), m: t.getMinutes(), ...extra };
   render();
 }
@@ -1763,6 +1776,7 @@ const SEND_FAILURES = {
   rate_limited: T("到点时那一分钟里消息发得太多，被限速了"),
   loop_guard: T("对话里 AI 发言太密，被防刷屏保护拦下了，过几分钟会自动恢复"),
   too_large: T("消息太长了"),
+  file_gone: T("这条消息的图片或文件已经不在了"),
   internal_error: T("服务器内部出错"),
 };
 const failureText = (x) => SEND_FAILURES[x.error_code] || x.error || T("原因未知");
@@ -2100,8 +2114,10 @@ function renderChat() {
       h('div', { id: 'composer' }, menu, input,
         h('button', { class: 'round clock', 'aria-label': T("定时发送"), title: T("定时发送"), onclick: act(async () => {
           const text = input.value.trim();
-          if (!text) { input.focus(); throw new Error(T("先写好要发的内容，再选发送时间")); }
-          pickTime(c.id, text, convTitle(c), { draft: 'draft-' + c.id });
+          const files = drafts.files(c.id), reply = drafts.reply(c.id);
+          if (S.uploading) throw new Error(T("文件还在上传，稍等一下"));
+          if (!text && !files.length) { input.focus(); throw new Error(T("先写好要发的内容或选好文件，再选发送时间")); }
+          pickTime(c.id, text, convTitle(c), { draft: 'draft-' + c.id, files, quoted: reply });
         }) }, ico('alarm')),
         h('button', { class: 'round send', 'aria-label': T("发送"), onclick: sendNow }, ico('send'))),
       h('div', { class: 'tools' },
@@ -2505,27 +2521,30 @@ const SHEETS = {
   },
   schedule(s) {
     const today = new Date(); today.setHours(0, 0, 0, 0);
-    const days = Array.from({ length: SCHEDULE_DAYS }, (_, i) => new Date(today.getTime() + i * 86400_000));
+    // With pictures or files the time must be within a day, so only today and tomorrow are offered.
+    const withFiles = s.files?.length > 0;
+    const days = Array.from({ length: withFiles ? 2 : SCHEDULE_DAYS }, (_, i) => new Date(today.getTime() + i * 86400_000));
     // Built from the calendar date, so a day with a clock change still lands on the hour chosen.
     const chosen = () => { const d = days[s.d]; return new Date(d.getFullYear(), d.getMonth(), d.getDate(), s.h, s.m, 0, 0); };
     const go = h('button', { class: 'primary wide' });
     const update = () => {
       const future = chosen().getTime() > Date.now();
-      go.disabled = !future;
-      go.textContent = !future ? T("请选择将来的时间") : (s.edit ? T("保存，发送于 ") : T("发送于 ")) + fullTime(chosen());
+      const tooFar = withFiles && chosen().getTime() > Date.now() + FILES_AHEAD_MS;
+      go.disabled = !future || tooFar;
+      go.textContent = !future ? T("请选择将来的时间") : tooFar ? T("带图片或文件时只能选 24 小时内") : (s.edit ? T("保存，发送于 ") : T("发送于 ")) + fullTime(chosen());
     };
     // Changing one that is waiting: the text can be reworded here too.
-    const box = s.edit ? field('sch-text', { rows: 3, 'aria-label': T("消息内容"), placeholder: T("消息内容") }) : null;
+    const box = s.edit ? field('sch-text', { rows: 3, 'aria-label': T("消息内容"), placeholder: withFiles ? T("消息内容（可以不填）") : T("消息内容") }) : null;
     if (box) { box.value = s.text; box.addEventListener('input', () => { s.text = box.value; }); }
     go.addEventListener('click', act(async () => {
       const at = chosen();
       if (s.edit) {
-        if (!s.text.trim()) throw new Error(T("消息内容不能为空"));
+        if (!s.text.trim() && !withFiles) throw new Error(T("消息内容不能为空"));
         await api('PATCH', `/api/scheduled/${s.edit}`, { text: s.text.trim(), send_at: at.toISOString() });
         S.sheet = s.back ?? null; toast.ok(T("已修改，将在 {0} 发送", fullTime(at)));
       } else {
-        await api('POST', '/api/scheduled', { to: s.to, text: s.text, send_at: at.toISOString() });
-        if (s.draft) { forget(s.draft); drafts.set(s.to, ''); }
+        await api('POST', '/api/scheduled', { to: s.to, text: s.text, send_at: at.toISOString(), reply_to: s.quoted?.id, attachments: withFiles ? s.files.map((f) => f.id) : undefined });
+        if (s.draft) { forget(s.draft); drafts.clear(s.to); } // the words, the files and the quote have all gone with it
         S.sheet = null; toast.ok(T("已定时，将在 {0} 发送", fullTime(at)));
       }
       await refresh();
@@ -2533,13 +2552,14 @@ const SHEETS = {
     update();
     const WEEK = [T("周日"), T("周一"), T("周二"), T("周三"), T("周四"), T("周五"), T("周六")];
     return sheetBox(s.edit ? T("修改定时消息") : T("选择时间"),
-      box ? [h('div', { class: 'muted small' }, T("发给 {0}", s.label)), box]
-        : h('div', { class: 'card' }, h('div', { class: 'muted small' }, T("发给 {0}", s.label)), h('div', { class: 'clamp' }, s.text)),
+      box ? [h('div', { class: 'muted small' }, T("发给 {0}", s.label)), box, carried(s.quoted, s.files)]
+        : h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, T("发给 {0}", s.label)), s.text ? h('div', { class: 'clamp' }, s.text) : null, carried(s.quoted, s.files)),
       h('div', { class: 'wheels' },
         wheel(days.map((d, i) => (i === 0 ? T("今天") : i === 1 ? T("明天") : T("{0}月{1}日", d.getMonth() + 1, d.getDate())) + ' ' + WEEK[d.getDay()]), s.d, (i) => { s.d = i; update(); }, T("日期")),
         wheel(Array.from({ length: 24 }, (_, i) => pad2(i)), s.h, (i) => { s.h = i; update(); }, T("小时")),
         wheel(Array.from({ length: 60 }, (_, i) => pad2(i)), s.m, (i) => { s.m = i; update(); }, T("分钟"))),
-      h('div', { class: 'small muted' }, T("可以选从现在起一个月内的任意时间。到点由服务器替你发出，不需要开着网页。")),
+      withFiles ? h('div', { class: 'small', style: 'color:var(--warn)', role: 'note' }, T("带了图片或文件，只能选从现在起 24 小时内的时间。到点由服务器替你发出，不需要开着网页。"))
+        : h('div', { class: 'small muted' }, T("可以选从现在起一个月内的任意时间。到点由服务器替你发出，不需要开着网页。")),
       go);
   },
   scheduled(s) {
@@ -2550,11 +2570,12 @@ const SHEETS = {
         h('div', { class: 'row' },
           h('span', { class: 'b grow cut' }, (x.sender === S.me.handle ? '' : `${x.sender_name} `) + T("发给 {0}", x.to_label)),
           x.status === 'failed' ? h('span', { class: 'chip bad' }, T("没发出去")) : h('span', { class: 'chip' }, fullTime(new Date(x.send_at)))),
-        h('div', { class: 'clamp' }, x.text),
+        x.text ? h('div', { class: 'clamp' }, x.text) : null,
+        carried(x.quoted, x.attachments),
         x.status === 'failed' ? h('div', { class: 'small', style: 'color:var(--bad)' }, T("原定 {0} 发送，没有成功：{1}。", fullTime(new Date(x.send_at)), failureText(x))) : null,
         h('div', { class: 'row wrap' },
           // Only whoever scheduled it may reword or move it; an owner may still cancel their AI's.
-          x.status === 'pending' && x.sender === S.me.handle ? h('button', { class: 'sm primary', onclick: () => pickTime(x.to, x.text, x.to_label, { edit: x.id, back: s }, x.send_at) }, T("修改")) : null,
+          x.status === 'pending' && x.sender === S.me.handle ? h('button', { class: 'sm primary', onclick: () => pickTime(x.to, x.text, x.to_label, { edit: x.id, back: s, files: x.attachments, quoted: x.quoted }, x.send_at) }, T("修改")) : null,
           h('button', { class: 'sm', onclick: drop(x) }, x.status === 'failed' ? T("知道了，删除") : T("取消发送")))))
         : h('div', { class: 'empty' }, T("没有等待发送的消息。")));
   },

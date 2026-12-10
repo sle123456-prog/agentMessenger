@@ -38,6 +38,7 @@ const PURGE_EVERY_MS = 3600_000;
 const DEFAULT_LIMITS = {
   maxTextChars: 16000,
   scheduleAheadMs: 31 * 24 * 3600_000, // how far ahead a person may schedule a message
+  scheduleFilesAheadMs: 24 * 3600_000, // and how far ahead when it carries pictures or files
   maxScheduled: 50, // waiting scheduled messages per person
   maxContextBytes: 256 * 1024,
   maxFileBytes: 25 * 1024 * 1024, // one image or file
@@ -505,6 +506,21 @@ export class Messenger extends EventEmitter {
   }
 
   // ---------- messages ----------
+  /** A message in short, as shown with a message that answers it. */
+  _quotedView(id) {
+    const q = this._get('SELECT * FROM messages WHERE id = ?', id);
+    if (!q) return null;
+    const qs = this._principal(q.sender_id);
+    const chars = Array.from(q.text);
+    const v = {
+      id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name },
+      text: chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : q.text, created_at: q.created_at,
+    };
+    const files = this._attachmentsOf(q.id);
+    if (files.length) v.attachments = files.map((f) => ({ name: f.name, type: f.type }));
+    return v;
+  }
+
   messageView(m) {
     const s = this._principal(m.sender_id);
     const v = {
@@ -514,17 +530,8 @@ export class Messenger extends EventEmitter {
     };
     // The message this one answers, in short, so a reader sees what is being replied to without looking it up.
     if (m.reply_to) {
-      const q = this._get('SELECT * FROM messages WHERE id = ?', m.reply_to);
-      if (q) {
-        const qs = this._principal(q.sender_id);
-        const chars = Array.from(q.text);
-        v.quoted = {
-          id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name },
-          text: chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : q.text, created_at: q.created_at,
-        };
-        const files = this._attachmentsOf(q.id);
-        if (files.length) v.quoted.attachments = files.map((f) => ({ name: f.name, type: f.type }));
-      }
+      const quoted = this._quotedView(m.reply_to);
+      if (quoted) v.quoted = quoted;
     }
     const files = this._attachmentsOf(m.id);
     if (files.length) v.attachments = files;
@@ -580,7 +587,7 @@ export class Messenger extends EventEmitter {
   }
 
   _post(actor, conv, { text, kind = 'text', reply_to = null, context_id = null, task_id = null, approval_id = null,
-    idempotency_key = null, notify = [], bypassGuards = false, attachments = [] }) {
+    idempotency_key = null, notify = [], bypassGuards = false, attachments = [], scheduledId = null }) {
     text = String(text ?? '').trim();
     if (!Array.isArray(attachments)) throw err('invalid', 'attachments must be a list');
     if (!text && !attachments.length) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
@@ -602,7 +609,7 @@ export class Messenger extends EventEmitter {
       replied = this._get('SELECT * FROM messages WHERE id = ? AND conversation_id = ?', reply_to, conv.id);
       if (!replied) throw err('invalid', 'reply_to must be a message in the same conversation');
     }
-    const fileIds = this._claimAttachments(actor, attachments);
+    const fileIds = this._claimAttachments(actor, attachments, scheduledId);
     const id = newId('msg');
     this._run(
       `INSERT INTO messages(id, conversation_id, sender_id, kind, text, reply_to, context_id, task_id, approval_id, idempotency_key, created_at)
@@ -705,9 +712,9 @@ export class Messenger extends EventEmitter {
     return { count: rows.length, from: [...new Set(rows.map((r) => r.handle))] };
   }
 
-  sendMessage(actor, { to, text, reply_to, idempotency_key, attachments } = {}) {
+  sendMessage(actor, { to, text, reply_to, idempotency_key, attachments } = {}, { scheduledId = null } = {}) {
     const conv = this._resolveTarget(actor, to);
-    return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key, attachments: attachments ?? [] });
+    return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key, attachments: attachments ?? [], scheduledId });
   }
 
   // ---------- attachments: images and files ----------
@@ -724,12 +731,18 @@ export class Messenger extends EventEmitter {
    * were never sent. The message keeps the file's name and size, marked as expired.
    */
   purgeAttachments() {
-    this._run('DELETE FROM attachments WHERE message_id IS NULL AND created_at < ?', new Date(Date.now() - 24 * 3600_000).toISOString());
+    this._dropUnsent();
     if (!this.attachmentDays) return 0;
     const cutoff = new Date(Date.now() - this.attachmentDays * 24 * 3600_000).toISOString();
     const n = Number(this._run(`UPDATE attachments SET data = x'', expired_at = ? WHERE message_id IS NOT NULL AND expired_at IS NULL AND created_at < ?`, now(), cutoff)?.changes ?? 0);
     if (n) console.log(`[attachments] cleared ${n} file(s) older than ${this.attachmentDays} days`);
     return n;
+  }
+  /** Uploads that were never sent are dropped after a day, unless a scheduled message is still waiting to send them. */
+  _dropUnsent() {
+    this._run(`DELETE FROM attachments WHERE message_id IS NULL AND created_at < ?
+      AND (scheduled_id IS NULL OR scheduled_id NOT IN (SELECT id FROM scheduled_messages WHERE status = 'pending'))`,
+    new Date(Date.now() - 24 * 3600_000).toISOString());
   }
   _attachmentsOf(messageId) {
     return this._all('SELECT id, name, mime_type, size, expired_at FROM attachments WHERE message_id = ? ORDER BY rowid', messageId)
@@ -744,8 +757,7 @@ export class Messenger extends EventEmitter {
       throw err('too_large', sayEn(`the file is larger than ${mb} MB`, `文件超过 ${mb} MB，发不了`), 413);
     }
     const day = new Date(Date.now() - 24 * 3600_000).toISOString();
-    // Uploads that were never sent are dropped after a day.
-    this._run('DELETE FROM attachments WHERE message_id IS NULL AND created_at < ?', day);
+    this._dropUnsent();
     const used = this._get('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ? AND created_at > ?', actor.id, day).n;
     if (used + data.length > L.maxUploadBytesPerDay) {
       throw err('rate_limited', sayEn('upload limit for today reached; try again tomorrow', '今天上传的文件太多了，明天再试'), 429);
@@ -765,7 +777,7 @@ export class Messenger extends EventEmitter {
    * What a message is to carry: ids of files this sender uploaded and has not sent yet, or,
    * for clients that cannot upload first, the file itself as {name, mime_type, text | base64}.
    */
-  _claimAttachments(actor, list) {
+  _claimAttachments(actor, list, scheduledId = null) {
     if (list.length > this.limits.maxFilesPerMessage) {
       throw err('invalid', sayEn(`at most ${this.limits.maxFilesPerMessage} attachments per message`, `一条消息最多带 ${this.limits.maxFilesPerMessage} 个附件`));
     }
@@ -779,9 +791,13 @@ export class Messenger extends EventEmitter {
         continue;
       }
       const fid = String((typeof a === 'object' ? a?.id : a) ?? '');
-      const f = this._get('SELECT id, uploader_id, message_id FROM attachments WHERE id = ?', fid);
+      const f = this._get('SELECT id, uploader_id, message_id, scheduled_id FROM attachments WHERE id = ?', fid);
       if (!f || f.uploader_id !== actor.id) throw err('not_found', sayEn(`no such uploaded file: ${fid}`, '找不到这个文件，请重新选择'), 404);
       if (f.message_id || ids.includes(f.id)) throw err('invalid', sayEn(`file ${f.id} was already sent; upload it again to send it once more`, '这个文件已经发过了，请重新选择'));
+      // A file that waits with a scheduled message goes out with that message only.
+      if (f.scheduled_id && f.scheduled_id !== scheduledId && this._get(`SELECT 1 FROM scheduled_messages WHERE id = ? AND status = 'pending'`, f.scheduled_id)) {
+        throw err('invalid', sayEn(`file ${f.id} is waiting to be sent with a scheduled message; upload it again to send it here too`, '这个文件已经在一条定时消息里了，请重新选择'));
+      }
       ids.push(f.id);
     }
     return ids;
@@ -822,22 +838,31 @@ export class Messenger extends EventEmitter {
     const label = conv
       ? (conv.kind === 'group' ? conv.title : this._memberRows(conv.id).filter((p) => p.id !== r.sender_id).map((p) => p.display_name).join('、'))
       : who?.display_name;
-    return {
+    const v = {
       id: r.id, sender: this._principal(r.sender_id)?.handle, sender_name: this._principal(r.sender_id)?.display_name,
       to: r.target, to_label: label || sayEn('(no longer exists)', '(已不存在)'), conversation_id: conv?.id ?? null, text: r.text,
       // error_code is for programs (the web UI words the reason in its own language); error is the server's wording.
       send_at: r.send_at, status: r.status, error: r.error, error_code: r.error_code ?? undefined, created_at: r.created_at,
     };
+    const files = this._scheduledFiles(r.id);
+    if (files.length) v.attachments = files.map((f) => this.attachmentView(f));
+    const quoted = r.reply_to ? this._quotedView(r.reply_to) : null;
+    if (quoted) { v.reply_to = r.reply_to; v.quoted = quoted; }
+    return v;
+  }
+  /** The pictures and files a scheduled message is to carry, in the order they were given. */
+  _scheduledFiles(id) {
+    return this._all('SELECT id, name, mime_type, size, expired_at FROM attachments WHERE scheduled_id = ? AND message_id IS NULL ORDER BY rowid', id);
   }
 
-  _scheduleText(text) {
+  _scheduleText(text, { mayBeEmpty = false } = {}) {
     text = String(text ?? '').trim();
-    if (!text) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
+    if (!text && !mayBeEmpty) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
     if (text.length > this.limits.maxTextChars) throw err('too_large', sayEn(`the message is longer than ${this.limits.maxTextChars} characters`, `消息超过 ${this.limits.maxTextChars} 字`), 413);
     return text;
   }
   /** The time to send at, as an ISO string: an exact time, or so many minutes from now. */
-  _scheduleTime({ send_at, delay_minutes }) {
+  _scheduleTime({ send_at, delay_minutes }, { withFiles = false } = {}) {
     // An agent has no reliable clock, so it may say "in N minutes" instead of naming a time.
     if (send_at == null && delay_minutes != null) {
       const mins = Number(delay_minutes);
@@ -848,12 +873,18 @@ export class Messenger extends EventEmitter {
     if (!Number.isFinite(at)) throw err('invalid', sayEn('send_at is not a valid time', '发送时间无效'));
     if (at <= Date.now()) throw err('invalid', sayEn('the time must be in the future', '发送时间必须在将来'));
     if (at > Date.now() + this.limits.scheduleAheadMs) throw err('invalid', sayEn('the time can be at most one month ahead', '最多只能定在一个月之内'));
+    // An upload is not kept for long before it is sent, so a message with files cannot wait as long as plain text.
+    if (withFiles && at > Date.now() + this.limits.scheduleFilesAheadMs) {
+      throw err('invalid', sayEn('a scheduled message with pictures or files can be at most 24 hours ahead', '带图片或文件的定时消息只能定在 24 小时之内'));
+    }
     return new Date(at).toISOString();
   }
 
-  scheduleMessage(actor, { to, text, send_at, delay_minutes } = {}) {
-    text = this._scheduleText(text);
-    const when = this._scheduleTime({ send_at, delay_minutes });
+  scheduleMessage(actor, { to, text, send_at, delay_minutes, reply_to, attachments } = {}) {
+    attachments ??= [];
+    if (!Array.isArray(attachments)) throw err('invalid', 'attachments must be a list');
+    text = this._scheduleText(text, { mayBeEmpty: attachments.length > 0 });
+    const when = this._scheduleTime({ send_at, delay_minutes }, { withFiles: attachments.length > 0 });
     if (!to) throw err('invalid', '`to` is required: a conversation id or an @handle');
     let target;
     if (String(to).startsWith('conv_')) {
@@ -869,9 +900,17 @@ export class Messenger extends EventEmitter {
     }
     const waiting = this._get(`SELECT COUNT(*) AS n FROM scheduled_messages WHERE sender_id = ? AND status = 'pending'`, actor.id).n;
     if (waiting >= this.limits.maxScheduled) throw err('too_many', sayEn(`at most ${this.limits.maxScheduled} scheduled messages may be waiting at once`, `最多同时保留 ${this.limits.maxScheduled} 条定时消息`), 429);
+    if (reply_to) {
+      // Checked again when it is sent; here it catches a mistake while the sender is still looking.
+      const q = this._get('SELECT conversation_id FROM messages WHERE id = ?', String(reply_to));
+      const same = q && (target.startsWith('conv_') ? q.conversation_id === target : this._canRead(actor, q.conversation_id));
+      if (!same) throw err('invalid', 'reply_to must be a message in the same conversation');
+    }
     const id = newId('sch');
-    this._run('INSERT INTO scheduled_messages(id, sender_id, target, text, send_at, created_at) VALUES (?,?,?,?,?,?)',
-      id, actor.id, target, text, when, now());
+    const fileIds = this._claimAttachments(actor, attachments);
+    this._run('INSERT INTO scheduled_messages(id, sender_id, target, text, send_at, created_at, reply_to) VALUES (?,?,?,?,?,?,?)',
+      id, actor.id, target, text, when, now(), reply_to ? String(reply_to) : null);
+    for (const fid of fileIds) this._run('UPDATE attachments SET scheduled_id = ? WHERE id = ?', id, fid);
     this.audit(actor, 'message.scheduled', id, { send_at: when });
     this._armScheduler();
     this.emit('activity', { audience: new Set([this._ownerId(actor)]) });
@@ -898,8 +937,9 @@ export class Messenger extends EventEmitter {
   updateScheduled(actor, id, { text, send_at, delay_minutes } = {}) {
     const r = this._get('SELECT * FROM scheduled_messages WHERE id = ? AND sender_id = ?', id, actor.id);
     if (!r || r.status !== 'pending') throw err('not_found', sayEn('no such scheduled message waiting to be sent', '这条定时消息已经不在等待发送了'), 404);
-    const newText = text == null ? r.text : this._scheduleText(text);
-    const when = send_at == null && delay_minutes == null ? r.send_at : this._scheduleTime({ send_at, delay_minutes });
+    const withFiles = this._scheduledFiles(r.id).length > 0;
+    const newText = text == null ? r.text : this._scheduleText(text, { mayBeEmpty: withFiles });
+    const when = send_at == null && delay_minutes == null ? r.send_at : this._scheduleTime({ send_at, delay_minutes }, { withFiles });
     // Only if it is still waiting: it may have been sent while this request was on its way.
     const done = this._run(`UPDATE scheduled_messages SET text = ?, send_at = ? WHERE id = ? AND status = 'pending'`, newText, when, id).changes;
     if (!done) throw err('not_found', sayEn('no such scheduled message waiting to be sent', '这条定时消息已经不在等待发送了'), 404);
@@ -937,7 +977,11 @@ export class Messenger extends EventEmitter {
       const sender = this._principal(r.sender_id);
       try {
         // The key makes a second attempt after a crash a no-op instead of a second message.
-        const sent = this.sendMessage(sender, { to: r.target, text: r.text, idempotency_key: `sched:${r.id}` });
+        const files = this._scheduledFiles(r.id);
+        // A file that was to go with it and is no longer there: say so instead of sending the rest without it.
+        if (!r.text && !files.length) throw err('file_gone', sayEn('the pictures or files of this message are no longer kept', '这条消息的图片或文件已经不在了'));
+        const sent = this.sendMessage(sender, { to: r.target, text: r.text, reply_to: r.reply_to, attachments: files.map((f) => f.id), idempotency_key: `sched:${r.id}` },
+          { scheduledId: r.id });
         this._run(`UPDATE scheduled_messages SET status = 'sent', message_id = ?, done_at = ? WHERE id = ?`, sent.id, now(), r.id);
       } catch (e) {
         if (!e.code) console.error('[scheduled]', e);
