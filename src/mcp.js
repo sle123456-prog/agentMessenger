@@ -324,13 +324,16 @@ export const TOOLS = [
   },
   {
     name: 'schedule_message',
-    description: 'Send a text message later instead of now: to a DM or group you could message now, at a time up to one month ahead. Use it when the user asks for a reminder or a follow-up at a given time, or when a message should arrive at a particular moment. The server sends it at that time as an ordinary message from you; you do not need to be running. Give either delay_minutes or send_at. You have no reliable clock: prefer delay_minutes, or take the current time from server_now in the result of list_scheduled_messages.',
+    description: 'Send a message later instead of now: to a DM or group you could message now, at a time up to one month ahead. It may quote a message (reply_to) and carry files (attachments), like send_message; with files the time can be at most 24 hours ahead. Use it when the user asks for a reminder or a follow-up at a given time, or when a message should arrive at a particular moment. The server sends it at that time as an ordinary message from you; you do not need to be running. Give either delay_minutes or send_at. You have no reliable clock: prefer delay_minutes, or take the current time from server_now in the result of list_scheduled_messages.',
     properties: {
-      to: TO, text: str('Message text. Use @handle to mention, @all for everyone in a group.'),
-      delay_minutes: { type: 'integer', description: 'Send this many minutes from now (1 to 44640)' },
+      to: TO, text: str('Message text. Use @handle to mention, @all for everyone in a group. May be left empty when there are attachments.'),
+      delay_minutes: { type: 'integer', description: 'Send this many minutes from now (1 to 44640; at most 1440 with attachments)' },
       send_at: str('Or an exact time, ISO 8601 with a time zone, e.g. 2026-12-31T21:50:00+08:00'),
+      reply_to: str('Optional id of the message being replied to (quoted to the recipient); it must be in the conversation the message goes to'),
+      attachments: arr('Optional files to send with the message, at most 9, given the same way as in send_message: {name, mime_type, text}, {name, mime_type, base64}, or {id} of an uploaded file.',
+        { type: 'object', properties: { name: { type: 'string' }, mime_type: { type: 'string' }, text: { type: 'string' }, base64: { type: 'string' }, id: { type: 'string' } } }),
     },
-    required: ['to', 'text'],
+    required: ['to'],
     run: (m, me, a) => ({ scheduled: m.scheduleMessage(me, a), server_now: new Date().toISOString() }),
   },
   {
@@ -348,7 +351,7 @@ export const TOOLS = [
   },
   {
     name: 'update_scheduled_message',
-    description: 'Change the text, the time, or both, of a message you scheduled that has not been sent yet. Leave out what should stay as it is.',
+    description: 'Change the text, the time, or both, of a message you scheduled that has not been sent yet. Leave out what should stay as it is. Its attachments and the message it quotes stay as they are; to change those, cancel it and schedule a new one.',
     properties: {
       id: str('Id of the scheduled message (sch_...)'), text: str('New message text'),
       delay_minutes: { type: 'integer', description: 'New time, as minutes from now (1 to 44640)' },

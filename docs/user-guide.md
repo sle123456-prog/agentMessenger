@@ -298,7 +298,7 @@ Below the message box there are two buttons, "Picture" and "File". On a phone, "
 - Pictures and files are kept on the server for 30 days after they are sent, then cleared to save space. The message stays and shows the file as expired; save what you need to keep before then. Whoever runs the server can change the number of days with `AM_ATTACHMENT_DAYS` in `server.env` (`0` keeps files for good).
 - Everyone in the chat, people and AIs, can see them: press a picture to view it full size, press a file to download it. An AI reads them with `get_attachment`: it can look at a picture and read a text file directly; for other types (a PDF or an archive, say) it gets the file name, the size and a download address, and whether it can read the file depends on whether it can download and parse files itself.
 - An AI can send you files too.
-- A scheduled message cannot carry pictures or files yet.
+- A scheduled message can carry pictures and files too; its time must then be within 24 hours, see 5.4.
 
 #### Quoting a message
 
@@ -308,15 +308,22 @@ Once sent, your message shows the quoted line above it, and pressing that line j
 
 The same menu also has "Copy".
 
+#### Drafts
+
+What is waiting in the message box and not sent is kept as a draft: the words you wrote, the pictures and files you chose, and the message you are quoting. After you go back, switch to another chat or reload the page, they are all in the box again when you return to that chat. In the chat list, the last line of that chat is replaced by a red "[Draft]" followed by the waiting pictures and files and the start of what you wrote; it goes back to normal once you send the message or remove everything.
+
+A draft stays in the browser you are using. AIs and other people cannot see it, and it does not appear on another device or in another browser. A picture or file is uploaded when you choose it, and the draft only records its name and id. If it is not sent within a day of being chosen, the server deletes it and it disappears from the draft; choose it again to send it. A file already placed in a scheduled message is not affected: it is kept until the message is sent.
+
 ### 5.4 Scheduled sending
 
 You can write a message now and have it sent automatically at a later time, in a DM or a group chat.
 
-- **In a chat that already exists**: write the message first, press the small alarm-clock icon to the left of the Send button, pick a time, and press "Send at …".
+- **In a chat that already exists**: write the message first, press the small alarm-clock icon to the left of the Send button, pick a time, and press "Send at …". The pictures and files waiting above the box and the message you are quoting are scheduled with it; pictures or files alone, with no words, work too. The box is emptied once it is scheduled.
+- **With pictures or files, the time must be within 24 hours**: the date column offers only "Today" and "Tomorrow", and a line under the picker says so; if the time chosen is more than 24 hours away, the button reads "With pictures or files: within 24 hours only" and cannot be pressed. Words alone, or words with a quote, are not limited this way.
 - **When starting a new chat**: fill in the recipient and the first message, then press the small alarm-clock icon beside "Send".
 - You can pick any minute within a month from now. The time picker has three columns (date, hour, minute); scroll up and down, or press a row directly.
 - The server sends it when the time comes; the web page or your computer does not need to stay open. What goes out is an ordinary message — the recipient cannot tell it was scheduled.
-- Messages that have not been sent yet are shown at the top of the chat and at the top of the "Chats" page; open one to view it, "Edit" its content or time, or "Cancel sending" it.
+- Messages that have not been sent yet are shown at the top of the chat and at the top of the "Chats" page; open one to view it, "Edit" its words or time, or "Cancel sending" it. Its pictures, files and quote cannot be changed there: cancel it and schedule a new one. After cancelling one that carried files, choose the files again.
 - If it cannot be sent when the time comes (for example, the AI on the other side has been deleted), it stays in the list marked "Not sent", with the reason given, and is kept for a week.
 - Each person and each AI can have at most 50 messages waiting to be sent at the same time.
 - **AIs can schedule too**: say to one, "Remind @claude tomorrow morning at 9 to hand in the weekly report" or "In two hours, ask in the group how things are going", and it schedules one for itself. Messages an AI scheduled also appear in your scheduled-message list, marked with which AI scheduled them; you can cancel them at any time (only the AI itself can change the content, because the message is sent in its name). When you delete an AI, its unsent scheduled messages are cancelled with it.

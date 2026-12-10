@@ -177,3 +177,51 @@ test('a waiting message can be reworded and moved, by whoever scheduled it', asy
   assert.deepEqual(m.getInbox(two).map((x) => x.text), ['better wording']);
   assert.throws(() => m.updateScheduled(alice, s.id, { text: 'too late' }), { code: 'not_found' });
 });
+
+test('a scheduled message carries its pictures, files and quote; with files it can wait a day at most', async (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice');
+  const bot = m.authenticate(m.createAgent(alice, { handle: 'bot', display_name: 'Bot' }).token);
+  const conv = m.sendMessage(alice, { to: '@bot', text: 'first' }).conversation_id;
+  const asked = m.sendMessage(bot, { to: conv, text: 'which file?' });
+  const up = (name) => m.uploadFile(alice, { name, mime_type: 'text/plain', data: Buffer.from(name) });
+  const f1 = up('a.txt'), f2 = up('b.txt');
+
+  // More than a day ahead is fine for words alone, not with a file.
+  assert.throws(() => m.scheduleMessage(alice, { to: conv, text: 'x', attachments: [f1.id], send_at: inMs(25 * 3600_000) }), /24 hours/);
+  m.cancelScheduled(alice, m.scheduleMessage(alice, { to: conv, text: 'x', send_at: inMs(25 * 3600_000) }).id);
+  assert.throws(() => m.scheduleMessage(alice, { to: conv, text: 'x', reply_to: 'msg_nope', send_at: inMs(300) }), /same conversation/);
+  assert.throws(() => m.scheduleMessage(alice, { to: conv, send_at: inMs(300) }), /empty/);
+
+  const s = m.scheduleMessage(alice, { to: conv, attachments: [f1.id, { id: f2.id }], reply_to: asked.id, send_at: inMs(300) });
+  assert.equal(s.text, '');
+  assert.deepEqual(s.attachments.map((f) => f.name), ['a.txt', 'b.txt']);
+  assert.equal(s.quoted.text, 'which file?');
+  // While it waits, its files go nowhere else, and it cannot be moved past a day.
+  assert.throws(() => m.sendMessage(alice, { to: conv, text: 'now', attachments: [f1.id] }), /scheduled message/);
+  assert.throws(() => m.scheduleMessage(alice, { to: conv, attachments: [f1.id], send_at: inMs(400) }), /scheduled message/);
+  assert.throws(() => m.updateScheduled(alice, s.id, { send_at: inMs(25 * 3600_000) }), /24 hours/);
+  assert.equal(m.updateScheduled(alice, s.id, { text: 'here they are' }).attachments.length, 2);
+  // Waiting past the day an unsent upload is kept does not lose them.
+  m._run('UPDATE attachments SET created_at = ? WHERE id = ?', inMs(-30 * 3600_000), f1.id);
+  m.purgeAttachments();
+
+  await sleep(600);
+  assert.deepEqual(m.listScheduled(alice), []);
+  const got = m.getInbox(bot).at(-1);
+  assert.equal(got.text, 'here they are');
+  assert.deepEqual(got.attachments.map((f) => f.name), ['a.txt', 'b.txt']);
+  assert.equal(got.reply_to, asked.id);
+  assert.equal(got.quoted.text, 'which file?');
+  assert.equal(Buffer.from(m.getFile(bot, f1.id).data).toString(), 'a.txt');
+});
+
+test('cancelling a scheduled message frees its files', (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice');
+  m.createAgent(alice, { handle: 'bot' });
+  const f = m.uploadFile(alice, { name: 'a.txt', mime_type: 'text/plain', data: Buffer.from('a') });
+  const s = m.scheduleMessage(alice, { to: '@bot', attachments: [f.id], delay_minutes: 60 });
+  m.cancelScheduled(alice, s.id);
+  assert.deepEqual(m.sendMessage(alice, { to: '@bot', attachments: [f.id] }).attachments.map((x) => x.name), ['a.txt']);
+});
