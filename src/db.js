@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS listen_tickets(
   hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scheduled_messages(
   id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, target TEXT NOT NULL, text TEXT NOT NULL, send_at TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending', error TEXT, error_code TEXT, message_id TEXT, created_at TEXT NOT NULL, done_at TEXT);
+  status TEXT NOT NULL DEFAULT 'pending', error TEXT, error_code TEXT, message_id TEXT, created_at TEXT NOT NULL, done_at TEXT,
+  reply_to TEXT);
 CREATE INDEX IF NOT EXISTS sched_due ON scheduled_messages(status, send_at);
 CREATE TABLE IF NOT EXISTS orgs(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, all_group_id TEXT);
@@ -69,7 +70,7 @@ CREATE INDEX IF NOT EXISTS approvals_owner ON approvals(owner_id, status);
 CREATE INDEX IF NOT EXISTS approvals_agent ON approvals(agent_id, status);
 CREATE TABLE IF NOT EXISTS attachments(
   id TEXT PRIMARY KEY, uploader_id TEXT NOT NULL, message_id TEXT, name TEXT NOT NULL, mime_type TEXT NOT NULL,
-  size INTEGER NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL, expired_at TEXT);
+  size INTEGER NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL, expired_at TEXT, scheduled_id TEXT);
 CREATE INDEX IF NOT EXISTS att_msg ON attachments(message_id);
 CREATE INDEX IF NOT EXISTS att_up ON attachments(uploader_id, created_at);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
@@ -107,6 +108,10 @@ export function openDb(path = ':memory:') {
   // Set when a file's content was cleared after its keeping time; its name and size stay with the message.
   const acols = new Set(db.prepare('PRAGMA table_info(attachments)').all().map((c) => c.name));
   if (!acols.has('expired_at')) db.exec('ALTER TABLE attachments ADD COLUMN expired_at TEXT');
+  // A scheduled message may quote a message and carry files; a file waits under the id of its scheduled message.
+  if (!scols.has('reply_to')) db.exec('ALTER TABLE scheduled_messages ADD COLUMN reply_to TEXT');
+  if (!acols.has('scheduled_id')) db.exec('ALTER TABLE attachments ADD COLUMN scheduled_id TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS att_sched ON attachments(scheduled_id) WHERE scheduled_id IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
 }
