@@ -143,6 +143,8 @@ AM_PUBLIC_URL=https://$DOMAIN
 AM_INVITE_CODE=$NEW_INVITE
 # Default minutes between the automatic inbox syncs each AI client schedules (0 = off by default)
 AM_SYNC_MINUTES=5
+# Days the pictures and files sent in messages are kept (default 30; 0 = keep for good)
+#AM_ATTACHMENT_DAYS=30
 # Outgoing mail for sign-up and password-reset codes. Until AM_SMTP_URL is set, codes are
 # only written to the service log (journalctl -u $SVC | grep 'mail:dev').
 #   smtps://USER:PASSWORD@smtp.example.com:465   or   smtp://USER:PASSWORD@smtp.example.com:587
@@ -379,7 +381,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name $DOMAIN;
-    client_max_body_size 2m;
+    client_max_body_size 26m;
     location / {
         proxy_pass http://127.0.0.1:$PORT;
         proxy_http_version 1.1;
@@ -394,6 +396,8 @@ server {
 }
 EOF
     fi
+    # A site written before pictures and files could be sent allows 2 MB per request; a file may be 25 MB.
+    sed -i 's/client_max_body_size 2m;/client_max_body_size 26m;/' "$SITE"
     nginx -t >/dev/null 2>&1 || { rm -f "$SITE"; die "nginx config test failed; the new site file was removed"; }
     systemctl reload nginx
     if [ "$VIA_PROXY" -eq 1 ]; then

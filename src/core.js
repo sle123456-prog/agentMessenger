@@ -27,11 +27,24 @@ const HANDLE_RE = /^[a-z0-9_]{2,32}$/;
 const TASK_STATUSES = ['pending', 'accepted', 'in_progress', 'needs_input', 'completed', 'failed', 'cancelled'];
 const ASSIGNEE_STATUSES = ['accepted', 'in_progress', 'needs_input', 'completed', 'failed'];
 
+const QUOTE_CHARS = 300; // how much of a quoted message travels with the reply
+// Shown in the page as pictures; everything else is a file to download.
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const TEXT_TYPES = /^(text\/|application\/(json|xml|yaml|x-yaml|javascript|x-sh|sql|toml|x-ndjson)\b)/;
+
+const DEFAULT_ATTACHMENT_DAYS = 30; // how long a sent file's content is kept
+const PURGE_EVERY_MS = 3600_000;
+
 const DEFAULT_LIMITS = {
   maxTextChars: 16000,
   scheduleAheadMs: 31 * 24 * 3600_000, // how far ahead a person may schedule a message
   maxScheduled: 50, // waiting scheduled messages per person
   maxContextBytes: 256 * 1024,
+  maxFileBytes: 25 * 1024 * 1024, // one image or file
+  maxFilesPerMessage: 9,
+  maxUploadBytesPerDay: 500 * 1024 * 1024, // per uploader
+  maxInlineTextBytes: 256 * 1024, // a text file handed to an agent as text
+  maxInlineImageBytes: 5 * 1024 * 1024, // an image handed to an agent as an image
   ratePerMinute: 60, // messages per sender per minute
   maxAgentTurns: 50, // messages one agent may send in a row, unanswered, per window
   maxAgentBurst: 200, // agent messages per conversation per window, whoever sends them
@@ -40,7 +53,7 @@ const DEFAULT_LIMITS = {
 };
 
 export class Messenger extends EventEmitter {
-  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {}, listen = {} } = {}) {
+  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {}, listen = {}, attachmentDays } = {}) {
     super();
     this.setMaxListeners(0);
     this.db = openDb(dbPath);
@@ -55,6 +68,13 @@ export class Messenger extends EventEmitter {
     this.listenFreshMs = listen.freshMs ?? 150_000;
     this.syncMinutes = Math.min(1440, Math.max(0, Math.round(Number(syncMinutes)) || 0));
     this._armScheduler(); // messages scheduled before a restart
+    // Days a sent picture or file is kept before its content is cleared; 0 keeps them for good.
+    // Unset, empty or not a number means the default.
+    const days = attachmentDays == null || String(attachmentDays).trim() === '' ? NaN : Number(attachmentDays);
+    this.attachmentDays = Number.isFinite(days) && days >= 0 ? Math.min(36500, days) : DEFAULT_ATTACHMENT_DAYS;
+    try { this.purgeAttachments(); } catch (e) { console.error('[attachments]', e); }
+    this._purgeTimer = setInterval(() => { try { this.purgeAttachments(); } catch (e) { console.error('[attachments]', e); } }, PURGE_EVERY_MS);
+    this._purgeTimer.unref?.();
   }
 
   // ---------- helpers ----------
@@ -492,6 +512,22 @@ export class Messenger extends EventEmitter {
       sender: { id: s.id, handle: s.handle, kind: s.kind, display_name: s.display_name, runtime: s.runtime, deleted: s.deleted_at ? true : undefined },
       text: m.text, reply_to: m.reply_to, created_at: m.created_at,
     };
+    // The message this one answers, in short, so a reader sees what is being replied to without looking it up.
+    if (m.reply_to) {
+      const q = this._get('SELECT * FROM messages WHERE id = ?', m.reply_to);
+      if (q) {
+        const qs = this._principal(q.sender_id);
+        const chars = Array.from(q.text);
+        v.quoted = {
+          id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name },
+          text: chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : q.text, created_at: q.created_at,
+        };
+        const files = this._attachmentsOf(q.id);
+        if (files.length) v.quoted.attachments = files.map((f) => ({ name: f.name, type: f.type }));
+      }
+    }
+    const files = this._attachmentsOf(m.id);
+    if (files.length) v.attachments = files;
     if (m.context_id) {
       const c = this._get('SELECT * FROM contexts WHERE id = ?', m.context_id);
       v.context = {
@@ -544,9 +580,10 @@ export class Messenger extends EventEmitter {
   }
 
   _post(actor, conv, { text, kind = 'text', reply_to = null, context_id = null, task_id = null, approval_id = null,
-    idempotency_key = null, notify = [], bypassGuards = false }) {
+    idempotency_key = null, notify = [], bypassGuards = false, attachments = [] }) {
     text = String(text ?? '').trim();
-    if (!text) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
+    if (!Array.isArray(attachments)) throw err('invalid', 'attachments must be a list');
+    if (!text && !attachments.length) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
     if (text.length > this.limits.maxTextChars) {
       throw err('too_large', sayEn(`message exceeds ${this.limits.maxTextChars} characters; send a shorter message or use share_context`, `消息超过 ${this.limits.maxTextChars} 字，请缩短`), 413);
     }
@@ -565,6 +602,7 @@ export class Messenger extends EventEmitter {
       replied = this._get('SELECT * FROM messages WHERE id = ? AND conversation_id = ?', reply_to, conv.id);
       if (!replied) throw err('invalid', 'reply_to must be a message in the same conversation');
     }
+    const fileIds = this._claimAttachments(actor, attachments);
     const id = newId('msg');
     this._run(
       `INSERT INTO messages(id, conversation_id, sender_id, kind, text, reply_to, context_id, task_id, approval_id, idempotency_key, created_at)
@@ -572,6 +610,7 @@ export class Messenger extends EventEmitter {
       id, conv.id, actor.id, kind, text, reply_to, context_id, task_id, approval_id,
       idempotency_key ? String(idempotency_key) : null, now(),
     );
+    for (const fid of fileIds) this._run('UPDATE attachments SET message_id = ? WHERE id = ?', id, fid);
 
     // Routing: who gets this in their inbox.
     const members = this._memberRows(conv.id).filter((p) => p.id !== actor.id);
@@ -666,9 +705,111 @@ export class Messenger extends EventEmitter {
     return { count: rows.length, from: [...new Set(rows.map((r) => r.handle))] };
   }
 
-  sendMessage(actor, { to, text, reply_to, idempotency_key } = {}) {
+  sendMessage(actor, { to, text, reply_to, idempotency_key, attachments } = {}) {
     const conv = this._resolveTarget(actor, to);
-    return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key });
+    return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key, attachments: attachments ?? [] });
+  }
+
+  // ---------- attachments: images and files ----------
+  // A file is uploaded first and belongs to nobody's conversation; sending a message that names
+  // it attaches it. From then on, whoever can read that conversation can read the file.
+  attachmentView(f) {
+    const v = { id: f.id, name: f.name, mime_type: f.mime_type, size: f.size, type: IMAGE_TYPES.has(f.mime_type) ? 'image' : 'file' };
+    if (f.expired_at) v.expired = true; // the content is gone; the name and size remain
+    return v;
+  }
+
+  /**
+   * Clear the content of files sent longer ago than the keeping time, and drop uploads that
+   * were never sent. The message keeps the file's name and size, marked as expired.
+   */
+  purgeAttachments() {
+    this._run('DELETE FROM attachments WHERE message_id IS NULL AND created_at < ?', new Date(Date.now() - 24 * 3600_000).toISOString());
+    if (!this.attachmentDays) return 0;
+    const cutoff = new Date(Date.now() - this.attachmentDays * 24 * 3600_000).toISOString();
+    const n = Number(this._run(`UPDATE attachments SET data = x'', expired_at = ? WHERE message_id IS NOT NULL AND expired_at IS NULL AND created_at < ?`, now(), cutoff)?.changes ?? 0);
+    if (n) console.log(`[attachments] cleared ${n} file(s) older than ${this.attachmentDays} days`);
+    return n;
+  }
+  _attachmentsOf(messageId) {
+    return this._all('SELECT id, name, mime_type, size, expired_at FROM attachments WHERE message_id = ? ORDER BY rowid', messageId)
+      .map((f) => this.attachmentView(f));
+  }
+
+  uploadFile(actor, { name, mime_type, data } = {}) {
+    const L = this.limits;
+    if (!(data instanceof Uint8Array) || !data.length) throw err('invalid', sayEn('the file is empty', '文件是空的'));
+    if (data.length > L.maxFileBytes) {
+      const mb = Math.floor(L.maxFileBytes / 1024 / 1024);
+      throw err('too_large', sayEn(`the file is larger than ${mb} MB`, `文件超过 ${mb} MB，发不了`), 413);
+    }
+    const day = new Date(Date.now() - 24 * 3600_000).toISOString();
+    // Uploads that were never sent are dropped after a day.
+    this._run('DELETE FROM attachments WHERE message_id IS NULL AND created_at < ?', day);
+    const used = this._get('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ? AND created_at > ?', actor.id, day).n;
+    if (used + data.length > L.maxUploadBytesPerDay) {
+      throw err('rate_limited', sayEn('upload limit for today reached; try again tomorrow', '今天上传的文件太多了，明天再试'), 429);
+    }
+    // A bare file name: no path, no control characters.
+    name = String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().trim().slice(0, 200) || 'file';
+    mime_type = String(mime_type ?? '').split(';')[0].trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/.test(mime_type)) mime_type = 'application/octet-stream';
+    const id = newId('file');
+    this._run('INSERT INTO attachments(id, uploader_id, message_id, name, mime_type, size, data, created_at) VALUES (?,?,NULL,?,?,?,?,?)',
+      id, actor.id, name, mime_type, data.length, data, now());
+    this.audit(actor, 'file.uploaded', id, { name, size: data.length });
+    return this.attachmentView({ id, name, mime_type, size: data.length });
+  }
+
+  /**
+   * What a message is to carry: ids of files this sender uploaded and has not sent yet, or,
+   * for clients that cannot upload first, the file itself as {name, mime_type, text | base64}.
+   */
+  _claimAttachments(actor, list) {
+    if (list.length > this.limits.maxFilesPerMessage) {
+      throw err('invalid', sayEn(`at most ${this.limits.maxFilesPerMessage} attachments per message`, `一条消息最多带 ${this.limits.maxFilesPerMessage} 个附件`));
+    }
+    const ids = [];
+    for (const a of list) {
+      if (a && typeof a === 'object' && a.id === undefined) {
+        const data = typeof a.text === 'string' ? Buffer.from(a.text, 'utf8')
+          : typeof a.base64 === 'string' ? Buffer.from(a.base64, 'base64') : null;
+        if (!data) throw err('invalid', 'an attachment is {id} of an uploaded file, or {name, mime_type, text}, or {name, mime_type, base64}');
+        ids.push(this.uploadFile(actor, { name: a.name, mime_type: a.mime_type || (typeof a.text === 'string' ? 'text/plain' : ''), data }).id);
+        continue;
+      }
+      const fid = String((typeof a === 'object' ? a?.id : a) ?? '');
+      const f = this._get('SELECT id, uploader_id, message_id FROM attachments WHERE id = ?', fid);
+      if (!f || f.uploader_id !== actor.id) throw err('not_found', sayEn(`no such uploaded file: ${fid}`, '找不到这个文件，请重新选择'), 404);
+      if (f.message_id || ids.includes(f.id)) throw err('invalid', sayEn(`file ${f.id} was already sent; upload it again to send it once more`, '这个文件已经发过了，请重新选择'));
+      ids.push(f.id);
+    }
+    return ids;
+  }
+
+  /** The file itself, for whoever can read the conversation it was sent in (or its uploader, before it is sent). */
+  getFile(actor, id) {
+    const f = this._get('SELECT * FROM attachments WHERE id = ?', String(id ?? ''));
+    const msg = f?.message_id ? this._get('SELECT conversation_id FROM messages WHERE id = ?', f.message_id) : null;
+    const allowed = f && (msg ? this._canRead(actor, msg.conversation_id) : this._onSide(actor, f.uploader_id));
+    // A file somebody may not read looks the same as one that does not exist.
+    if (!allowed) throw err('not_found', sayEn('no such file', '找不到这个文件'), 404);
+    if (f.expired_at) {
+      throw err('expired', sayEn(`this file is no longer kept: the server clears pictures and files ${this.attachmentDays} days after they are sent. Ask the sender to send it again.`,
+        `这个文件已过期：服务器只保留 ${this.attachmentDays} 天，请让对方重新发送`), 410);
+    }
+    return { ...this.attachmentView(f), data: f.data };
+  }
+
+  /** A file in the form an agent can take in: text as text, a picture as a picture, anything else as a description. */
+  readAttachment(actor, id) {
+    const { data, ...info } = this.getFile(actor, id);
+    const L = this.limits;
+    if (info.type === 'image' && info.size <= L.maxInlineImageBytes) {
+      return { ...info, image: { data: Buffer.from(data).toString('base64'), mimeType: info.mime_type } };
+    }
+    if (TEXT_TYPES.test(info.mime_type) && info.size <= L.maxInlineTextBytes) return { ...info, text: Buffer.from(data).toString('utf8') };
+    return { ...info, download_path: `/api/files/${info.id}` };
   }
 
   // ---------- scheduled messages ----------

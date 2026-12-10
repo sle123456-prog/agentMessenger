@@ -180,7 +180,37 @@
   .att .ic { width: 44px; height: 44px; border-radius: 14px; background: color-mix(in srgb, var(--tone) 20%, var(--panel)); color: var(--text); display: flex; align-items: center; justify-content: center; flex: none; }
   .quick { display: flex; gap: 8px; padding: 0 14px 8px; overflow-x: auto; scrollbar-width: none; }
   .quick::-webkit-scrollbar { display: none; }
-  #composer { padding: 4px 14px calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 12px; align-items: flex-end; }
+  #composer { padding: 4px 14px 8px; display: flex; gap: 12px; align-items: flex-end; }
+  /* under the box: send a picture or a file */
+  .tools { display: flex; gap: 8px; padding: 0 14px calc(12px + env(safe-area-inset-bottom)); }
+  .tools button { display: inline-flex; gap: 6px; align-items: center; }
+  /* above the box: the message being quoted, and files waiting to be sent */
+  .replybar { margin: 0 14px 6px; padding: 8px 8px 8px 12px; border-radius: 14px; background: var(--soft); display: flex; flex-direction: column; gap: 8px; }
+  .replybar .x { border: 0; background: none; min-height: 32px; width: 32px; padding: 0; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .fchips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .fchip { display: inline-flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 2px 2px 2px 8px; max-width: 240px; font-size: .765rem; }
+  img.mini { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; flex: none; }
+  /* in a message: the quote, pictures, files */
+  .content { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; align-items: inherit; }
+  /* Holding a finger on a message opens its menu (quote, copy) rather than the system's text selection. */
+  @media (pointer: coarse) { .content, .content * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+  button.quote { display: block; text-align: left; font-weight: 400; min-height: 0; border: 0; border-left: 3px solid var(--tone); border-radius: 4px 12px 12px 4px; background: var(--soft); padding: 6px 10px; max-width: 100%; font-size: .765rem; color: var(--muted); white-space: normal; }
+  button.quote b { display: block; color: var(--text); }
+  button.quote span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pics { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+  .msg.mine .pics { justify-content: flex-end; }
+  button.pic { padding: 0; border: 0; min-height: 0; border-radius: 16px; overflow: hidden; background: var(--soft); width: 180px; height: 180px; max-width: 100%; flex: none; }
+  .pics.many button.pic { width: 104px; height: 104px; border-radius: 12px; }
+  img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .msg.flash .content { animation: msg-flash 1.2s ease-out; }
+  @keyframes msg-flash { 0%, 40% { opacity: .45; } }
+  .pop { position: fixed; z-index: 30; display: flex; gap: 2px; background: var(--inv); color: var(--on-inv); border-radius: 14px; padding: 4px; box-shadow: var(--shadow); }
+  .pop button { border: 0; background: none; color: inherit; min-height: 44px; padding: 0 14px; display: inline-flex; gap: 6px; align-items: center; border-radius: 10px; white-space: nowrap; }
+  @media (hover: hover) and (pointer: fine) { .pop button:hover:not(:disabled) { background: color-mix(in srgb, var(--on-inv) 18%, transparent); } }
+  .viewer { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .9); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .viewer button { position: absolute; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  .viewer button.shut { bottom: auto; top: calc(16px + env(safe-area-inset-top, 0px)); }
   #composer { position: relative; }
   .ac { transform-origin: bottom left; animation: ac-in .16s ease-out; overscroll-behavior: contain; position: absolute; left: 14px; right: 14px; bottom: calc(100% + 4px); z-index: 6; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 6px; max-height: 50vh; overflow-y: auto; }
   .ac[hidden] { display: none; }
@@ -242,7 +272,8 @@
     #rail { display: none; }
     .only-m { display: inline-flex !important; }
     #view { height: 100%; padding: calc(22px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(110px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
-    #msgs, .quick, #composer { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+    #msgs, .quick, #composer, .tools { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+    .replybar { margin-left: max(16px, env(safe-area-inset-left, 0px)); margin-right: max(16px, env(safe-area-inset-right, 0px)); }
     .pin { margin-left: 16px; margin-right: 16px; }
     #chat { position: fixed; inset: 0; z-index: 5; display: none; border: 0; background: var(--bg); }
     #app.open #chat { display: flex; }
@@ -298,6 +329,26 @@ const LANG = (() => {
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
 // English for every text T() is given. A test checks that none is missing.
 const EN = {
+  "[图片]": "[Picture]",
+  "图片已过期，服务器已清除": "This picture has expired and was cleared from the server",
+  "文件已过期，服务器已清除": "This file has expired and was cleared from the server",
+  "[文件] ": "[File] ",
+  "图片": "Picture",
+  "文件": "File",
+  "发送图片：拍照或从相册选": "Send a picture: take one or choose from your photos",
+  "发送文件": "Send a file",
+  "引用": "Quote",
+  "取消引用": "Stop quoting",
+  "一条消息最多带 {0} 个附件": "A message can carry at most {0} attachments",
+  "“{0}”没传上去：{1}": "“{0}” was not uploaded: {1}",
+  "正在上传…": "Uploading…",
+  "文件还在上传，稍等一下": "Files are still uploading; wait a moment",
+  "不发送 {0}": "Do not send {0}",
+  "查看图片 {0}": "View picture {0}",
+  "下载": "Download",
+  "下载 {0}": "Download {0}",
+  "图片加载失败": "The picture could not be loaded",
+  "这个文件打不开：{0}": "This file could not be opened: {0}",
   "未读": "Not read yet",
   "已收到": "Received",
   "已确认": "Confirmed",
@@ -742,7 +793,8 @@ const store = {
   get() { try { return localStorage.getItem('am_token'); } catch { return null; } },
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
-const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], org: null, orgId: null, view: 'home', open: false, sheet: null };
+const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
+  reply: {}, files: {}, uploading: 0 }; // per chat: the message being quoted, files waiting to be sent
 const root = document.getElementById('root');
 
 function toast(msg, ok = false) {
@@ -783,6 +835,7 @@ function preview(m) {
   if (m.kind === 'context' && m.context) text = T("[资料包] ") + m.context.task_goal;
   else if (m.kind === 'task' && m.task) text = T("[任务] ") + m.task.title;
   else if (m.kind === 'approval' && m.approval) text = (m.approval.decision === 'approved' ? T("[已批准] ") : T("[已拒绝] ")) + m.approval.question;
+  else if (m.attachments?.length) text = [attLabel(m.attachments), text].filter(Boolean).join(' ');
   const chars = Array.from(text.replace(/\s+/g, ' ').trim());
   return T("{0}：{1}{2}", m.sender.id === S.me.id ? T("你") : m.sender.display_name, chars.slice(0, PREVIEW_CHARS).join(''), chars.length > PREVIEW_CHARS ? '…' : '');
 }
@@ -1186,6 +1239,8 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 
 // Line icons, drawn from path data so nothing is loaded from elsewhere.
 const ICONS = {
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M14.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', file: 'M14 3H6v18h12V7zM14 3v4h4', down: 'M12 4v11M7 11l5 5 5-5M5 20h14',
+  quote: 'M10 7H5v5h3c0 2-1 3.5-3 4M19 7h-5v5h3c0 2-1 3.5-3 4', copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   chat: 'M4 5h16v11H9l-5 4z', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   people: 'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.2 2.5 3.5 5.5',
   back: 'M15 5l-7 7 7 7', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7', alarm: 'M12 21a7.5 7.5 0 1 0 0-15a7.5 7.5 0 0 0 0 15zM12 9.5v4l2.5 1.5M5 3.5L2.5 6M19 3.5L21.5 6', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
@@ -1354,11 +1409,13 @@ const pendingConnect = {
 };
 function showConnect(sheet) { S.sheet = { type: 'connect', ...sheet }; pendingConnect.save(S.sheet); }
 
+let toNewest = 0;
 function render() {
   const restore = keepFields();
   const scrollOf = (id) => document.getElementById(id)?.scrollTop ?? 0;
   const msgsEl = document.getElementById('msgs');
-  const stick = !msgsEl || msgsEl.dataset.conv !== S.current || msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
+  // Stay at the newest message when already there, and go there for a message just sent from this page.
+  const stick = !msgsEl || msgsEl.dataset.conv !== S.current || Date.now() < toNewest || msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
   const pos = { view: scrollOf('view'), sheet: scrollOf('sheet'), msgs: scrollOf('msgs'), viewKey: document.getElementById('view')?.dataset.view, sheetKey: document.getElementById('sheet')?.dataset.type };
   root.replaceChildren(h('div', { id: 'app', class: S.open ? 'open' : '' },
     renderRail(), h('section', { id: 'view', 'data-view': S.view }, staleNotice(), VIEWS[S.view]()), renderChat(), renderTabbar(), renderSheet()));
@@ -1667,7 +1724,148 @@ function receiptText(r) {
   if (r.acked) return T("{0}/{1} 已确认", r.acked, r.recipients);
   return r.delivered ? T("{0}/{1} 已收到", r.delivered, r.recipients) : T("未读");
 }
-function renderMessage(m, members = []) {
+// ---------- pictures, files, quotes ----------
+const MAX_FILES = 9;
+const fileSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+const attLabel = (list) => list.map((a) => (a.type === 'image' ? T("[图片]") : T("[文件] ") + a.name)).join(' ');
+/** The first line of a message, as shown where it is quoted. */
+const quoteText = (q) => q.text.trim().split('\n')[0] || (q.attachments?.length ? attLabel(q.attachments) : '');
+// A file is fetched with the sign-in token and shown from memory: its address alone opens nothing.
+const blobs = new Map();
+function fileBlobUrl(id) {
+  if (!blobs.has(id)) {
+    blobs.set(id, fetch('/api/files/' + id, { headers: { authorization: 'Bearer ' + S.token, 'x-am-lang': LANG } })
+      .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || r.statusText); return URL.createObjectURL(await r.blob()); })
+      .catch((e) => { blobs.delete(id); throw e; }));
+  }
+  return blobs.get(id);
+}
+// The page is rebuilt often; a picture already on show is moved into the new page, not loaded again.
+const picEls = new Map();
+function pic(f, cls) {
+  const key = cls + f.id;
+  let img = picEls.get(key);
+  if (!img) {
+    img = h('img', { class: cls, alt: f.name, draggable: 'false' });
+    picEls.set(key, img);
+    fileBlobUrl(f.id).then((u) => { img.src = u; }).catch(() => { picEls.delete(key); img.alt = T("图片加载失败"); });
+  }
+  return img;
+}
+const saveFile = (f) => act(async () => {
+  let url;
+  try { url = await fileBlobUrl(f.id); } catch (e) { throw new Error(T("这个文件打不开：{0}", e.message)); }
+  const a = h('a', { href: url, download: f.name, hidden: true });
+  document.body.append(a); a.click(); a.remove();
+});
+function viewImage(f) {
+  const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const img = h('img', { alt: f.name });
+  const box = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': f.name, onclick: close }, img,
+    h('button', { class: 'round shut', 'aria-label': T("关闭") }, ico('close')),
+    h('button', { class: 'round', 'aria-label': T("下载"), title: T("下载"), onclick: (e) => { e.stopPropagation(); saveFile(f)(e); } }, ico('down')));
+  fileBlobUrl(f.id).then((u) => { img.src = u; }).catch(() => { img.alt = T("图片加载失败"); });
+  document.addEventListener('keydown', onKey, true);
+  document.body.append(box);
+  box.querySelector('.shut').focus();
+}
+// The system's pickers. With "pictures only" a phone offers the camera and the photo library;
+// without it, the file manager. They sit outside the part of the page that is rebuilt, so a
+// page update while the picker is open does not lose what was chosen.
+const pickers = {};
+function pickFiles(kind, convId) {
+  let el = pickers[kind];
+  if (!el) {
+    el = pickers[kind] = h('input', { type: 'file', multiple: true, tabindex: '-1', 'aria-hidden': 'true', style: 'position:fixed;left:-999px;top:0;width:1px;height:1px;opacity:0', accept: kind === 'image' ? 'image/*' : null });
+    el.addEventListener('change', () => { const files = [...el.files]; el.value = ''; addFiles(el.conv, files); });
+    document.body.append(el);
+  }
+  el.conv = convId; el.click();
+}
+/** Upload what was chosen; it then waits above the box and goes out with the next message. */
+async function addFiles(convId, files) {
+  const list = (S.files[convId] ||= []);
+  for (const f of files) {
+    if (list.length >= MAX_FILES) { toast(T("一条消息最多带 {0} 个附件", MAX_FILES)); break; }
+    S.uploading++; render();
+    try {
+      const res = await fetch('/api/files', { method: 'POST', body: f,
+        headers: { 'content-type': f.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(f.name || 'file'), 'x-am-lang': LANG, authorization: 'Bearer ' + S.token } });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || res.statusText);
+      if (json.type === 'image') blobs.set(json.id, Promise.resolve(URL.createObjectURL(f))); // already here: no need to fetch it back
+      (S.files[convId] ||= list).push(json);
+    } catch (e) { toast(T("“{0}”没传上去：{1}", f.name, e.message)); }
+    S.uploading--; render();
+  }
+}
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text;
+      document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    toast.ok(T("已复制"));
+  } catch { toast(T("复制失败，请长按文字手动复制")); }
+}
+/** Quote a message: it shows above the box, and in a group its sender is mentioned to begin with. */
+function quoteMsg(m, c) {
+  S.reply[c.id] = m;
+  const box = document.querySelector('#composer textarea');
+  if (box) {
+    if (c.kind === 'group' && m.sender.id !== S.me.id && !m.sender.deleted) {
+      const tag = '@' + m.sender.handle;
+      if (!box.value.split(/\s+/).includes(tag)) box.value = `${tag} ${box.value}`;
+    }
+    box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+  }
+  render();
+}
+// The menu of one message: held with a finger, or right-clicked with a mouse.
+let pop = null;
+function closePop() { pop?.remove(); pop = null; }
+function msgMenu(m, c, canPost, x, y) {
+  closePop();
+  const item = (icon, label, fn) => h('button', { type: 'button', role: 'menuitem', onclick: () => { closePop(); fn(); } }, ico(icon, 18), label);
+  const items = [canPost ? item('quote', T("引用"), () => quoteMsg(m, c)) : null, m.text ? item('copy', T("复制"), () => copyText(m.text)) : null].filter(Boolean);
+  if (!items.length) return;
+  pop = h('div', { class: 'pop', role: 'menu' }, items);
+  document.body.append(pop);
+  const r = pop.getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(x - r.width / 2, innerWidth - r.width - 8)) + 'px';
+  pop.style.top = (y - r.height - 14 < 8 ? y + 18 : y - r.height - 14) + 'px';
+  if (matchMedia('(pointer: fine)').matches) items[0].focus();
+}
+document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target)) closePop(); }, true);
+document.addEventListener('scroll', closePop, true);
+document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.stopPropagation(); closePop(); } }, true);
+function pressable(el, open) {
+  let timer = null, sx = 0, sy = 0, fired = false;
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  el.addEventListener('pointerdown', (e) => {
+    fired = false; cancel();
+    if (e.pointerType === 'mouse') return; // a mouse has its right button
+    sx = e.clientX; sy = e.clientY;
+    timer = setTimeout(() => { timer = null; fired = true; try { navigator.vibrate?.(10); } catch {} open(sx, sy); }, 450);
+  });
+  el.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) cancel(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, cancel);
+  // Android reports a long press this way too; by then the menu is already open.
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); if (!fired) open(e.clientX, e.clientY); });
+  // Lifting the finger after a long press must not also open the picture or card under it.
+  el.addEventListener('click', (e) => { if (fired) { fired = false; e.preventDefault(); e.stopPropagation(); } }, true);
+}
+function jumpTo(id) {
+  const el = document.querySelector(`.msg[data-mid="${CSS.escape(id)}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' });
+  el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1300);
+}
+
+function renderMessage(m, c, canPost) {
+  const members = c.members;
   // A message carries a short sender record; the member list has the full one, with the kind of AI.
   const sender = members.find((p) => p.id === m.sender.id) || m.sender;
   const mine = sender.id === S.me.id;
@@ -1696,8 +1894,30 @@ function renderMessage(m, members = []) {
       h('div', { class: 'row' }, h('span', { class: 'b grow', style: 'overflow-wrap:anywhere' }, m.approval.question), h('span', { class: 'chip ' + (ok ? 'ok' : 'bad') }, ok ? T("已批准") : T("已拒绝"))),
       m.approval.comment ? h('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, T("附言：{0}", m.approval.comment)) : null,
       h('div', { class: 'muted small' }, T("@{0} 本人的决定，回应 @{1} 的请示", m.approval.decided_by, m.approval.asked_by)));
-  } else body = h('div', { class: 'bub' }, richText(m.text));
-  return h('div', { class: 'msg' + (mine ? ' mine' : ''), style: tone ? `--tone:${tone}` : null },
+  } else body = m.text ? h('div', { class: 'bub' }, richText(m.text)) : null;
+  const q = m.quoted;
+  // A file whose content the server has cleared is shown as a plain card, picture or not.
+  const images = (m.attachments || []).filter((f) => f.type === 'image' && !f.expired), docs = (m.attachments || []).filter((f) => f.type !== 'image' || f.expired);
+  const content = h('div', { class: 'content' },
+    q ? h('button', { type: 'button', class: 'quote', onclick: () => jumpTo(q.id) },
+      h('b', {}, q.sender.id === S.me.id ? T("你") : nameOf(members.find((p) => p.id === q.sender.id) || q.sender)), h('span', {}, quoteText(q))) : null,
+    images.length ? h('div', { class: 'pics' + (images.length > 1 ? ' many' : '') },
+      images.map((f) => h('button', { type: 'button', class: 'pic', 'aria-label': T("查看图片 {0}", f.name), onclick: () => viewImage(f) }, pic(f, 'thumb')))) : null,
+    docs.map((f) => f.expired ? h('div', { class: 'att row', style: 'gap:12px;opacity:.7' },
+      h('span', { class: 'ic' }, ico('file')),
+      h('span', { class: 'grow', style: 'display:block' },
+        h('span', { class: 'b', style: 'display:block;overflow-wrap:anywhere' }, f.name),
+        h('span', { class: 'muted small' }, f.type === 'image' ? T("图片已过期，服务器已清除") : T("文件已过期，服务器已清除"))))
+    : h('button', { type: 'button', class: 'att', 'aria-label': T("下载 {0}", f.name), onclick: saveFile(f) },
+      h('span', { class: 'ic' }, ico('file')),
+      h('span', { class: 'grow', style: 'display:block' },
+        h('span', { class: 'b', style: 'display:block;overflow-wrap:anywhere' }, f.name),
+        h('span', { class: 'muted small' }, fileSize(f.size))),
+      ico('down', 18))),
+    body);
+  pressable(content, (x, y) => msgMenu(m, c, canPost, x, y));
+  body = content;
+  return h('div', { class: 'msg' + (mine ? ' mine' : ''), 'data-mid': m.id, style: tone ? `--tone:${tone}` : null },
     mine ? null : sq(sender, 'sm'),
     h('div', { class: 'col' },
       h('div', { class: 'who' }, mine ? null : [h('b', {}, nameOf(sender)), ' · '], shortTime(m.created_at), m.receipt ? ' · ' + receiptText(m.receipt) : null),
@@ -1715,10 +1935,30 @@ function renderChat() {
   const input = field('draft-' + c.id, { rows: 1, placeholder: T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
   const sendNow = act(async () => {
     const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-    try { await api('POST', '/api/messages', { to: c.id, text }); } catch (e) { input.value = text; throw e; }
+    const files = S.files[c.id] || [], reply = S.reply[c.id];
+    if (S.uploading) throw new Error(T("文件还在上传，稍等一下"));
+    if (!text && !files.length) return;
+    // The page may be rebuilt while this is on its way, so the box is looked up again afterwards.
+    const box = () => document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input;
+    input.value = ''; delete S.files[c.id]; delete S.reply[c.id];
+    try {
+      await api('POST', '/api/messages', { to: c.id, text, reply_to: reply?.id, attachments: files.length ? files.map((f) => f.id) : undefined });
+      toNewest = Date.now() + 3000; // it shows up with the next update from the server
+      render();
+    } catch (e) {
+      if (!box().value) box().value = text;
+      if (files.length) S.files[c.id] = files;
+      if (reply) S.reply[c.id] = reply;
+      render();
+      throw e;
+    }
   });
+  // Pictures pasted into the box are sent like chosen ones.
+  input.addEventListener('paste', (e) => {
+    const pasted = [...(e.clipboardData?.files || [])];
+    if (pasted.length) { e.preventDefault(); addFiles(c.id, pasted); }
+  });
+  const quoting = S.reply[c.id], waiting = S.files[c.id] || [];
   // Typing @ offers the members of this chat (and "everyone" in a group); what follows the @
   // narrows the list by name or username. Arrow keys move, Enter or a tap picks, Esc closes.
   const menu = h('div', { class: 'ac', role: 'listbox', 'aria-label': T("可以 @ 的成员"), hidden: true });
@@ -1778,13 +2018,24 @@ function renderChat() {
       segs(task.status), statusChip(task.status)) : null,
     S.stale ? h('div', { style: 'margin:0 14px 8px' }, staleNotice()) : null,
     scheduledBar(c.id),
-    h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c.members))
+    h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c, canPost))
       // Still on its way: say nothing rather than claim the chat is empty.
       : S.msgsFor === c.id ? h('div', { class: 'empty' }, T("还没有消息，打个招呼吧。")) : null),
     canPost ? [
       h('div', { class: 'quick' },
         ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, T("交给 ") + nameOf(m))),
         others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, T("派个任务")) : null),
+      quoting || waiting.length || S.uploading ? h('div', { class: 'replybar' },
+        quoting ? h('div', { class: 'row' },
+          h('span', { class: 'ic-s' }, ico('quote', 16)),
+          h('span', { class: 'grow cut small' }, h('b', {}, quoting.sender.id === S.me.id ? T("你") : nameOf(quoting.sender)), '  ', quoteText(quoting)),
+          h('button', { type: 'button', class: 'x', 'aria-label': T("取消引用"), onclick: () => { delete S.reply[c.id]; render(); } }, ico('close', 16))) : null,
+        waiting.length || S.uploading ? h('div', { class: 'fchips' },
+          waiting.map((f) => h('span', { class: 'fchip' },
+            f.type === 'image' ? pic(f, 'mini') : h('span', { class: 'ic-s' }, ico('file', 16)),
+            h('span', { class: 'cut' }, f.name),
+            h('button', { type: 'button', class: 'x', 'aria-label': T("不发送 {0}", f.name), onclick: () => { S.files[c.id] = waiting.filter((x) => x !== f); render(); } }, ico('close', 14)))),
+          S.uploading ? h('span', { class: 'muted small', role: 'status' }, T("正在上传…")) : null) : null) : null,
       h('div', { id: 'composer' }, menu, input,
         h('button', { class: 'round clock', 'aria-label': T("定时发送"), title: T("定时发送"), onclick: act(async () => {
           const text = input.value.trim();
@@ -1792,6 +2043,9 @@ function renderChat() {
           pickTime(c.id, text, convTitle(c), { draft: 'draft-' + c.id });
         }) }, ico('alarm')),
         h('button', { class: 'round send', 'aria-label': T("发送"), onclick: sendNow }, ico('send'))),
+      h('div', { class: 'tools' },
+        h('button', { type: 'button', class: 'sm plain', title: T("发送图片：拍照或从相册选"), onclick: () => pickFiles('image', c.id) }, ico('image', 18), T("图片")),
+        h('button', { type: 'button', class: 'sm plain', title: T("发送文件"), onclick: () => pickFiles('file', c.id) }, ico('file', 18), T("文件"))),
     ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。")));
 }
 

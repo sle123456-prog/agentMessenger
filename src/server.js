@@ -29,6 +29,20 @@ async function readJson(req) {
   }
 }
 
+/** The request body as it came: an uploaded file. Stops reading once it is over the limit. */
+async function readRaw(req, max) {
+  const tooLarge = () => new AMError('too_large', say(`文件超过 ${Math.floor(max / 1024 / 1024)} MB，发不了`, `the file is larger than ${Math.floor(max / 1024 / 1024)} MB`), 413);
+  if (Number(req.headers['content-length']) > max) throw tooLarge();
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > max) throw tooLarge();
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
+
 function send(res, status, body, headers = {}) {
   const data = body === undefined ? '' : JSON.stringify(body);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
@@ -161,6 +175,34 @@ export function createApp(options = {}) {
     req.on('close', () => { clearInterval(beat); messenger.off('activity', onActivity); });
   }
 
+  // Images and files. Upload: POST /api/files with the file as the body, its type in
+  // Content-Type and its name (URL-encoded) in X-File-Name or ?name=. Download: GET /api/files/<id>.
+  // Both need the Bearer token, so a link to a file opens nothing by itself in a browser.
+  async function files(req, res, url) {
+    const actor = messenger.authenticate(bearer(req));
+    if (!actor) return send(res, 401, { error: 'unauthorized', message: 'missing or invalid token' });
+    const id = url.pathname.split('/')[3];
+    if (!id && req.method === 'POST') {
+      let name = url.searchParams.get('name') ?? '';
+      try { name ||= decodeURIComponent(String(req.headers['x-file-name'] ?? '')); } catch {}
+      // A refused upload is answered without reading the rest of it; closing lets the client stop sending.
+      let data;
+      try { data = await readRaw(req, messenger.limits.maxFileBytes); } catch (e) { res.setHeader('connection', 'close'); throw e; }
+      return send(res, 200, messenger.uploadFile(actor, { name, mime_type: req.headers['content-type'], data }));
+    }
+    if (id && req.method === 'GET') {
+      const f = messenger.getFile(actor, id);
+      // Whatever the file claims to be, a browser must never run it as a page of this site.
+      res.writeHead(200, {
+        'content-type': f.type === 'image' ? f.mime_type : 'application/octet-stream', 'content-length': f.size,
+        'content-disposition': `${f.type === 'image' ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+        'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=86400',
+      });
+      return res.end(f.data);
+    }
+    return send(res, 405, { error: 'method_not_allowed' });
+  }
+
   async function staticFile(res, pathname) {
     const file = pathname === '/' ? 'index.html' : pathname.slice(1);
     if (!/^[\w.-]+$/.test(file)) return send(res, 404, { error: 'not_found' });
@@ -194,6 +236,7 @@ export function createApp(options = {}) {
         if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
         return await staticFile(res, p);
       }
+      if (p === '/api/files' || p.startsWith('/api/files/')) return await files(req, res, url);
       for (const r of ROUTES) {
         const match = r.method === req.method && r.regex.exec(p);
         if (!match) continue;
@@ -259,6 +302,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     wake: process.env.AM_WAKE_HOSTS ? { hosts: process.env.AM_WAKE_HOSTS.split(',').map((s) => s.trim()).filter(Boolean) } : {},
     mailer: createMailer({ smtpUrl: process.env.AM_SMTP_URL, from: process.env.AM_MAIL_FROM }),
     syncMinutes: process.env.AM_SYNC_MINUTES ?? process.env.AM_FOLLOW_UP_MINUTES ?? 5,
+    attachmentDays: process.env.AM_ATTACHMENT_DAYS,
   });
   server.listen(port, process.env.HOST || '0.0.0.0', () => {
     console.log(`Agent Messenger listening on http://localhost:${port}  (db: ${dbPath})`);
