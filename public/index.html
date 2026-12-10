@@ -411,6 +411,9 @@ const EN = {
   "第一条消息": "First message",
   "没有等待发送的消息。": "Nothing is waiting to be sent.",
   "取消发送": "Cancel sending",
+  "立即发送": "Send now",
+  "已发送": "Sent",
+  "现在就把这条消息发给 {0}？": "Send this message to {0} now?",
   "知道了，删除": "OK, delete",
   "修改": "Edit",
   "原定 {0} 发送，没有成功：{1}。": "Was due at {0} and could not be sent: {1}.",
@@ -2565,6 +2568,12 @@ const SHEETS = {
   scheduled(s) {
     const list = scheduledFor(s.conv);
     const drop = (x) => act(async () => { await api('DELETE', `/api/scheduled/${x.id}`); await refresh(); });
+    const sendNow = (x) => act(async () => {
+      if (!confirm(T("现在就把这条消息发给 {0}？", x.to_label))) return;
+      await api('POST', `/api/scheduled/${x.id}/send`);
+      toast.ok(T("已发送"));
+      await refresh();
+    });
     return sheetBox(T("定时消息"),
       list.length ? list.map((x) => h('div', { class: 'card stack' },
         h('div', { class: 'row' },
@@ -2576,6 +2585,7 @@ const SHEETS = {
         h('div', { class: 'row wrap' },
           // Only whoever scheduled it may reword or move it; an owner may still cancel their AI's.
           x.status === 'pending' && x.sender === S.me.handle ? h('button', { class: 'sm primary', onclick: () => pickTime(x.to, x.text, x.to_label, { edit: x.id, back: s, files: x.attachments, quoted: x.quoted }, x.send_at) }, T("修改")) : null,
+          x.status === 'pending' && x.sender === S.me.handle ? h('button', { class: 'sm', onclick: sendNow(x) }, T("立即发送")) : null,
           h('button', { class: 'sm', onclick: drop(x) }, x.status === 'failed' ? T("知道了，删除") : T("取消发送")))))
         : h('div', { class: 'empty' }, T("没有等待发送的消息。")));
   },

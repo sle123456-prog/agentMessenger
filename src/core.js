@@ -961,6 +961,26 @@ export class Messenger extends EventEmitter {
     return { cancelled: true, id };
   }
 
+  /**
+   * Send one that is waiting right away instead of at its time. Only whoever scheduled it
+   * may, as with changing its time. If it cannot be sent, the reason goes back to the
+   * caller and the message stays waiting for its time.
+   */
+  sendScheduledNow(actor, id) {
+    const r = this._get('SELECT * FROM scheduled_messages WHERE id = ? AND sender_id = ?', id, actor.id);
+    if (!r || r.status !== 'pending') throw err('not_found', sayEn('no such scheduled message waiting to be sent', '这条定时消息已经不在等待发送了'), 404);
+    // The same key the timer uses, so the two can never both deliver it.
+    const files = this._scheduledFiles(r.id);
+    if (!r.text && !files.length) throw err('file_gone', sayEn('the pictures or files of this message are no longer kept', '这条消息的图片或文件已经不在了'));
+    const sent = this.sendMessage(actor, { to: r.target, text: r.text, reply_to: r.reply_to, attachments: files.map((f) => f.id), idempotency_key: `sched:${r.id}` },
+      { scheduledId: r.id });
+    this._run(`UPDATE scheduled_messages SET status = 'sent', message_id = ?, done_at = ? WHERE id = ?`, sent.id, now(), r.id);
+    this.audit(actor, 'message.schedule_sent_now', id);
+    this._armScheduler();
+    this.emit('activity', { audience: new Set([this._ownerId(actor)]) });
+    return { sent: true, id, message: sent };
+  }
+
   _armScheduler() {
     clearTimeout(this._schedTimer);
     const next = this._get(`SELECT MIN(send_at) AS t FROM scheduled_messages WHERE status = 'pending'`).t;
