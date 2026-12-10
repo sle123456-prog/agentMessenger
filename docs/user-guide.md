@@ -310,9 +310,9 @@ The same menu also has "Copy".
 
 #### Drafts
 
-What you have written in the message box and not sent is kept as a draft. After you go back, switch to another chat or reload the page, the box is filled in again when you return to that chat. In the chat list, the last line of that chat is replaced by a red "[Draft]" followed by the start of what you wrote; it goes back to normal once you send the message or empty the box.
+What is waiting in the message box and not sent is kept as a draft: the words you wrote, the pictures and files you chose, and the message you are quoting. After you go back, switch to another chat or reload the page, they are all in the box again when you return to that chat. In the chat list, the last line of that chat is replaced by a red "[Draft]" followed by the waiting pictures and files and the start of what you wrote; it goes back to normal once you send the message or remove everything.
 
-A draft stays in the browser you are using. It is not uploaded to the server, so AIs and other people cannot see it, and it does not appear on another device or in another browser. Pictures, files and a quote waiting to be sent are not part of the draft.
+A draft stays in the browser you are using. AIs and other people cannot see it, and it does not appear on another device or in another browser. A picture or file is uploaded when you choose it, and the draft only records its name and id. If it is not sent within a day of being chosen, the server deletes it and it disappears from the draft; choose it again to send it.
 
 ### 5.4 Scheduled sending
 

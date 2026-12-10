@@ -541,6 +541,7 @@ const EN = {
   "输入消息": "Message",
   "说点什么…": "Say something…",
   "[草稿]": "[Draft]",
+  "引用：": "Quote: ",
   "选一个对话，或者从首页接入一个 AI。": "Pick a chat, or connect an AI from Home.",
   "查看任务": "View task",
   "看看结果": "See the result",
@@ -796,7 +797,7 @@ const store = {
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
 const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
-  reply: {}, files: {}, uploading: 0 }; // per chat: the message being quoted, files waiting to be sent
+  uploading: 0 };
 const root = document.getElementById('root');
 
 function toast(msg, ok = false) {
@@ -1218,23 +1219,57 @@ function keepFields() {
     }
   };
 }
-// What was typed into a chat's box and not sent yet. It is kept in this browser, per account, so
-// it is still there after leaving the chat, switching to another one or reloading the page.
+// What is waiting in a chat's box and not sent yet: the words typed, the pictures and files chosen
+// and the message being quoted. It is kept in this browser, per account, so it is still there
+// after leaving the chat, switching to another one or reloading the page. A file was uploaded
+// when it was chosen, so the draft only holds its id, name and size.
+const DRAFT_FILE_MS = 23 * 3600_000; // the server drops an upload that was not sent after a day
 const drafts = {
   user: null, all: {},
   key() { return 'am_drafts_' + S.me?.id; },
+  blank: (d) => !d.text.trim() && !d.files.length && !d.reply,
   load() {
     if (this.user === S.me?.id) return this.all;
     this.user = S.me?.id; this.all = {};
-    try { const v = JSON.parse(localStorage.getItem(this.key()) || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) this.all = v; } catch {}
+    let saved = {};
+    try { const v = JSON.parse(localStorage.getItem(this.key()) || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) saved = v; } catch {}
+    for (const [conv, v] of Object.entries(saved)) {
+      const o = typeof v === 'string' ? { text: v } : v && typeof v === 'object' ? v : {}; // once, a draft was only its text
+      const d = { text: typeof o.text === 'string' ? o.text : '',
+        files: (Array.isArray(o.files) ? o.files : []).filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string'),
+        reply: o.reply && typeof o.reply.id === 'string' && o.reply.sender && typeof o.reply.text === 'string' ? o.reply : null };
+      if (!this.blank(d)) this.all[conv] = d;
+    }
     return this.all;
   },
-  get(conv) { const v = this.load()[conv]; return typeof v === 'string' ? v : ''; },
-  set(conv, text) {
-    const all = this.load();
-    if (text.trim()) all[conv] = text; else delete all[conv];
-    try { Object.keys(all).length ? localStorage.setItem(this.key(), JSON.stringify(all)) : localStorage.removeItem(this.key()); } catch {}
+  save() { try { Object.keys(this.all).length ? localStorage.setItem(this.key(), JSON.stringify(this.all)) : localStorage.removeItem(this.key()); } catch {} },
+  /** The draft of one chat. Files the server no longer keeps are left out. */
+  of(conv) {
+    const d = this.load()[conv];
+    if (!d) return { text: '', files: [], reply: null };
+    const fresh = d.files.filter((f) => Date.now() - f.at < DRAFT_FILE_MS);
+    if (fresh.length !== d.files.length) this.change(conv, (x) => { x.files = fresh; });
+    return d;
   },
+  change(conv, fn) {
+    const all = this.load(), d = all[conv] || { text: '', files: [], reply: null };
+    fn(d);
+    if (this.blank(d)) delete all[conv]; else all[conv] = d;
+    this.save();
+  },
+  get(conv) { return this.of(conv).text; },
+  set(conv, text) { this.change(conv, (d) => { d.text = text; }); },
+  files(conv) { return this.of(conv).files; },
+  setFiles(conv, files) { this.change(conv, (d) => { d.files = files; }); },
+  reply(conv) { return this.of(conv).reply; },
+  // Of the quoted message, only what is shown above the box is kept.
+  setReply(conv, m) {
+    this.change(conv, (d) => {
+      d.reply = m ? { id: m.id, sender: { id: m.sender.id, handle: m.sender.handle, display_name: m.sender.display_name, deleted: m.sender.deleted || undefined },
+        text: String(m.text || '').trim().split('\n')[0].slice(0, 300), attachments: (m.attachments || []).map((f) => ({ name: f.name, type: f.type })) } : null;
+    });
+  },
+  clear(conv) { this.change(conv, (d) => { d.text = ''; d.files = []; d.reply = null; }); },
 };
 // Another tab of the same account changed a draft: read them again next time.
 addEventListener('storage', (e) => { if (e.key === drafts.key()) drafts.user = null; });
@@ -1487,9 +1522,10 @@ function renderTabbar() {
 
 // ---------- views ----------
 function convCard(c) {
-  // Words left unsent in a chat are marked in the list, except for the chat that is on screen.
+  // What is left unsent in a chat is marked in the list, except for the chat that is on screen.
   const onScreen = c.id === S.current && (S.open || !mobile());
-  const draft = onScreen ? '' : drafts.get(c.id).trim().replace(/\s+/g, ' ');
+  const d = onScreen ? null : drafts.of(c.id);
+  const draft = d && ([d.files.length ? attLabel(d.files) : '', d.text.trim().replace(/\s+/g, ' ')].filter(Boolean).join(' ') || (d.reply ? T("引用：") + quoteText(d.reply) : ''));
   return h('button', { class: 'card' + (c.id === S.current && !mobile() ? ' active' : ''), onclick: openConv(c.id) },
     convAvatar(c),
     h('span', { class: 'grow', style: 'display:block' },
@@ -1810,9 +1846,8 @@ function pickFiles(kind, convId) {
 }
 /** Upload what was chosen; it then waits above the box and goes out with the next message. */
 async function addFiles(convId, files) {
-  const list = (S.files[convId] ||= []);
   for (const f of files) {
-    if (list.length >= MAX_FILES) { toast(T("一条消息最多带 {0} 个附件", MAX_FILES)); break; }
+    if (drafts.files(convId).length >= MAX_FILES) { toast(T("一条消息最多带 {0} 个附件", MAX_FILES)); break; }
     S.uploading++; render();
     try {
       const res = await fetch('/api/files', { method: 'POST', body: f,
@@ -1820,7 +1855,7 @@ async function addFiles(convId, files) {
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.message || json.error || res.statusText);
       if (json.type === 'image') blobs.set(json.id, Promise.resolve(URL.createObjectURL(f))); // already here: no need to fetch it back
-      (S.files[convId] ||= list).push(json);
+      drafts.setFiles(convId, [...drafts.files(convId), { ...json, at: Date.now() }]);
     } catch (e) { toast(T("“{0}”没传上去：{1}", f.name, e.message)); }
     S.uploading--; render();
   }
@@ -1837,7 +1872,7 @@ async function copyText(text) {
 }
 /** Quote a message: it shows above the box, and in a group its sender is mentioned to begin with. */
 function quoteMsg(m, c) {
-  S.reply[c.id] = m;
+  drafts.setReply(c.id, m);
   const box = document.querySelector('#composer textarea');
   if (box) {
     if (c.kind === 'group' && m.sender.id !== S.me.id && !m.sender.deleted) {
@@ -1961,21 +1996,19 @@ function renderChat() {
   input.value = drafts.get(c.id);
   const sendNow = act(async () => {
     const text = input.value.trim();
-    const files = S.files[c.id] || [], reply = S.reply[c.id];
+    const files = drafts.files(c.id), reply = drafts.reply(c.id);
     if (S.uploading) throw new Error(T("文件还在上传，稍等一下"));
     if (!text && !files.length) return;
     // The page may be rebuilt while this is on its way, so the box is looked up again afterwards.
     const box = () => document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input;
-    input.value = ''; drafts.set(c.id, ''); delete S.files[c.id]; delete S.reply[c.id];
+    input.value = ''; drafts.clear(c.id);
     try {
       await api('POST', '/api/messages', { to: c.id, text, reply_to: reply?.id, attachments: files.length ? files.map((f) => f.id) : undefined });
       toNewest = Date.now() + 3000; // it shows up with the next update from the server
       render();
     } catch (e) {
       if (!box().value) box().value = text;
-      drafts.set(c.id, box().value);
-      if (files.length) S.files[c.id] = files;
-      if (reply) S.reply[c.id] = reply;
+      drafts.change(c.id, (d) => { d.text = box().value; if (files.length) d.files = files; if (reply) d.reply = reply; });
       render();
       throw e;
     }
@@ -1985,7 +2018,7 @@ function renderChat() {
     const pasted = [...(e.clipboardData?.files || [])];
     if (pasted.length) { e.preventDefault(); addFiles(c.id, pasted); }
   });
-  const quoting = S.reply[c.id], waiting = S.files[c.id] || [];
+  const quoting = drafts.reply(c.id), waiting = drafts.files(c.id);
   // Typing @ offers the members of this chat (and "everyone" in a group); what follows the @
   // narrows the list by name or username. Arrow keys move, Enter or a tap picks, Esc closes.
   const menu = h('div', { class: 'ac', role: 'listbox', 'aria-label': T("可以 @ 的成员"), hidden: true });
@@ -2057,12 +2090,12 @@ function renderChat() {
         quoting ? h('div', { class: 'row' },
           h('span', { class: 'ic-s' }, ico('quote', 16)),
           h('span', { class: 'grow cut small' }, h('b', {}, quoting.sender.id === S.me.id ? T("你") : nameOf(quoting.sender)), '  ', quoteText(quoting)),
-          h('button', { type: 'button', class: 'x', 'aria-label': T("取消引用"), onclick: () => { delete S.reply[c.id]; render(); } }, ico('close', 16))) : null,
+          h('button', { type: 'button', class: 'x', 'aria-label': T("取消引用"), onclick: () => { drafts.setReply(c.id, null); render(); } }, ico('close', 16))) : null,
         waiting.length || S.uploading ? h('div', { class: 'fchips' },
           waiting.map((f) => h('span', { class: 'fchip' },
             f.type === 'image' ? pic(f, 'mini') : h('span', { class: 'ic-s' }, ico('file', 16)),
             h('span', { class: 'cut' }, f.name),
-            h('button', { type: 'button', class: 'x', 'aria-label': T("不发送 {0}", f.name), onclick: () => { S.files[c.id] = waiting.filter((x) => x !== f); render(); } }, ico('close', 14)))),
+            h('button', { type: 'button', class: 'x', 'aria-label': T("不发送 {0}", f.name), onclick: () => { drafts.setFiles(c.id, waiting.filter((x) => x !== f)); render(); } }, ico('close', 14)))),
           S.uploading ? h('span', { class: 'muted small', role: 'status' }, T("正在上传…")) : null) : null) : null,
       h('div', { id: 'composer' }, menu, input,
         h('button', { class: 'round clock', 'aria-label': T("定时发送"), title: T("定时发送"), onclick: act(async () => {
