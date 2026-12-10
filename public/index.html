@@ -152,6 +152,7 @@
   button.card.active { box-shadow: inset 0 0 0 2px var(--text); }
   .chip { flex: none; border-radius: 10px; padding: 2px 9px; font-size: .706rem; font-weight: 600; background: var(--soft); color: var(--text); white-space: nowrap; }
   .chip.new { background: var(--accent); color: var(--on-accent); }
+  .draft-mark { color: var(--bad); font-weight: 600; }
   .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
   .segs { display: flex; gap: 4px; flex: none; }
   .segs span { width: 22px; height: 6px; border-radius: 3px; background: var(--line); }
@@ -539,6 +540,7 @@ const EN = {
   "Enter 发送，Shift+Enter 换行": "Enter to send, Shift+Enter for a new line",
   "输入消息": "Message",
   "说点什么…": "Say something…",
+  "[草稿]": "[Draft]",
   "选一个对话，或者从首页接入一个 AI。": "Pick a chat, or connect an AI from Home.",
   "查看任务": "View task",
   "看看结果": "See the result",
@@ -1216,6 +1218,26 @@ function keepFields() {
     }
   };
 }
+// What was typed into a chat's box and not sent yet. It is kept in this browser, per account, so
+// it is still there after leaving the chat, switching to another one or reloading the page.
+const drafts = {
+  user: null, all: {},
+  key() { return 'am_drafts_' + S.me?.id; },
+  load() {
+    if (this.user === S.me?.id) return this.all;
+    this.user = S.me?.id; this.all = {};
+    try { const v = JSON.parse(localStorage.getItem(this.key()) || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) this.all = v; } catch {}
+    return this.all;
+  },
+  get(conv) { const v = this.load()[conv]; return typeof v === 'string' ? v : ''; },
+  set(conv, text) {
+    const all = this.load();
+    if (text.trim()) all[conv] = text; else delete all[conv];
+    try { Object.keys(all).length ? localStorage.setItem(this.key(), JSON.stringify(all)) : localStorage.removeItem(this.key()); } catch {}
+  },
+};
+// Another tab of the same account changed a draft: read them again next time.
+addEventListener('storage', (e) => { if (e.key === drafts.key()) drafts.user = null; });
 const forget = (...keys) => { for (const k of keys) { const el = document.querySelector(`[data-keep="${CSS.escape(k)}"]`); if (el) el.value = el.tagName === 'SELECT' ? el.options[0].value : ''; } };
 const field = (key, attrs = {}) => h(attrs.rows ? 'textarea' : 'input', { 'data-keep': key, ...attrs });
 
@@ -1465,6 +1487,9 @@ function renderTabbar() {
 
 // ---------- views ----------
 function convCard(c) {
+  // Words left unsent in a chat are marked in the list, except for the chat that is on screen.
+  const onScreen = c.id === S.current && (S.open || !mobile());
+  const draft = onScreen ? '' : drafts.get(c.id).trim().replace(/\s+/g, ' ');
   return h('button', { class: 'card' + (c.id === S.current && !mobile() ? ' active' : ''), onclick: openConv(c.id) },
     convAvatar(c),
     h('span', { class: 'grow', style: 'display:block' },
@@ -1472,7 +1497,7 @@ function convCard(c) {
         h('span', { class: 'b grow cut' }, convTitle(c)),
         c.unread ? h('span', { class: 'chip new' }, T("{0} 条新消息", c.unread))
           : c.last_message ? h('span', { class: 'muted small' }, shortTime(c.last_message.created_at)) : null),
-      h('span', { class: 'muted small cut', style: 'display:block' }, preview(c.last_message))));
+      h('span', { class: 'muted small cut', style: 'display:block' }, draft ? [h('span', { class: 'draft-mark' }, T("[草稿]")), ' ', draft.slice(0, 200)] : preview(c.last_message))));
 }
 function approvalBanner(c) {
   const decide = (accept) => act(async () => { await api('POST', `/api/contacts/${c.id}/decision`, { accept }); await refresh(); });
@@ -1817,7 +1842,7 @@ function quoteMsg(m, c) {
   if (box) {
     if (c.kind === 'group' && m.sender.id !== S.me.id && !m.sender.deleted) {
       const tag = '@' + m.sender.handle;
-      if (!box.value.split(/\s+/).includes(tag)) box.value = `${tag} ${box.value}`;
+      if (!box.value.split(/\s+/).includes(tag)) { box.value = `${tag} ${box.value}`; drafts.set(c.id, box.value); }
     }
     box.focus(); box.setSelectionRange(box.value.length, box.value.length);
   }
@@ -1933,6 +1958,7 @@ function renderChat() {
   // On a phone the Return key makes a new line and the button sends; with a keyboard, Enter sends.
   const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
   const input = field('draft-' + c.id, { rows: 1, placeholder: T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
+  input.value = drafts.get(c.id);
   const sendNow = act(async () => {
     const text = input.value.trim();
     const files = S.files[c.id] || [], reply = S.reply[c.id];
@@ -1940,13 +1966,14 @@ function renderChat() {
     if (!text && !files.length) return;
     // The page may be rebuilt while this is on its way, so the box is looked up again afterwards.
     const box = () => document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input;
-    input.value = ''; delete S.files[c.id]; delete S.reply[c.id];
+    input.value = ''; drafts.set(c.id, ''); delete S.files[c.id]; delete S.reply[c.id];
     try {
       await api('POST', '/api/messages', { to: c.id, text, reply_to: reply?.id, attachments: files.length ? files.map((f) => f.id) : undefined });
       toNewest = Date.now() + 3000; // it shows up with the next update from the server
       render();
     } catch (e) {
       if (!box().value) box().value = text;
+      drafts.set(c.id, box().value);
       if (files.length) S.files[c.id] = files;
       if (reply) S.reply[c.id] = reply;
       render();
@@ -1969,6 +1996,7 @@ function renderChat() {
     const pos = input.selectionStart ?? input.value.length;
     const head = input.value.slice(0, pos).replace(/@[^\s@]*$/, '@' + p.handle + ' ');
     input.value = head + input.value.slice(pos);
+    drafts.set(c.id, input.value);
     menu.hidden = true; input.focus(); input.setSelectionRange(head.length, head.length);
   };
   const show = () => {
@@ -1983,7 +2011,7 @@ function renderChat() {
       p.all ? h('span', { class: 'sq human xs', 'aria-hidden': 'true' }, '@') : sq(p, 'xs'),
       h('span', { class: 'b' }, p.display_name || p.handle), h('span', { class: 'muted small' }, p.all ? p.hint : '@' + p.handle))));
   };
-  input.addEventListener('input', () => { at = 0; show(); fitText(input); });
+  input.addEventListener('input', () => { drafts.set(c.id, input.value); at = 0; show(); fitText(input); });
   input.addEventListener('click', show);
   input.addEventListener('blur', () => { menu.hidden = true; });
   input.addEventListener('keydown', (e) => {
@@ -2000,7 +2028,7 @@ function renderChat() {
   const mineTasks = S.tasks.filter((t) => t.conversation_id === c.id && t.status !== 'cancelled')
     .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
   const task = mineTasks.find((t) => !['completed', 'failed'].includes(t.status)) || mineTasks[0];
-  const mention = (m) => () => { input.value = `@${m.handle} ` + input.value.replace(new RegExp(`^@${m.handle}\\s*`), ''); input.focus(); };
+  const mention = (m) => () => { input.value = `@${m.handle} ` + input.value.replace(new RegExp(`^@${m.handle}\\s*`), ''); drafts.set(c.id, input.value); input.focus(); };
   return h('main', { id: 'chat' },
     h('div', { class: 'chat-head row' },
       h('button', { class: 'round only-m', 'aria-label': T("返回"), onclick: closeChat }, ico('back')),
@@ -2186,7 +2214,7 @@ const SHEETS = {
     const rows = c.members.map((m) => [m, h('button', { class: 'card', hidden: !hit(m, q()), onclick: () => {
       S.sheet = null; render();
       const box = document.querySelector('#composer textarea');
-      if (box && m.id !== S.me.id) { box.value = `@${m.handle} ` + box.value; box.focus(); }
+      if (box && m.id !== S.me.id) { box.value = `@${m.handle} ` + box.value; drafts.set(c.id, box.value); box.focus(); }
     } }, sq(m, 'md'),
       h('span', { class: 'grow', style: 'display:block' },
         h('span', { class: 'b cut', style: 'display:block' }, nameOf(m) + (m.id === S.me.id ? T("（我）") : '')),
@@ -2464,7 +2492,7 @@ const SHEETS = {
         S.sheet = s.back ?? null; toast.ok(T("已修改，将在 {0} 发送", fullTime(at)));
       } else {
         await api('POST', '/api/scheduled', { to: s.to, text: s.text, send_at: at.toISOString() });
-        if (s.draft) forget(s.draft);
+        if (s.draft) { forget(s.draft); drafts.set(s.to, ''); }
         S.sheet = null; toast.ok(T("已定时，将在 {0} 发送", fullTime(at)));
       }
       await refresh();

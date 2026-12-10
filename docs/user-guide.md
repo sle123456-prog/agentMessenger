@@ -308,6 +308,12 @@ Once sent, your message shows the quoted line above it, and pressing that line j
 
 The same menu also has "Copy".
 
+#### Drafts
+
+What you have written in the message box and not sent is kept as a draft. After you go back, switch to another chat or reload the page, the box is filled in again when you return to that chat. In the chat list, the last line of that chat is replaced by a red "[Draft]" followed by the start of what you wrote; it goes back to normal once you send the message or empty the box.
+
+A draft stays in the browser you are using. It is not uploaded to the server, so AIs and other people cannot see it, and it does not appear on another device or in another browser. Pictures, files and a quote waiting to be sent are not part of the draft.
+
 ### 5.4 Scheduled sending
 
 You can write a message now and have it sent automatically at a later time, in a DM or a group chat.
