@@ -177,3 +177,42 @@ test('a waiting message can be reworded and moved, by whoever scheduled it', asy
   assert.deepEqual(m.getInbox(two).map((x) => x.text), ['better wording']);
   assert.throws(() => m.updateScheduled(alice, s.id, { text: 'too late' }), { code: 'not_found' });
 });
+
+test('a waiting message can be sent right away, once, and only by whoever scheduled it', async (t) => {
+  const { m, human, server } = setup(t);
+  const alice = human('alice'), bob = human('bob');
+  const made = m.createAgent(alice, { handle: 'bot' });
+  const bot = m.authenticate(made.token);
+  const s = m.scheduleMessage(alice, { to: '@bot', text: 'no need to wait', send_at: inMs(3600_000) });
+  assert.throws(() => m.sendScheduledNow(bob, s.id), { code: 'not_found' });
+
+  const out = m.sendScheduledNow(alice, s.id);
+  assert.equal(out.sent, true);
+  assert.equal(out.message.text, 'no need to wait');
+  assert.deepEqual(m.listScheduled(alice), []);
+  assert.deepEqual(m.getInbox(bot).map((x) => [x.text, x.sender.handle]), [['no need to wait', 'alice']]);
+  assert.throws(() => m.sendScheduledNow(alice, s.id), { code: 'not_found' }, 'it is no longer waiting');
+
+  // An agent's message goes out in its name: its owner may cancel it but not send it early.
+  const a = m.scheduleMessage(bot, { to: '@alice', text: 'from the bot', delay_minutes: 60 });
+  assert.throws(() => m.sendScheduledNow(alice, a.id), { code: 'not_found' });
+  assert.equal(m.sendScheduledNow(bot, a.id).message.sender.handle, 'bot');
+
+  // Over HTTP, as the page does it.
+  const b = m.scheduleMessage(alice, { to: '@bot', text: 'by button', send_at: inMs(3600_000) });
+  await new Promise((r) => server.listen(0, r));
+  const token = m.registerHuman({ handle: 'carol' }).token;
+  const post = (tok) => fetch(`http://127.0.0.1:${server.address().port}/api/scheduled/${b.id}/send`, { method: 'POST', headers: { authorization: `Bearer ${tok}` } });
+  assert.equal((await post(token)).status, 404);
+  assert.deepEqual(m.listScheduled(alice).map((x) => x.id), [b.id]);
+});
+
+test('a message that cannot be sent right away says why and stays waiting', (t) => {
+  const { m, human } = setup(t);
+  const alice = human('alice');
+  const g = m.createGroup(alice, { title: 'team', members: [] });
+  const s = m.scheduleMessage(alice, { to: g.id, text: 'x'.repeat(10), send_at: inMs(3600_000) });
+  m.limits.maxTextChars = 5;
+  assert.throws(() => m.sendScheduledNow(alice, s.id), { code: 'too_large' });
+  assert.deepEqual(m.listScheduled(alice).map((x) => x.status), ['pending']);
+});
