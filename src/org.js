@@ -9,7 +9,8 @@
 // its people. An account that belongs to no organization works exactly as before.
 import { createHash, randomBytes } from 'node:crypto';
 import { AMError } from './core.js';
-import { say } from './i18n.js';
+import { say, sayEn } from './i18n.js';
+import { roleExists, roleVersion, roleView } from './roles.js';
 
 const err = (code, message, status = 400, extra) => new AMError(code, message, status, extra);
 const now = () => new Date().toISOString();
@@ -60,6 +61,35 @@ export class Orgs {
   }
   _human(actor) {
     if (actor.kind !== 'human') throw err('forbidden', say('这一步需要本人在网页上操作', 'A person has to do this on the web page'), 403);
+  }
+
+  /**
+   * The role handbook chosen for an agent, and where it stands. It is "active", and handed to
+   * the agent, only once the agent's owner agreed to the version the server has now; chosen
+   * by an admin, or reworded by a later release, it is "pending" until the owner agrees.
+   */
+  _job(r, lang) {
+    const v = r.job_id ? roleView(r.job_id, lang) : null;
+    if (!v) return null;
+    return {
+      id: v.id, name: v.name, summary: v.summary,
+      status: r.job_version === v.version ? 'active' : 'pending',
+      changed: (r.job_version && r.job_version !== v.version) || undefined, // agreed to once, reworded since
+      assigned_by: r.job_by ? this.m._principal(r.job_by)?.handle ?? null : null,
+    };
+  }
+  _setJob(orgId, pid, id, by, agreed) {
+    this.m._run('UPDATE org_members SET job_id = ?, job_by = ?, job_version = ?, job_at = ? WHERE org_id = ? AND principal_id = ?',
+      id, id ? by : null, id && agreed ? roleVersion(id) : null, id ? now() : null, orgId, pid);
+    // A post nobody named yet takes the handbook's name once it is in force.
+    if (id && agreed) {
+      this.m._run('UPDATE org_members SET title = ? WHERE org_id = ? AND principal_id = ? AND title IS NULL',
+        roleView(id, say('zh', 'en')).name, orgId, pid);
+    }
+  }
+  _checkJob(id) {
+    if (!roleExists(id)) throw err('invalid', say('没有这份岗位说明书', 'No such role handbook'));
+    return id;
   }
 
   /** People to refresh when something in the organization changes. */
@@ -138,6 +168,11 @@ export class Orgs {
       id: o.id, name: o.name, role: o.role, status: o.status,
       invited_by: o.status === 'invited' ? this.m._principal(o.invited_by)?.handle ?? null : undefined,
       members: this.m._get(`SELECT COUNT(*) AS n FROM org_members WHERE org_id = ? AND status = 'active'`, o.id).n,
+      // Role handbooks chosen for this person's agents that wait for their agreement.
+      pending_jobs: actor.kind === 'human' ? this.m._all(
+        `SELECT om.* FROM org_members om JOIN principals a ON a.id = om.principal_id
+         WHERE om.org_id = ? AND a.owner_id = ? AND a.deleted_at IS NULL AND om.job_id IS NOT NULL`, o.id, actor.id,
+      ).filter((r) => this._job(r)?.status === 'pending').length : undefined,
     }));
   }
 
@@ -151,11 +186,16 @@ export class Orgs {
       `SELECT om.*, p.kind FROM org_members om JOIN principals p ON p.id = om.principal_id
        WHERE om.org_id = ? AND p.deleted_at IS NULL ORDER BY (p.kind = 'agent'), om.joined_at`, orgId,
     ).filter((r) => r.status === 'active' || manage) // who has been invited is the admins' business
-      .map((r) => ({
-        ...this.m.publicPrincipal(this.m._principal(r.principal_id)),
-        role: r.role, status: r.status, node_id: r.node_id, title: r.title, duties: r.duties,
-        is_head: heads.has(r.principal_id) || undefined,
-      }));
+      .map((r) => {
+        const job = this._job(r, say('zh', 'en'));
+        return {
+          ...this.m.publicPrincipal(this.m._principal(r.principal_id)),
+          role: r.role, status: r.status, node_id: r.node_id, title: r.title,
+          duties: r.duties ?? (job?.status === 'active' ? job.summary : null),
+          job: job ?? undefined,
+          is_head: heads.has(r.principal_id) || undefined,
+        };
+      });
     return {
       id: org.id, name: org.name, role: me.role, can_manage: manage, all_group_id: org.all_group_id,
       nodes: nodes.map((n) => ({
@@ -281,7 +321,7 @@ export class Orgs {
    * Bring someone in. A person is invited and joins when they accept: being listed in a
    * company is theirs to agree to. An agent is added by its own owner, who must be a member.
    */
-  add(actor, orgId, { handle, node_id, title } = {}) {
+  add(actor, orgId, { handle, node_id, title, job } = {}) {
     const me = this._member(actor, orgId);
     this._human(actor);
     const p = this.m.resolve(handle);
@@ -292,11 +332,13 @@ export class Orgs {
       if (p.owner_id !== actor.id) {
         throw err('forbidden', say(`@${p.handle} 是别人的 AI，只能由它的主人加入组织`, `@${p.handle} is someone else's AI; only its owner can add it`), 403);
       }
+      if (job) this._checkJob(job);
       this.m._run(
         `INSERT OR REPLACE INTO org_members(org_id, principal_id, role, node_id, title, status, invited_by, joined_at) VALUES (?,?,?,?,?,?,?,?)`,
         orgId, p.id, 'agent', node, t, 'active', actor.id, now());
+      if (job) this._setJob(orgId, p.id, this._checkJob(job), actor.id, true); // the owner's own choice needs no second agreement
       this._syncGroups(orgId, p.id);
-      this.m.audit(actor, 'org.agent_added', orgId, { agent: p.handle });
+      this.m.audit(actor, 'org.agent_added', orgId, { agent: p.handle, ...(job && { job }) });
     } else {
       if (!['owner', 'admin'].includes(me.role)) {
         throw err('forbidden', say('只有组织的所有者或管理员可以邀请成员', 'Only an owner or admin can invite people'), 403);
@@ -389,6 +431,13 @@ export class Orgs {
       this.m._run('UPDATE org_members SET title = ? WHERE org_id = ? AND principal_id = ?', clean(patch.title, 60) || null, orgId, p.id);
       changes.title = true;
     }
+    if (patch.job !== undefined && (patch.job || null) !== (r.job_id ?? null)) {
+      if (p.kind !== 'agent') throw err('invalid', say('岗位说明书只能给 AI', 'A role handbook is for an AI only'));
+      const id = patch.job ? this._checkJob(patch.job) : null;
+      // What an agent is told to do is its owner's to agree to: an admin's choice waits for that.
+      this._setJob(orgId, p.id, id, actor.id, p.owner_id === actor.id);
+      changes.job = id;
+    }
     if (patch.role !== undefined && patch.role !== r.role) {
       if (p.kind !== 'human' || !HUMAN_ROLES.includes(patch.role)) throw err('invalid', say('没有这种角色', 'No such role'));
       if (r.status !== 'active') throw err('invalid', say('对方还没有接受邀请', 'They have not accepted the invitation yet'));
@@ -403,6 +452,34 @@ export class Orgs {
     this.m.audit(actor, 'org.member_updated', orgId, { member: p.handle, ...changes }, this.m._ownerId(p));
     this._changed(orgId);
     return this.view(actor, orgId);
+  }
+
+  /** The owner of an agent agrees to the role handbook chosen for it, or turns it down. */
+  answerJob(actor, orgId, ref, accept) {
+    this._member(actor, orgId);
+    this._human(actor);
+    const p = this.m.resolve(ref);
+    const r = this._row(orgId, p.id);
+    if (!r || p.kind !== 'agent' || !this._job(r)) throw err('not_found', say('没有等你决定的岗位说明书', 'No role handbook is waiting for you here'), 404);
+    if (p.owner_id !== actor.id) {
+      throw err('forbidden', say(`只有 @${p.handle} 的主人可以决定`, `Only the owner of @${p.handle} can decide this`), 403);
+    }
+    this._setJob(orgId, p.id, accept ? r.job_id : null, r.job_by, true);
+    this.m.audit(actor, accept ? 'org.job_accepted' : 'org.job_declined', orgId, { agent: p.handle, job: r.job_id });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  /** The handbooks in force for an agent, in full: one for each organization where its owner agreed to one. */
+  jobs(agent) {
+    if (agent.kind !== 'agent') return [];
+    return this.m._all(
+      `SELECT om.*, o.name AS org_name FROM org_members om JOIN orgs o ON o.id = om.org_id
+       WHERE om.principal_id = ? AND om.status = 'active' AND om.job_id IS NOT NULL ORDER BY om.joined_at`, agent.id,
+    ).filter((r) => this._job(r)?.status === 'active').map((r) => {
+      const v = roleView(r.job_id, sayEn('en', 'zh'), { text: true });
+      return { organization: r.org_name, organization_id: r.org_id, role: v.name, summary: v.summary, handbook: v.text, version: v.version };
+    });
   }
 
   /** Take a member out; a person can also leave, and an owner can take their own agent out. */
@@ -469,7 +546,8 @@ export class Orgs {
         ).map((r) => ({
           handle: r.handle, name: r.display_name, kind: r.kind,
           owner: r.kind === 'agent' ? this.m._principal(r.owner_id)?.handle ?? null : undefined,
-          department: r.node_id ? path(r.node_id) : null, title: r.title ?? null, duties: r.duties ?? null,
+          department: r.node_id ? path(r.node_id) : null, title: r.title ?? null,
+          duties: r.duties ?? ((j) => (j?.status === 'active' ? j.summary : null))(this._job(r, sayEn('en', 'zh'))),
           role: r.kind === 'human' ? r.role : undefined, heads_department: heads.has(r.principal_id) || undefined,
         })),
       };

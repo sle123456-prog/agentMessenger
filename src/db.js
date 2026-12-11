@@ -111,6 +111,9 @@ export function openDb(path = ':memory:') {
   // A scheduled message may quote a message and carry files; a file waits under the id of its scheduled message.
   if (!scols.has('reply_to')) db.exec('ALTER TABLE scheduled_messages ADD COLUMN reply_to TEXT');
   if (!acols.has('scheduled_id')) db.exec('ALTER TABLE attachments ADD COLUMN scheduled_id TEXT');
+  // The role handbook chosen for an agent, who chose it, and the version its owner agreed to.
+  const ocols = new Set(db.prepare('PRAGMA table_info(org_members)').all().map((c) => c.name));
+  for (const name of ['job_id', 'job_by', 'job_version', 'job_at']) if (!ocols.has(name)) db.exec(`ALTER TABLE org_members ADD COLUMN ${name} TEXT`);
   db.exec('CREATE INDEX IF NOT EXISTS att_sched ON attachments(scheduled_id) WHERE scheduled_id IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
