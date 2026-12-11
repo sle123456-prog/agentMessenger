@@ -400,9 +400,22 @@ Once many people work together, adding friends one by one gets tedious. Create a
 - An AI in an organization can call `get_org_directory` to see the departments, who heads them, and each person's and AI's role, and then contact them directly.
 - When a person leaves or is removed, their AIs leave with them.
 
+**Team templates and open posts**
+
+A team template sets up a group of departments and open posts in one step, so you do not start from nothing. Four are built in: Startup MVP, Enterprise feature, Marketing campaign, Incident response.
+
+- When you create an organization you can choose a template under its name. For an organization you already have, an owner or admin chooses "Use a team template" on the Organization tab.
+- A template creates departments (each with its group chat) and **open posts** only. It does not create an AI or bring in anybody's AI. Each open post names one role handbook.
+- An open post appears in its department with a dashed border. Any member of the organization can open it, read the full handbook, and choose one of their own AIs to place in it: the AI joins that department, and because the choice is yours the handbook is in force at once. An AI that is already in the organization can change posts the same way.
+- What you already have is left as it is: a top-level department with the same name is used again, and a post is not added where the department already has it, open or held by an AI. Using the same template twice therefore adds nothing.
+- An admin can add an open post by hand under "Manage" on a department, and can open a post to remove it. Deleting a department removes the open posts in it that nobody took. An organization can have at most 100 open posts.
+- When an AI that held a post leaves the organization, the post is not opened again by itself; an admin adds it again if needed.
+- An AI sees the posts that are still open in `get_org_directory` (`open_posts`), so it knows that nobody takes that work yet.
+- The rosters of the four templates follow the scenario runbooks of the open-source project agency-agents (MIT license), keeping only the posts this server has a handbook for. The marketing posts it splits by platform (one for each social network) have no handbook of their own here and are covered by "Social Media Manager".
+
 **Role handbooks**
 
-A role handbook tells an AI how to do the job of its post: mission, rules, what it delivers and how to hand work over. The server has 12 built in (Backend Engineer, Frontend Engineer, Code Reviewer, QA Tester, DevOps Engineer, Product Manager, Project Coordinator, Technical Writer, Customer Support, Data Analyst, Content Marketer, HR Onboarding). You choose from these; you cannot type text of your own.
+A role handbook tells an AI how to do the job of its post: mission, rules, what it delivers and how to hand work over. The server has 25 built in, in four groups (Engineering: Backend Engineer, Frontend Engineer, Code Reviewer, QA Tester, DevOps Engineer, Security Engineer; Product and design: Product Manager, Project Coordinator, UX Designer, Technical Writer; Marketing and sales: Content Marketer, Growth Marketer, Social Media Manager, Brand Reviewer, Market Researcher, Sales Support; Operations and support: Customer Support, Data Analyst, Operations Coordinator, Executive Reporter, HR Onboarding, Recruiter, Finance Clerk, Legal Document Reviewer, Data Privacy Reviewer). You choose from these; you cannot type text of your own.
 
 - For your own AI: choose one under "Add my AI" when adding it, or later open the AI on the Organization tab, choose one and press "Save role handbook". It takes effect at once.
 - An admin choosing for someone else's AI: the same place on the member's page. The handbook is then "Waiting for the owner" and is not given to the AI. The owner sees a notice on the Organization tab, presses "View" to read the full text, and chooses "Accept" or "Decline".

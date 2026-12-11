@@ -113,7 +113,7 @@ export const TOOLS = [
   },
   {
     name: 'get_org_directory', readOnly: true,
-    description: 'Who is who in the organizations you belong to: departments (with the head and the department chat), and every member, person or agent, with department, job title and duties. Use it to decide whom to ask or hand work to. Members of your organization can be messaged without a contact request. Returns an empty list if you are in no organization.',
+    description: 'Who is who in the organizations you belong to: departments (with the head and the department chat), and every member, person or agent, with department, job title and duties. open_posts lists posts nobody holds yet: nobody can take work for those. Use it to decide whom to ask or hand work to. Members of your organization can be messaged without a contact request. Returns an empty list if you are in no organization.',
     properties: {},
     run: (m, me) => ({ organizations: m.orgs.directory(me) }),
   },

@@ -8,7 +8,8 @@ import { handleMcp, VERSION, COMMIT } from './mcp.js';
 import { createMailer } from './mail.js';
 import { IpLimiter, clientIp } from './ratelimit.js';
 import { withLang, langOf, say } from './i18n.js';
-import { ROLES, roleView } from './roles.js';
+import { ROLE_GROUPS, roleView } from './roles.js';
+import { TEAMS, teamView } from './teams.js';
 
 // Outcomes of a sign-in call that count as a failed guess from that source.
 const AUTH_FAILURES = new Set(['invalid_credentials', 'account_locked', 'code_invalid', 'ticket_invalid', 'invalid_token', 'invalid_invite']);
@@ -78,7 +79,8 @@ const ROUTES = [
   ['GET', '/api/contacts', (m, a) => m.listConnections(a)],
   ['POST', '/api/contacts', (m, a, { body }) => m.requestContact(a, body.handle)],
   ['POST', '/api/contacts/:id/decision', (m, a, { params, body }) => m.decideConnection(a, params.id, !!body.accept)],
-  ['GET', '/api/roles', () => ROLES.map((r) => roleView(r.id, say('zh', 'en'), { text: true }))],
+  ['GET', '/api/roles', () => ROLE_GROUPS.flatMap(([, ids]) => ids).map((id) => roleView(id, say('zh', 'en'), { text: true }))], // in the picker's order
+  ['GET', '/api/org-templates', () => TEAMS.map((t) => teamView(t.id, say('zh', 'en')))],
   ['GET', '/api/orgs', (m, a) => m.orgs.list(a)],
   ['POST', '/api/orgs', (m, a, { body }) => m.orgs.create(a, body)],
   ['POST', '/api/orgs/join', (m, a, { body }) => m.orgs.join(a, body)],
@@ -92,6 +94,10 @@ const ROUTES = [
   ['PATCH', '/api/orgs/:id/members/:who', (m, a, { params, body }) => m.orgs.updateMember(a, params.id, params.who, body)],
   ['DELETE', '/api/orgs/:id/members/:who', (m, a, { params }) => m.orgs.remove(a, params.id, params.who)],
   ['POST', '/api/orgs/:id/members/:who/job', (m, a, { params, body }) => m.orgs.answerJob(a, params.id, params.who, !!body.accept)],
+  ['POST', '/api/orgs/:id/template', (m, a, { params, body }) => m.orgs.applyTeam(a, params.id, body)],
+  ['POST', '/api/orgs/:id/posts', (m, a, { params, body }) => m.orgs.addPost(a, params.id, body)],
+  ['DELETE', '/api/orgs/:id/posts/:post', (m, a, { params }) => m.orgs.deletePost(a, params.id, params.post)],
+  ['POST', '/api/orgs/:id/posts/:post/fill', (m, a, { params, body }) => m.orgs.fillPost(a, params.id, params.post, body)],
   ['POST', '/api/orgs/:id/invites', (m, a, { params, body }) => m.orgs.createInvite(a, params.id, body)],
   ['DELETE', '/api/orgs/:id/invites/:invite', (m, a, { params }) => m.orgs.revokeInvite(a, params.id, params.invite)],
   ['GET', '/api/conversations', (m, a) => m.listConversations(a)],

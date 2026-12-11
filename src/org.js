@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { AMError } from './core.js';
 import { say, sayEn } from './i18n.js';
 import { roleExists, roleVersion, roleView } from './roles.js';
+import { TEAMS, teamExists } from './teams.js';
 
 const err = (code, message, status = 400, extra) => new AMError(code, message, status, extra);
 const now = () => new Date().toISOString();
@@ -18,6 +19,7 @@ const newId = (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`;
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const HUMAN_ROLES = ['owner', 'admin', 'member'];
 const MAX_DEPTH = 6;
+const MAX_POSTS = 100; // open posts in one organization
 const clean = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 export class Orgs {
@@ -142,10 +144,11 @@ export class Orgs {
   }
 
   // ---------- organizations ----------
-  create(actor, { name } = {}) {
+  create(actor, { name, template } = {}) {
     this._human(actor);
     name = clean(name, 60);
     if (!name) throw err('invalid', say('请填写组织名称', 'Enter a name for the organization'));
+    if (template) this._checkTeam(template);
     const id = newId('org');
     this.m._run('INSERT INTO orgs(id, name, created_by, created_at) VALUES (?,?,?,?)', id, name, actor.id, now());
     const group = this._newGroup(actor, id, null, name);
@@ -155,6 +158,7 @@ export class Orgs {
       id, actor.id, 'owner', 'active', actor.id, now());
     this._syncGroups(id, actor.id);
     this.m.audit(actor, 'org.created', id, { name });
+    if (template) this._applyTeam(actor, id, template);
     this._changed(id);
     return this.view(actor, id);
   }
@@ -203,6 +207,7 @@ export class Orgs {
         head: n.head_id ? this.m._principal(n.head_id)?.handle ?? null : null,
       })),
       members,
+      posts: this._posts(orgId, say('zh', 'en')),
       invites: manage ? this.m._all(
         `SELECT id, node_id, created_at, expires_at, uses FROM org_invites
          WHERE org_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`, orgId, now()) : undefined,
@@ -298,6 +303,7 @@ export class Orgs {
       throw err('not_empty', say('这个部门还有成员，先把他们移到别的部门', 'This department still has members; move them elsewhere first'), 409);
     }
     this.m._run('DELETE FROM org_nodes WHERE id = ?', n.id);
+    this.m._run('DELETE FROM org_posts WHERE org_id = ? AND node_id = ?', orgId, n.id); // nobody holds them
     if (n.group_id) {
       // An empty chat goes with the department; one with history stays as it is, detached.
       if (this.m._get('SELECT 1 FROM messages WHERE conversation_id = ?', n.group_id)) {
@@ -308,6 +314,108 @@ export class Orgs {
       }
     }
     this.m.audit(actor, 'org.department_deleted', orgId, { department: n.name });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  // ---------- open posts and team templates ----------
+  /** Posts that wait for somebody's AI, oldest first. */
+  _posts(orgId, lang) {
+    return this.m._all('SELECT * FROM org_posts WHERE org_id = ? ORDER BY created_at, rowid', orgId).map((p) => {
+      const v = roleView(p.job_id, lang);
+      return v && { id: p.id, node_id: p.node_id, job: { id: v.id, name: v.name, summary: v.summary } };
+    }).filter(Boolean);
+  }
+  _post(orgId, postId) {
+    const p = this.m._get('SELECT * FROM org_posts WHERE id = ? AND org_id = ?', postId, orgId);
+    if (!p) throw err('not_found', say('找不到这个空岗位，可能已经有人上岗或被删除', 'No such open post; it may have been filled or removed'), 404);
+    return p;
+  }
+  _newPost(actor, orgId, nodeId, job) {
+    if (this.m._get('SELECT COUNT(*) AS n FROM org_posts WHERE org_id = ?', orgId).n >= MAX_POSTS) {
+      throw err('invalid', say(`一个组织最多 ${MAX_POSTS} 个空岗位`, `An organization can have at most ${MAX_POSTS} open posts`));
+    }
+    this.m._run('INSERT INTO org_posts(id, org_id, node_id, job_id, created_by, created_at) VALUES (?,?,?,?,?,?)',
+      newId('post'), orgId, nodeId, job, actor.id, now());
+  }
+  _checkTeam(id) {
+    if (!teamExists(id)) throw err('invalid', say('没有这个团队模板', 'No such team template'));
+    return id;
+  }
+  /**
+   * Departments and open posts from a template. What is already there is kept: a top-level
+   * department of the same name is used again, and a post is added only where the department
+   * has neither an open post nor an agent for that handbook, so applying twice adds nothing.
+   */
+  _applyTeam(actor, orgId, id) {
+    const team = TEAMS.find((t) => t.id === id);
+    const i = say(1, 0);
+    let departments = 0, posts = 0;
+    for (const [names, jobs] of team.departments) {
+      // Either language's name counts, so a team set up in one language is not doubled in the other.
+      let node = this.m._all('SELECT id, name FROM org_nodes WHERE org_id = ? AND parent_id IS NULL', orgId).find((n) => names.includes(n.name))?.id;
+      if (!node) {
+        node = newId('dep');
+        const order = this.m._get('SELECT COALESCE(MAX(order_no), 0) + 1 AS n FROM org_nodes WHERE org_id = ?', orgId).n;
+        this.m._run('INSERT INTO org_nodes(id, org_id, parent_id, name, group_id, order_no, created_at) VALUES (?,?,?,?,?,?,?)',
+          node, orgId, null, names[i], this._newGroup(actor, orgId, node, names[i]), order, now());
+        departments++;
+      }
+      for (const job of jobs.filter(roleExists)) {
+        if (this.m._get('SELECT 1 FROM org_posts WHERE org_id = ? AND node_id = ? AND job_id = ?', orgId, node, job)
+          || this.m._get('SELECT 1 FROM org_members WHERE org_id = ? AND node_id = ? AND job_id = ?', orgId, node, job)) continue;
+        this._newPost(actor, orgId, node, job);
+        posts++;
+      }
+    }
+    this.m.audit(actor, 'org.template_applied', orgId, { template: id, departments, posts });
+    return { departments, posts };
+  }
+
+  applyTeam(actor, orgId, { template } = {}) {
+    this._admin(actor, orgId);
+    const added = this._applyTeam(actor, orgId, this._checkTeam(template));
+    this._changed(orgId);
+    return { ...this.view(actor, orgId), added };
+  }
+
+  /** An admin opens a post by hand, or closes one nobody took. */
+  addPost(actor, orgId, { node_id, job } = {}) {
+    this._admin(actor, orgId);
+    this._newPost(actor, orgId, node_id ? this._node(orgId, node_id).id : null, this._checkJob(job));
+    this.m.audit(actor, 'org.post_opened', orgId, { job });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+  deletePost(actor, orgId, postId) {
+    this._admin(actor, orgId);
+    const p = this._post(orgId, postId);
+    this.m._run('DELETE FROM org_posts WHERE id = ?', p.id);
+    this.m.audit(actor, 'org.post_closed', orgId, { job: p.job_id });
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  /**
+   * An owner puts one of their own agents in an open post: the agent joins the organization if
+   * it has not yet, moves to the post's department and takes its handbook. The owner is the
+   * one choosing, so the handbook is in force at once.
+   */
+  fillPost(actor, orgId, postId, { handle } = {}) {
+    this._member(actor, orgId);
+    this._human(actor);
+    const post = this._post(orgId, postId);
+    const p = this.m.resolve(handle);
+    if (p.kind !== 'agent' || p.owner_id !== actor.id) {
+      throw err('forbidden', say('空岗位只能由你自己的 AI 上岗', 'Only an AI of your own can take an open post'), 403);
+    }
+    const node = post.node_id && this.m._get('SELECT 1 FROM org_nodes WHERE id = ? AND org_id = ?', post.node_id, orgId) ? post.node_id : null;
+    if (this._row(orgId, p.id)?.status === 'active') {
+      this.updateMember(actor, orgId, handle, { node_id: node });
+      this._setJob(orgId, p.id, post.job_id, actor.id, true); // also when an admin had proposed the same handbook
+    } else this.add(actor, orgId, { handle, node_id: node, job: post.job_id });
+    this.m._run('DELETE FROM org_posts WHERE id = ?', post.id);
+    this.m.audit(actor, 'org.post_filled', orgId, { agent: p.handle, job: post.job_id });
     this._changed(orgId);
     return this.view(actor, orgId);
   }
@@ -540,6 +648,8 @@ export class Orgs {
           department: path(n.id), conversation_id: n.group_id,
           head: n.head_id ? this.m._principal(n.head_id)?.handle ?? null : null,
         })),
+        // Posts nobody holds yet: work for them has no one to go to.
+        open_posts: ((posts) => (posts.length ? posts.map((p) => ({ department: p.node_id ? path(p.node_id) : null, role: p.job.name, summary: p.job.summary })) : undefined))(this._posts(org.id, sayEn('en', 'zh'))),
         members: this.m._all(
           `SELECT om.*, p.handle, p.display_name, p.kind, p.owner_id FROM org_members om JOIN principals p ON p.id = om.principal_id
            WHERE om.org_id = ? AND om.status = 'active' AND p.deleted_at IS NULL ORDER BY om.joined_at`, org.id,
