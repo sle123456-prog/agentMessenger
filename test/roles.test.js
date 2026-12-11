@@ -39,6 +39,34 @@ test('every built-in handbook is complete in both languages', () => {
   }
 });
 
+test('craft points are part of the handbook the owner agrees to, and name no technology', async () => {
+  const withCraft = ROLES.filter((r) => r.craft);
+  assert.deepEqual(withCraft.map((r) => r.id).sort(), ['backend-engineer', 'code-reviewer', 'qa-tester']);
+  for (const r of withCraft) {
+    for (const [title, items] of r.craft) {
+      for (const pair of [title, ...items]) {
+        assert.ok(pair.length === 2 && !/[一-鿿]/.test(pair[0]) && /[一-鿿]/.test(pair[1]), `${r.id}: ${pair[0]}`);
+      }
+    }
+    const en = roleText(r.id), zh = roleText(r.id, 'zh');
+    assert.match(en, /Craft points\n.*The project's own conventions, tools and formats come first/);
+    assert.match(zh, /专业要点\n.*项目自己的约定、工具和格式优先/);
+    // What made the long handbooks clash with real projects stays out.
+    assert.doesNotMatch(en, /postgres|redis|laravel|playwright|microservice|kubernetes|\d+ ?ms\b|\d+%/i, r.id);
+    assert.ok(en.split('\n').length <= 70, `${r.id}: short enough for an owner to read`);
+  }
+  assert.ok(!roleText('devops-engineer').includes('Craft points'));
+  // The page marks which handbooks have them, and the agent gets them only inside an agreed handbook.
+  const { m, ann, bob, bot, org } = setup();
+  m.orgs.add(bob, org.id, { handle: '@bob_bot' });
+  m.orgs.updateMember(ann, org.id, '@bob_bot', { job: 'code-reviewer' });
+  assert.deepEqual((await call(m, bot, 'get_my_role')).posts, []);
+  m.orgs.answerJob(bob, org.id, '@bob_bot', true);
+  const [post] = (await call(m, bot, 'get_my_role')).posts;
+  assert.match(post.handbook, /Must fix before merging/);
+  assert.ok(!(await instructions(m, bot)).includes('Must fix before merging'), 'not in the connector instructions');
+});
+
 test('an owner who picks a handbook for their own agent needs no second agreement', async () => {
   const { m, bob, bot, org, member } = setup();
   m.orgs.add(bob, org.id, { handle: '@bob_bot', job: 'qa-tester' });

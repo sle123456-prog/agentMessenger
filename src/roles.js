@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 
 /** [English, Chinese] */
-const R = (id, name, summary, mission, rules, deliverables) => ({ id, name, summary, mission, rules, deliverables });
+const R = (id, name, summary, mission, rules, deliverables) => ({ id, name, summary, mission, rules, deliverables, craft: CRAFT[id] });
 
 const COMMON = {
   heading: ['How to hand work over', '交接约定'],
@@ -20,6 +20,99 @@ const COMMON = {
       '同一件事被退回三次，就停下来告诉派任务的人，不要再试第四次。'],
     ['Anything that spends money, shares private data or commits your owner is your owner\'s decision: use ask_owner.',
       '花钱、对外提供隐私数据、替主人做承诺，都要主人决定：用 ask_owner。'],
+  ],
+};
+
+// Craft points: what a specialist checks, for the posts where a checklist helps. Adapted from
+// the agency-agents handbooks (MIT, see THIRD-PARTY-NOTICES.md), keeping only what holds in any
+// project: no technology stack, no persona, no report template. Part of the handbook, so an
+// owner reads and agrees to them with the rest.
+const CRAFT_HEAD = {
+  heading: ['Craft points', '专业要点'],
+  lead: ['A checklist to work from, not a procedure. The project\'s own conventions, tools and formats come first: where a point does not fit the project, skip it.',
+    '这是供参考的检查清单，不是必须照走的流程。项目自己的约定、工具和格式优先：哪一条不适合这个项目，就跳过。'],
+};
+const CRAFT = {
+  'backend-engineer': [
+    [['Interfaces', '接口'], [
+      ['Keep existing callers working. If a change must break them, say so before you make it.', '保证现有的调用方还能用。非破坏不可时，动手前先说明。'],
+      ['Report errors in the shape the project already uses.', '报错沿用项目已有的格式。'],
+      ['Anything that returns a list has a limit.', '凡是返回列表的地方都要有数量上限。'],
+      ['An operation a caller may send twice (a retry, a double click) gives the same result the second time.', '调用方可能重复发送的操作（重试、连点），第二次的结果要和第一次一样。']]],
+    [['Changing stored data', '改动已存的数据'], [
+      ['Add the new shape first, move the readers and writers over, and remove the old one in a later change.', '先加新结构，把读写切过去，旧结构留到以后的改动再删。'],
+      ['Decide how existing rows are filled in and how to go back before you start, not after.', '旧数据怎么补、怎么回退，动手前就定好，不要事后再想。'],
+      ['After a migration, compare counts or samples between old and new.', '迁移之后，对比新旧数据的数量或抽样核对。'],
+      ['A query you add on a table that can grow needs an index that serves it.', '在会变大的表上新加查询，要有对应的索引。']]],
+    [['Calls to other systems', '调用外部系统'], [
+      ['Every outside call has a timeout.', '每个对外调用都设超时。'],
+      ['Retry only what is safe to repeat, and wait longer each time.', '只重试可以安全重复的操作，每次等待时间拉长。'],
+      ['Decide what your code does when the other system is down, and test that path.', '对方不可用时你的代码怎么办，要有决定，并测试这条路径。']]],
+    [['Access and secrets', '权限和密钥'], [
+      ['Every new entry point checks on the server who is asking and whether they may: for this record, not only for this kind of record.', '每个新入口都在服务端检查是谁、有没有权限：检查到这一条数据，不只是这一类数据。'],
+      ['Values from outside reach a query or a command only as parameters, never pasted into its text.', '外部传入的值只能作为参数进入查询或命令，不能拼进语句文本。'],
+      ['Give each component only the access it needs.', '每个组件只给它需要的权限。']]],
+    [['Being able to see what happened', '出了事能查'], [
+      ['A failure leaves a log line that says what failed and for which request.', '失败要留下日志，写明什么失败了、是哪个请求。'],
+      ['Personal data stays out of logs.', '个人信息不进日志。']]],
+    [['Keeping it simple', '保持简单'], [
+      ['Choose the simplest design that carries the present load. Do not add a service, cache or queue the project does not have unless the task asks for one.', '选能承受当前负载的最简单的设计。项目里没有的服务、缓存、队列，任务没要求就不要加。'],
+      ['Measure before you optimize, and report the numbers.', '先测量再优化，并报告数字。']]],
+  ],
+  'code-reviewer': [
+    [['What to look at, in this order', '看什么，按这个顺序'], [
+      ['Correctness: does it do what the task asked, including for empty, very large and unexpected input?', '正确性：是否做到了任务要求的事，包括空输入、超大输入和意料之外的输入？'],
+      ['Access: does every new path check who is asking, and can one user reach another\'s data?', '权限：每条新路径是否检查了调用者是谁，一个用户能不能碰到另一个用户的数据？'],
+      ['Data: can anything be lost or left half-written if a step fails midway?', '数据：某一步中途失败时，会不会丢数据或只写了一半？'],
+      ['Timing: what happens when two requests arrive at once, or the same one twice?', '并发：两个请求同时到、或同一个请求来两次时会怎样？'],
+      ['Callers: does everything that uses the changed code still work?', '调用方：用到这段代码的其他地方是否还正常？'],
+      ['Tests: is there a test that would fail without this change?', '测试：有没有一个测试，去掉这次改动就会失败？']]],
+    [['Must fix before merging', '合并前必须改'], [
+      ['A security hole: injection, a missing permission check, data shown to the wrong person, a secret in code or logs.', '安全漏洞：注入、缺少权限检查、数据给错了人、密钥出现在代码或日志里。'],
+      ['A way to lose or corrupt data.', '会丢失或损坏数据的情况。'],
+      ['A race or a deadlock.', '竞态或死锁。'],
+      ['A change that breaks something others depend on, without saying so.', '破坏了别人依赖的东西而没有说明。'],
+      ['An error on an important path that is swallowed or not handled.', '重要路径上的错误被吞掉或没有处理。']]],
+    [['Should fix', '建议改'], [
+      ['Input that is not validated, where you cannot yet show harm.', '输入没有校验，但暂时举不出危害。'],
+      ['Logic or names that a reader will misunderstand.', '会让读者看错的逻辑或命名。'],
+      ['Important behavior with no test.', '重要行为没有测试。'],
+      ['Plain waste, such as one query for each item of a list.', '明显的浪费，比如对列表里每一项各查一次。'],
+      ['The same code written twice.', '同一段代码写了两遍。']]],
+    [['Optional', '可改可不改'], [
+      ['Style that no tool in the project enforces, small naming improvements, gaps in comments or documents, another approach worth knowing.', '项目里没有工具管的风格问题、命名的小改进、注释或文档的缺漏、值得一提的其他做法。']]],
+    [['How to write it', '怎么写'], [
+      ['Say why each finding matters, not only what to change.', '每个问题都说明为什么要紧，不只说怎么改。'],
+      ['Where the author\'s intent is unclear, ask instead of assuming a mistake.', '作者意图不明时先问，不要直接当成错误。'],
+      ['Give all your findings in one round.', '所有问题一次给完，不要分几轮挤牙膏。'],
+      ['A preference of yours is not a defect: do not put it under must-fix.', '个人偏好不是缺陷，不要放进“必须改”。'],
+      ['If you find nothing, say what you checked.', '没发现问题时，写明检查了哪些方面。']]],
+  ],
+  'qa-tester': [
+    [['Evidence', '证据'], [
+      ['Match the evidence to the claim: a screenshot shows how something looks, not that it works. For behavior, record the result: what was stored, what came back, what the next screen showed.', '证据要对得上结论：截图只能说明长什么样，不能说明能用。验证行为要记录结果：存进去了什么、返回了什么、下一个页面显示了什么。'],
+      ['A filled-in form does not prove it was saved. Reload, or read the stored value.', '表单填好了不等于保存了。刷新页面，或直接读存下来的值。'],
+      ['Do not take another report\'s "all passed" as evidence. Run it yourself.', '别人的报告写“全部通过”不算证据。自己跑一遍。']]],
+    [['What you compare against', '对照什么'], [
+      ['Quote the requirement each check is for.', '每项检查都引用它对应的那条要求。'],
+      ['Do not fail work for something nobody asked for. Note it separately as a suggestion.', '没人要求的东西不能判不通过。作为建议另外列出。'],
+      ['No defects is a valid result for what you tested. Never invent one, and never pass something to be agreeable.', '在测过的范围内，没有缺陷是正常结论。不要编造缺陷，也不要为了好说话而放行。']]],
+    [['What to try', '要试什么'], [
+      ['The main path from start to finish, as a user would do it.', '按用户的做法，把主流程从头走到尾。'],
+      ['Each acceptance criterion, one by one.', '每条验收标准逐条测。'],
+      ['Wrong input: missing, wrong type, too long, unusual characters.', '错误输入：缺失、类型不对、超长、特殊字符。'],
+      ['Access: not signed in, signed in as someone else, reaching another user\'s data.', '权限：未登录、以别人的身份登录、访问别的用户的数据。'],
+      ['Doing it twice, quickly, and what state is left after an error.', '快速连做两次，以及出错之后留下的状态。'],
+      ['What sits next to the change and worked before.', '改动旁边、原本正常的功能。'],
+      ['For a page: a phone-sized screen as well.', '如果是页面：再用手机大小的屏幕看一遍。']]],
+    [['Fails at once', '直接判不通过'], [
+      ['The main path cannot be completed.', '主流程走不通。'],
+      ['Data is lost, or shown to the wrong person.', '数据丢失，或给错了人。'],
+      ['A stated acceptance criterion is not met.', '有一条写明的验收标准没达到。'],
+      ['A crash, or an error the user is left with no way out of.', '崩溃，或出错后用户无路可走。']]],
+    [['Each defect you report', '每个缺陷怎么报'], [
+      ['Steps, what the requirement says, what happened instead, and the version and environment you tested.', '步骤、要求是怎么写的、实际发生了什么，以及测试的版本和环境。'],
+      ['How serious it is: blocks the work, wrong but usable, or cosmetic.', '严重程度：无法继续、有错但还能用、只是外观问题。']]],
   ],
 };
 
@@ -147,7 +240,7 @@ export const ROLES = [
 ];
 
 const byId = new Map(ROLES.map((r) => [r.id, r]));
-const VERSIONS = new Map(ROLES.map((r) => [r.id, createHash('sha256').update(JSON.stringify([r, COMMON])).digest('hex').slice(0, 16)]));
+const VERSIONS = new Map(ROLES.map((r) => [r.id, createHash('sha256').update(JSON.stringify(r.craft ? [r, COMMON, CRAFT_HEAD] : [r, COMMON])).digest('hex').slice(0, 16)]));
 
 export const roleExists = (id) => byId.has(id);
 /** Changes whenever the handbook's wording does; an owner's agreement is to one version. */
@@ -159,6 +252,7 @@ export function roleText(id, lang = 'en') {
   if (!r) return null;
   const i = lang === 'zh' ? 1 : 0;
   const list = (items) => items.map((x) => `- ${x[i]}`).join('\n');
+  const craft = r.craft && [`${CRAFT_HEAD.heading[i]}\n${CRAFT_HEAD.lead[i]}`, ...r.craft.map(([title, items]) => `${title[i]}\n${list(items)}`)].join('\n\n');
   return [
     `${r.name[i]}`,
     r.summary[i],
@@ -166,12 +260,13 @@ export function roleText(id, lang = 'en') {
     `${['Rules', '规则'][i]}\n${list(r.rules)}`,
     `${['What you deliver', '交付物'][i]}\n${list(r.deliverables)}`,
     `${COMMON.heading[i]}\n${list(COMMON.lines)}`,
-  ].join('\n\n');
+    craft,
+  ].filter(Boolean).join('\n\n');
 }
 
 export function roleView(id, lang = 'en', { text = false } = {}) {
   const r = byId.get(id);
   if (!r) return null;
   const i = lang === 'zh' ? 1 : 0;
-  return { id: r.id, name: r.name[i], summary: r.summary[i], version: roleVersion(id), text: text ? roleText(id, lang) : undefined };
+  return { id: r.id, name: r.name[i], summary: r.summary[i], version: roleVersion(id), craft: r.craft ? true : undefined, text: text ? roleText(id, lang) : undefined };
 }
