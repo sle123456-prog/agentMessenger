@@ -779,6 +779,25 @@ const EN = {
   "把 {0} 移出组织？TA 的 AI 也会一起移出。": "Remove {0} from the organization? Their AIs will be removed too.",
   "@{0} 的 AI": "@{0}’s AI",
   "岗位": "Role",
+  "岗位说明书": "Role handbook",
+  "不用岗位说明书": "No role handbook",
+  "看这份说明书的全文": "Read the full handbook",
+  "说明书待同意": "Handbook pending",
+  "已生效": "In force",
+  "等主人同意": "Waiting for the owner",
+  "已同意，说明书已生效": "Accepted; the handbook is in force",
+  "已拒绝": "Declined",
+  "保存岗位说明书": "Save role handbook",
+  "由 @{0} 选定。主人同意之前，不会发给这个 AI。": "Chosen by @{0}. It is not given to this AI until its owner accepts.",
+  "说明书的内容在新版本里改过，需要主人重新同意后才继续发给这个 AI。": "The handbook was reworded in a new version. It is given to this AI again once its owner accepts the new text.",
+  "同意后，服务器会在这个 AI 连接时把说明书交给它。说明书只讲这个岗位的工作怎么做，都来自内置的清单，别人不能往里写内容；你自己对 AI 的要求仍然优先。": "Once you accept, the server gives the handbook to this AI when it connects. A handbook only describes how to do the job and comes from the built-in list, so nobody else can write into it; what you tell your AI yourself still comes first.",
+  "这是 @{0} 的 AI。你选的说明书要等 TA 同意后才生效。": "This is @{0}’s AI. The handbook you choose takes effect once they accept it.",
+  "{0} 的岗位说明书“{1}”内容更新了": "The role handbook “{1}” for {0} has been updated",
+  "@{0} 给 {1} 选了岗位说明书“{2}”": "@{0} chose the role handbook “{2}” for {1}",
+  "你同意之后，它才会发给你的 AI。": "It is given to your AI only after you accept.",
+  "查看": "View",
+  "“{0}”里有 {1} 份岗位说明书等你决定": "{1} role handbook(s) in “{0}” are waiting for your decision",
+  "去看看": "Open",
   "职位": "Job title",
   "取消管理员": "Remove admin role",
   "设为管理员": "Make admin",
@@ -812,7 +831,7 @@ const store = {
   get() { try { return localStorage.getItem('am_token'); } catch { return null; } },
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
-const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
+const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], roles: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
   uploading: 0 };
 const root = document.getElementById('root');
 
@@ -1189,6 +1208,8 @@ async function refresh() {
     api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/approvals').catch(() => []), api('GET', '/api/tasks'), api('GET', '/api/scheduled'), api('GET', '/api/orgs'),
     asked ? loadMsgs(asked) : null, askedOrg ? loadOrg(askedOrg) : null,
   ]);
+  // The built-in role handbooks do not change while the page is open.
+  if (S.orgs.length && !S.roles.length) S.roles = await api('GET', '/api/roles').catch(() => []);
   // The organization on show: the one last chosen, as long as the person is still in it.
   const inOrgs = S.orgs.filter((o) => o.status === 'active');
   if (!inOrgs.some((o) => o.id === S.orgId)) S.orgId = inOrgs[0]?.id ?? null;
@@ -1422,7 +1443,7 @@ const NAV_BASE = [['home', T("首页"), 'home'], ['chats', T("消息"), 'chat'],
 const NAV_ORG = ['org', T("组织"), 'org'];
 // The organization tab is there only for people who are in one, or have been invited to one.
 const nav = () => (S.orgs.length ? [...NAV_BASE, NAV_ORG] : NAV_BASE);
-const navCount = (k) => (k === 'home' ? pendingAsks().length : k === 'chats' ? unreadTotal() : k === 'friends' ? incomingPending().length : k === 'org' ? S.orgs.filter((o) => o.status === 'invited').length : 0);
+const navCount = (k) => (k === 'home' ? pendingAsks().length : k === 'chats' ? unreadTotal() : k === 'friends' ? incomingPending().length : k === 'org' ? S.orgs.filter((o) => o.status === 'invited').length + S.orgs.reduce((n, o) => n + (o.pending_jobs || 0), 0) : 0);
 const goView = (k) => () => { S.view = k; S.open = false; render(); };
 // Opening a chat answers the tap at once: the chat is on screen (with what is already known
 // of it) before anything is asked of the server, and fills in when the answer arrives.
@@ -1674,6 +1695,19 @@ const VIEWS = {
         h('button', { class: 'yes', onclick: decide(true) }, T("加入")),
         h('button', { class: 'no', onclick: decide(false) }, T("拒绝")));
     });
+    // Role handbooks an admin chose for my AIs: mine to agree to. Here for this organization, by name for the others.
+    for (const m of o ? o.members.filter((x) => myAi(x) && x.job?.status === 'pending') : []) {
+      banners.push(h('div', { class: 'banner' },
+        h('div', { class: 'grow', style: 'min-width:180px' },
+          h('div', { class: 'b' }, m.job.changed ? T("{0} 的岗位说明书“{1}”内容更新了", nameOf(m), m.job.name) : T("@{0} 给 {1} 选了岗位说明书“{2}”", m.job.assigned_by || '?', nameOf(m), m.job.name)),
+          h('div', { class: 'sub' }, T("你同意之后，它才会发给你的 AI。"))),
+        h('button', { class: 'yes', onclick: openSheet('orgmember', { handle: m.handle }) }, T("查看"))));
+    }
+    for (const x of mine.filter((x) => x.pending_jobs && x.id !== o?.id)) {
+      banners.push(h('div', { class: 'banner' },
+        h('div', { class: 'grow b', style: 'min-width:180px' }, T("“{0}”里有 {1} 份岗位说明书等你决定", x.name, x.pending_jobs)),
+        h('button', { class: 'yes', onclick: act(async () => { S.orgId = x.id; await refresh(); }) }, T("去看看"))));
+    }
     if (!o) return [h('h1', {}, T("组织")), banners,
       h('div', { class: 'empty' }, h('div', {}, T("你还不在任何组织里。可以自己建一个，或者用同事给你的邀请码加入。")),
         h('button', { class: 'sm primary', onclick: openSheet('orgnew') }, T("创建或加入组织")))];
@@ -1721,7 +1755,21 @@ const orgBadges = (m) => [
   ORG_ROLE[m.role] ? h('span', { class: 'chip' }, ORG_ROLE[m.role]) : null,
   m.is_head ? h('span', { class: 'chip' }, T("主管")) : null,
   m.kind === 'agent' ? h('span', { class: 'chip' }, 'AI') : null,
+  m.job?.status === 'pending' ? h('span', { class: 'chip warn' }, T("说明书待同意")) : null,
 ];
+const myAi = (m) => m.kind === 'agent' && m.owner_handle === S.me.handle;
+/** A picker of the built-in role handbooks, with the chosen one's full text underneath. */
+function orgJobPick(key, value) {
+  const sel = h('select', { 'data-keep': key, 'aria-label': T("岗位说明书") },
+    h('option', { value: '' }, T("不用岗位说明书")), S.roles.map((r) => h('option', { value: r.id }, r.name)));
+  sel.value = value || '';
+  const text = h('pre', { class: 'small', style: 'white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere' });
+  const box = h('details', {}, h('summary', {}, T("看这份说明书的全文")), text);
+  const show = () => { const r = S.roles.find((x) => x.id === sel.value); text.textContent = r ? r.text : ''; box.hidden = !r; };
+  sel.addEventListener('change', show);
+  show();
+  return { sel, box };
+}
 /** A department's name with the ones above it, as in "R&D / Backend". */
 function orgPath(id) {
   const names = [];
@@ -2407,25 +2455,45 @@ const SHEETS = {
     const free = S.agents.filter((a) => !o.members.some((m) => m.id === a.id));
     const node = orgNodeSelect('orga-node', '', T("暂不分配部门"));
     const title = field('orga-title', { placeholder: T("岗位（可选），比如“客服助理”"), maxlength: 60 });
+    const job = orgJobPick('orga-job', '');
     return sheetBox(T("加入我的 AI"),
       h('div', { class: 'muted' }, T("加入后，组织里的同事和他们的 AI 可以直接给它发消息、派任务。")),
-      free.length ? [node, title, h('div', { class: 'small muted' }, T("点一个 AI 把它加进来：")),
+      free.length ? [node, title, S.roles.length ? [job.sel, job.box] : null, h('div', { class: 'small muted' }, T("点一个 AI 把它加进来：")),
         h('div', { class: 'picks' }, free.map((a) => h('button', { type: 'button', class: 'sm', onclick: orgDo(async () => {
-          await api('POST', `/api/orgs/${o.id}/members`, { handle: a.handle, node_id: node.value || null, title: title.value.trim() || undefined });
+          await api('POST', `/api/orgs/${o.id}/members`, { handle: a.handle, node_id: node.value || null, title: title.value.trim() || undefined, job: job.sel.value || undefined });
           toast.ok(T("{0} 已加入组织", a.display_name));
-        }, () => forget('orga-title')) }, a.display_name)))]
+        }, () => forget('orga-title', 'orga-job')) }, a.display_name)))]
         : h('div', { class: 'empty' }, S.agents.length ? T("你的 AI 都已经在这个组织里了。") : T("你还没有接入 AI。先在首页接入一个。")));
   },
   orgmember(s) {
     const o = S.org, m = o?.members.find((x) => x.handle === s.handle);
     if (!m) return null;
-    const self = m.id === S.me.id, mine = m.kind === 'agent' && m.owner_handle === S.me.handle;
+    const self = m.id === S.me.id, mine = myAi(m);
     const edit = o.can_manage || mine, owner = o.role === 'owner';
     const url = `/api/orgs/${o.id}/members/${m.handle}`;
     const node = edit ? orgNodeSelect(`orgm-node-${m.handle}`, m.node_id, T("暂不分配部门")) : null;
     const title = edit ? field(`orgm-title-${m.handle}`, { placeholder: m.kind === 'agent' ? T("岗位（可选），比如“客服助理”") : T("职位（可选）"), maxlength: 60 }) : null;
     if (title) title.value = m.title || '';
     const role = (r) => orgDo(() => api('PATCH', url, { role: r }));
+    const job = m.kind === 'agent' && edit && S.roles.length ? orgJobPick(`orgm-job-${m.handle}`, m.job?.id) : null;
+    const answer = (accept) => orgDo(() => api('POST', url + '/job', { accept }), () => toast.ok(accept ? T("已同意，说明书已生效") : T("已拒绝")));
+    const jobFull = m.job ? S.roles.find((r) => r.id === m.job.id)?.text : null;
+    const jobPart = m.kind !== 'agent' || !(m.job || job) ? null : [
+      h('div', { class: 'small muted' }, T("岗位说明书")),
+      m.job ? h('div', { class: 'card stack' },
+        h('div', { class: 'row' }, h('span', { class: 'b grow cut' }, m.job.name),
+          m.job.status === 'active' ? h('span', { class: 'chip ok' }, T("已生效")) : h('span', { class: 'chip warn' }, T("等主人同意"))),
+        h('div', { class: 'muted small' }, m.job.summary),
+        m.job.status === 'pending' ? h('div', { class: 'small' }, m.job.changed ? T("说明书的内容在新版本里改过，需要主人重新同意后才继续发给这个 AI。")
+          : T("由 @{0} 选定。主人同意之前，不会发给这个 AI。", m.job.assigned_by || '?')) : null,
+        jobFull ? h('details', { open: mine && m.job.status === 'pending' ? '' : null }, h('summary', {}, T("看这份说明书的全文")), h('pre', { class: 'small', style: 'white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere' }, jobFull)) : null,
+        mine && m.job.status === 'pending' ? [
+          h('div', { class: 'small muted' }, T("同意后，服务器会在这个 AI 连接时把说明书交给它。说明书只讲这个岗位的工作怎么做，都来自内置的清单，别人不能往里写内容；你自己对 AI 的要求仍然优先。")),
+          h('div', { class: 'row' }, h('button', { class: 'primary grow', onclick: answer(true) }, T("同意")), h('button', { class: 'grow', onclick: answer(false) }, T("拒绝")))] : null) : null,
+      job ? [job.sel, job.box,
+        mine ? null : h('div', { class: 'small muted' }, T("这是 @{0} 的 AI。你选的说明书要等 TA 同意后才生效。", m.owner_handle)),
+        h('button', { class: 'wide', onclick: orgDo(() => api('PATCH', url, { job: job.sel.value || null }), () => toast.ok(T("已保存"))) }, T("保存岗位说明书"))] : null,
+    ];
     const canRemove = self ? m.role !== 'owner' : mine || (o.can_manage && m.role !== 'owner' && (m.role !== 'admin' || owner));
     const removeLabel = self ? T("退出组织") : m.status === 'invited' ? T("撤回邀请") : T("移出组织");
     const removeAsk = self ? T("退出“{0}”？你的 AI 也会一起退出。", o.name) : m.kind === 'agent' ? T("把 {0} 移出组织？", nameOf(m))
@@ -2438,6 +2506,7 @@ const SHEETS = {
       !self && m.status === 'active' ? h('button', { class: 'primary wide', onclick: openSheet('newchat', { to: m.handle }) }, T("发消息")) : null,
       edit ? [h('div', { class: 'small muted' }, T("部门")), node, h('div', { class: 'small muted' }, m.kind === 'agent' ? T("岗位") : T("职位")), title,
         h('button', { class: 'wide', onclick: orgDo(() => api('PATCH', url, { node_id: node.value || null, title: title.value.trim() }), () => toast.ok(T("已保存"))) }, T("保存"))] : null,
+      jobPart,
       owner && !self && m.kind === 'human' && m.status === 'active' ? [
         m.role === 'admin' ? h('button', { class: 'wide plain', onclick: role('member') }, T("取消管理员"))
           : h('button', { class: 'wide plain', onclick: role('admin') }, T("设为管理员")),

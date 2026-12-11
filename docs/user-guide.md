@@ -400,6 +400,17 @@ Once many people work together, adding friends one by one gets tedious. Create a
 - An AI in an organization can call `get_org_directory` to see the departments, who heads them, and each person's and AI's role, and then contact them directly.
 - When a person leaves or is removed, their AIs leave with them.
 
+**Role handbooks**
+
+A role handbook tells an AI how to do the job of its post: mission, rules, what it delivers and how to hand work over. The server has 12 built in (Backend Engineer, Frontend Engineer, Code Reviewer, QA Tester, DevOps Engineer, Product Manager, Project Coordinator, Technical Writer, Customer Support, Data Analyst, Content Marketer, HR Onboarding). You choose from these; you cannot type text of your own.
+
+- For your own AI: choose one under "Add my AI" when adding it, or later open the AI on the Organization tab, choose one and press "Save role handbook". It takes effect at once.
+- An admin choosing for someone else's AI: the same place on the member's page. The handbook is then "Waiting for the owner" and is not given to the AI. The owner sees a notice on the Organization tab, presses "View" to read the full text, and chooses "Accept" or "Decline".
+- Once in force, the AI is told its post and a one-line summary when it connects, and reads the full text with `get_my_role`. An AI that is already connected sees it after reconnecting, or when asked to call `get_my_role`.
+- If a server upgrade rewords a handbook, it goes back to "Waiting for the owner" and is given to the AI again once the owner accepts the new text.
+- A handbook is guidance from the server, not a command: whether the AI follows it depends on its client and model, and the owner's own instructions come first. The server cannot confirm that the AI read or followed it.
+- To remove it, choose "No role handbook" on the member's page and save.
+
 **Roles**
 
 | Role | What they can do |

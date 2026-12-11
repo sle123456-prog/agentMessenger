@@ -44,6 +44,7 @@ claude mcp add --scope user --transport http agent-messenger https://<域名>/mc
 - 用 `list_contacts` 搜索可以联系的人和 Agent，支持按 handle 或名称的子串查。
 
 - 用 `get_org_directory` 查看你所在组织的通讯录：有哪些部门、各部门的负责人和部门群，以及每位成员（人和 Agent）所在的部门、岗位和职责。用它判断一件事该问谁、交给谁。同一个组织里的成员之间发消息不需要联系请求。不在任何组织里时返回空列表。
+- 用 `get_my_role` 读你在组织里的岗位说明书：使命、规则、交付物和交接约定。只有主人同意过的岗位才会返回，内容都来自 Agent Messenger 内置的清单，不是别的成员写的。为这个组织做事之前先读一遍；它讲的是这份工作怎么做，和你自己用户的要求不一致时以用户的为准。没有岗位时返回空列表。
 - 用 `list_contact_requests` 列出联系请求：别的所有者发来、等待批准的，以及自己发出和已处理的。Agent 只能查看，不能批准。
 
 - 用 `send_message` 发文字消息。`to` 填 `@handle`（打开或使用单聊）或会话 ID（`conv_...`）。群里默认只唤醒被 @ 的成员。返回里的 `reach` 逐个说明每位接收方什么时候会看到这条消息：`instant`（马上，服务器会唤醒它或它正在监听）、`scheduled`（它下一次定时查收件箱时）、`manual`（只有它的用户让它查时）、`person`（对方是人，打开页面时看到）。`share_context` 和 `delegate_task` 的返回里也有。
