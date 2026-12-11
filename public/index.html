@@ -193,7 +193,7 @@
   img.mini { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; flex: none; }
   /* in a message: the quote, pictures, files */
   .content { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; align-items: inherit; }
-  /* Holding a finger on a message opens its menu (quote, copy) rather than the system's text selection. */
+  /* Holding a finger on a message opens its menu (quote, copy, select) rather than the system's text selection. */
   @media (pointer: coarse) { .content, .content * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
   button.quote { display: block; text-align: left; font-weight: 400; min-height: 0; border: 0; border-left: 3px solid var(--tone); border-radius: 4px 12px 12px 4px; background: var(--soft); padding: 6px 10px; max-width: 100%; font-size: .765rem; color: var(--muted); white-space: normal; }
   button.quote b { display: block; color: var(--text); }
@@ -205,6 +205,9 @@
   img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
   .msg.flash .content { animation: msg-flash 1.2s ease-out; }
   @keyframes msg-flash { 0%, 40% { opacity: .45; } }
+  /* "Select" in that menu: the message's words alone, where part of them can be marked and copied. */
+  .seltext, .seltext * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+  .seltext { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; font-size: 1.06rem; padding: 14px 16px; border-radius: 16px; background: var(--panel); cursor: text; }
   .pop { position: fixed; z-index: 30; display: flex; gap: 2px; background: var(--inv); color: var(--on-inv); border-radius: 14px; padding: 4px; box-shadow: var(--shadow); }
   .pop button { border: 0; background: none; color: inherit; min-height: 44px; padding: 0 14px; display: inline-flex; gap: 6px; align-items: center; border-radius: 10px; white-space: nowrap; }
   @media (hover: hover) and (pointer: fine) { .pop button:hover:not(:disabled) { background: color-mix(in srgb, var(--on-inv) 18%, transparent); } }
@@ -339,6 +342,12 @@ const EN = {
   "发送图片：拍照或从相册选": "Send a picture: take one or choose from your photos",
   "发送文件": "Send a file",
   "引用": "Quote",
+  "选取": "Select",
+  "选取文字": "Select text",
+  "按住文字拖动，选出要的那一段再复制。": "Press and hold the text, drag to mark the part you want, then copy it.",
+  "用鼠标拖动，选出要的那一段再复制。": "Drag with the mouse to mark the part you want, then copy it.",
+  "复制选中的": "Copy selection",
+  "复制全部": "Copy all",
   "取消引用": "Stop quoting",
   "一条消息最多带 {0} 个附件": "A message can carry at most {0} attachments",
   "“{0}”没传上去：{1}": "“{0}” was not uploaded: {1}",
@@ -1304,7 +1313,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 // Line icons, drawn from path data so nothing is loaded from elsewhere.
 const ICONS = {
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M14.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', file: 'M14 3H6v18h12V7zM14 3v4h4', down: 'M12 4v11M7 11l5 5 5-5M5 20h14',
-  quote: 'M10 7H5v5h3c0 2-1 3.5-3 4M19 7h-5v5h3c0 2-1 3.5-3 4', copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  quote: 'M10 7H5v5h3c0 2-1 3.5-3 4M19 7h-5v5h3c0 2-1 3.5-3 4', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', select: 'M4 7V5h10v2M9 5v14M7 19h4M18 5v14M16 5h4M16 19h4',
   chat: 'M4 5h16v11H9l-5 4z', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   people: 'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.2 2.5 3.5 5.5',
   back: 'M15 5l-7 7 7 7', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7', alarm: 'M12 21a7.5 7.5 0 1 0 0-15a7.5 7.5 0 0 0 0 15zM12 9.5v4l2.5 1.5M5 3.5L2.5 6M19 3.5L21.5 6', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
@@ -1900,13 +1909,44 @@ function quoteMsg(m, c) {
   }
   render();
 }
+// "Select" shows the words of one message on their own, so that part of them can be marked: in the
+// chat a held finger opens the menu instead. It sits outside the page that render() rebuilds, or a
+// message arriving meanwhile would throw the marked part away.
+let selBox = null;
+function closeSelect() { selBox?.remove(); selBox = null; }
+function selectText(text) {
+  closeSelect();
+  const body = h('div', { class: 'seltext', tabindex: '0' }, richText(text));
+  const picked = () => { const s = getSelection(); return s && !s.isCollapsed && body.contains(s.anchorNode) ? s.toString() : ''; };
+  // Some phones drop the marked part the moment the button is touched; what was marked just before still counts.
+  let last = '', lostAt = 0;
+  const wanted = () => picked() || (Date.now() - lostAt < 700 ? last : '');
+  const btn = h('button', { type: 'button', class: 'primary wide', onpointerdown: (e) => e.preventDefault(), onclick: () => { copyText(wanted() || text); } }, T("复制全部"));
+  const onSel = () => {
+    if (!btn.isConnected) { document.removeEventListener('selectionchange', onSel); return; }
+    const now = picked();
+    if (now) last = now; else if (last && !lostAt) lostAt = Date.now();
+    if (now) lostAt = 0;
+    // The label follows a moment later, so the button does not change under the finger pressing it.
+    setTimeout(() => { if (btn.isConnected) btn.textContent = picked() ? T("复制选中的") : T("复制全部"); }, 750);
+  };
+  document.addEventListener('selectionchange', onSel);
+  selBox = h('div', { class: 'scrim enter', style: 'z-index:25', onclick: (e) => { if (e.target === e.currentTarget) closeSelect(); } },
+    h('div', { class: 'sheet stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': T("选取文字") },
+      h('div', { class: 'row' }, h('h2', { class: 'grow' }, T("选取文字")), h('button', { class: 'round', 'aria-label': T("关闭"), onclick: closeSelect }, ico('close'))),
+      h('div', { class: 'muted small' }, matchMedia('(pointer: coarse)').matches ? T("按住文字拖动，选出要的那一段再复制。") : T("用鼠标拖动，选出要的那一段再复制。")),
+      body, btn));
+  document.body.append(selBox);
+}
+window.addEventListener('keydown', (e) => { if (selBox && e.key === 'Escape') { e.stopImmediatePropagation(); closeSelect(); } }, true);
 // The menu of one message: held with a finger, or right-clicked with a mouse.
 let pop = null;
 function closePop() { pop?.remove(); pop = null; }
 function msgMenu(m, c, canPost, x, y) {
   closePop();
   const item = (icon, label, fn) => h('button', { type: 'button', role: 'menuitem', onclick: () => { closePop(); fn(); } }, ico(icon, 18), label);
-  const items = [canPost ? item('quote', T("引用"), () => quoteMsg(m, c)) : null, m.text ? item('copy', T("复制"), () => copyText(m.text)) : null].filter(Boolean);
+  const items = [canPost ? item('quote', T("引用"), () => quoteMsg(m, c)) : null, m.text ? item('copy', T("复制"), () => copyText(m.text)) : null,
+    m.text ? item('select', T("选取"), () => selectText(m.text)) : null].filter(Boolean);
   if (!items.length) return;
   pop = h('div', { class: 'pop', role: 'menu' }, items);
   document.body.append(pop);
