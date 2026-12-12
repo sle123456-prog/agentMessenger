@@ -29,6 +29,7 @@ const newId = (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`;
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const HANDLE_RE = /^[a-z0-9_]{2,32}$/;
 const TASK_STATUSES = ['pending', 'accepted', 'in_progress', 'needs_input', 'completed', 'failed', 'cancelled'];
+const LEFT_ORG = 'assignee_left_organization'; // tasks.cancel_reason
 const ASSIGNEE_STATUSES = ['accepted', 'in_progress', 'needs_input', 'completed', 'failed'];
 
 const QUOTE_CHARS = 300; // how much of a quoted message travels with the reply
@@ -661,7 +662,7 @@ export class Messenger extends EventEmitter {
   }
 
   _post(actor, conv, { text, kind = 'text', reply_to = null, context_id = null, task_id = null, approval_id = null,
-    idempotency_key = null, notify = [], bypassGuards = false, attachments = [], scheduledId = null }) {
+    idempotency_key = null, notify = [], bypassGuards = false, attachments = [], scheduledId = null, orgs = null, at = null }) {
     text = String(text ?? '').trim();
     if (!Array.isArray(attachments)) throw err('invalid', 'attachments must be a list');
     if (!text && !attachments.length) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
@@ -689,10 +690,11 @@ export class Messenger extends EventEmitter {
       `INSERT INTO messages(id, conversation_id, sender_id, kind, text, reply_to, context_id, task_id, approval_id, idempotency_key, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       id, conv.id, actor.id, kind, text, reply_to, context_id, task_id, approval_id,
-      idempotency_key ? String(idempotency_key) : null, now(),
+      idempotency_key ? String(idempotency_key) : null, at ?? now(),
     );
     for (const fid of fileIds) this._run('UPDATE attachments SET message_id = ? WHERE id = ?', id, fid);
-    for (const org of this._orgTags(actor, conv)) this._run('INSERT INTO message_orgs(message_id, org_id, conversation_id) VALUES (?,?,?)', id, org, conv.id);
+    // `orgs` and `at` are for records the server writes about something that happened at a known moment.
+    for (const org of orgs ?? this._orgTags(actor, conv)) this._run('INSERT INTO message_orgs(message_id, org_id, conversation_id) VALUES (?,?,?)', id, org, conv.id);
 
     // Routing: who gets this in their inbox.
     const members = this._memberRows(conv.id).filter((p) => p.id !== actor.id);
@@ -1540,6 +1542,8 @@ export class Messenger extends EventEmitter {
       creator_name: creator.display_name, assignee_name: assignee.display_name,
       creator_deleted: creator.deleted_at ? true : undefined, assignee_deleted: assignee.deleted_at ? true : undefined,
       context_id: t.context_id, parent_task_id: t.parent_task_id, result: t.result,
+      // `assignee_left_organization`: cancelled by the server when the assignee left; it has to be given to someone else.
+      cancel_reason: t.cancel_reason ?? undefined,
       created_at: t.created_at, updated_at: t.updated_at,
     };
   }
@@ -1599,15 +1603,50 @@ export class Messenger extends EventEmitter {
   /**
    * A task is out of reach with the conversation it was given in: when that can no longer be read
    * (a group one was taken out of, a private chat closed by leaving an organization), or when the
-   * message that gave it belongs to an organization the reader has left since.
+   * message that gave it belongs to an organization the reader has left since. A task that was
+   * cancelled because its assignee left stays out of the assignee's reach for good, also after they
+   * come back: by then it has been given to someone else.
    */
   _taskGone(actor, t) {
+    if (t.cancel_reason === LEFT_ORG && this._onSide(actor, t.assignee_id) && !this._onSide(actor, t.creator_id)) return true;
     if (!this._canRead(actor, t.conversation_id)) return true;
     const first = this._get('SELECT id FROM messages WHERE task_id = ? ORDER BY seq LIMIT 1', t.id);
     return !!first && this._hidden(actor, first.id);
   }
 
   getTask(actor, id) { return this.taskView(this._task(actor, id)); }
+
+  /** Unfinished tasks given to these principals that they can reach now. */
+  _tasksInHand(ids) {
+    return ids.flatMap((id) => {
+      const p = this._principal(id);
+      return this._all(`SELECT * FROM tasks WHERE assignee_id = ? AND status NOT IN ('completed','cancelled')`, id)
+        .filter((t) => !this._taskGone(p, t));
+    });
+  }
+  /**
+   * Of the tasks they had in hand, those the assignees lost by leaving the organization are cancelled,
+   * and whoever gave each one is told, in the conversation it was given in, to give it to someone else.
+   * The record counts as said while the assignee was a member, so it is out of their reach like the task.
+   */
+  _cancelLostTasks(actor, tasks, orgId, orgName) {
+    for (const t of tasks) {
+      const assignee = this._principal(t.assignee_id);
+      if (!this._taskGone(assignee, t)) continue;
+      this._run('UPDATE tasks SET status = ?, cancel_reason = ?, updated_at = ? WHERE id = ?', 'cancelled', LEFT_ORG, now(), t.id);
+      const creator = this._principal(t.creator_id);
+      this.audit(actor, 'task.updated', t.id, { from: t.status, to: 'cancelled', reason: LEFT_ORG, assignee: assignee.handle }, this._ownerId(creator));
+      const conv = this._get('SELECT * FROM conversations WHERE id = ?', t.conversation_id);
+      if (!conv || creator.deleted_at || this._taskGone(creator, t)) continue;
+      const first = this._get('SELECT id FROM messages WHERE task_id = ? ORDER BY seq LIMIT 1', t.id);
+      this._post(assignee, conv, {
+        kind: 'task', task_id: t.id, notify: [creator.id], bypassGuards: true,
+        orgs: first ? this._recallOrgs(first) : [],
+        at: this._get('SELECT left_at FROM org_departures WHERE org_id = ? AND principal_id = ?', orgId, assignee.id)?.left_at,
+        text: `[Task ${t.id}] ${t.status} → cancelled: ${t.title}\n@${assignee.handle} is no longer in the organization "${orgName}", so this task was cancelled automatically. It needs to be given to someone else: delegate it again.`,
+      });
+    }
+  }
 
   /** Tasks this principal delegated that are still awaiting the assignee. */
   openDelegatedCount(actor) {

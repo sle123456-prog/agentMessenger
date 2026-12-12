@@ -412,6 +412,9 @@ const EN = {
   "资料包": "Package",
   "取消任务": "Cancel task",
   "让它重做": "Ask it to redo it",
+  "{0} 已不在这个组织，任务已自动取消，需要重新分配。": "{0} is no longer in the organization, so this task was cancelled automatically. It needs to be given to someone else.",
+  "需要重新分配": "Needs reassigning",
+  "重新派给别人": "Give it to someone else",
   "去对话里看": "Open the chat",
   "复制结果": "Copy result",
   "结果": "Result",
@@ -2159,7 +2162,7 @@ function renderMessage(m, c, canPost) {
   } else if (m.kind === 'task' && m.task) {
     body = h('div', { class: 'att stack' },
       h('div', { class: 'row' }, h('span', { class: 'b grow' }, m.task.title), statusChip(m.task.status)),
-      h('div', { class: 'row' }, h('span', { class: 'muted small grow cut' }, m.text.replace(/^\[Task \S+\] /, '').split('\n')[0]), segs(m.task.status)),
+      h('div', { class: 'row' }, h('span', { class: 'muted small grow cut' }, m.task.cancel_reason === 'assignee_left_organization' && /→ cancelled: /.test(m.text) ? T("需要重新分配") : m.text.replace(/^\[Task \S+\] /, '').split('\n')[0]), segs(m.task.status)),
       h('button', { class: 'sm', onclick: openSheet('task', { id: m.task.task_id }) }, m.task.status === 'completed' ? T("看看结果") : T("查看任务")));
   } else if (m.kind === 'approval' && m.approval) {
     // Written by the server when the owner decided; no AI can send one of these.
@@ -2959,12 +2962,15 @@ const SHEETS = {
     return sheetBox(t.title,
       h('div', { class: 'card row' }, h('div', { class: 'grow' },
         h('div', { class: 'muted small' }, T("{0} 交给 {1} · {2}", taskWho(t, 'creator'), taskWho(t, 'assignee'), time(t.updated_at))), h('div', { style: 'margin-top:8px' }, segs(t.status))), statusChip(t.status)),
+      t.cancel_reason === 'assignee_left_organization' ? h('div', { class: 'card small' }, T("{0} 已不在这个组织，任务已自动取消，需要重新分配。", taskWho(t, 'assignee'))) : null,
       t.instructions ? [h('h3', {}, T("要求")), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.instructions)] : null,
       t.result ? [h('h3', {}, T("结果")), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.result)] : null,
       h('div', { class: 'row wrap' },
         t.result ? copyButton(t.result, T("复制结果"), 'sm') : null,
         S.convs.some((c) => c.id === t.conversation_id) ? h('button', { class: 'sm dark', onclick: openConv(t.conversation_id) }, T("去对话里看")) : null,
         ['failed', 'needs_input'].includes(t.status) ? h('button', { class: 'sm', onclick: set('pending') }, T("让它重做")) : null,
+        t.cancel_reason === 'assignee_left_organization' && t.creator === S.me?.handle && S.convs.some((c) => c.id === t.conversation_id && c.kind === 'group')
+          ? h('button', { class: 'sm primary', onclick: openSheet('newtask', { conv: t.conversation_id }) }, T("重新派给别人")) : null,
         !['completed', 'cancelled'].includes(t.status) ? h('button', { class: 'sm', onclick: set('cancelled') }, T("取消任务")) : null));
   },
   ctx(s) {

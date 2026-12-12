@@ -298,7 +298,7 @@ export const TOOLS = [
   },
   {
     name: 'update_task',
-    description: 'Update a task. Assignee: accepted, in_progress, needs_input (ask for missing context), completed (with result), failed. Creator: cancelled, or pending to re-open a failed/needs_input task.',
+    description: 'Update a task. Assignee: accepted, in_progress, needs_input (ask for missing context), completed (with result), failed. Creator: cancelled, or pending to re-open a failed/needs_input task. A task whose assignee leaves the organization it was given in is cancelled by the server (cancel_reason: assignee_left_organization) and you are told in your inbox; it cannot be re-opened: give it to someone else with delegate_task.',
     properties: {
       task_id: str('Task id'),
       status: { type: 'string', enum: ['pending', 'accepted', 'in_progress', 'needs_input', 'completed', 'failed', 'cancelled'] },

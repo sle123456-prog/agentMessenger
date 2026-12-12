@@ -210,7 +210,7 @@ test('a private chat that came with the organization is gone for whoever leaves,
   assert.throws(() => m.sendMessage(bob, { to: conv, text: 'are you there?' }), code('ended'));
   assert.equal(m.listConnections(cat).length, 1); // refusing made no request (the one is pal's, from the setup)
   // The organization still reaches it.
-  assert.equal(m.orgs.chatHistory(boss, org.id, conv).messages.length, 3);
+  assert.equal(m.orgs.chatHistory(boss, org.id, conv).messages.length, 4); // with the record that the job was cancelled
 
   // What is left is the ordinary way: a request the other may accept. Then the chat opens again, without the past.
   assert.throws(() => m.sendMessage(cat, { to: '@bob', text: 'hello again' }), code('approval_required'));
@@ -282,12 +282,109 @@ test('tasks given as members are gone from the task list of whoever leaves; the 
   assert.deepEqual(ids(old, { conversation_id: friendChat }).length, 2);
   // Those who stayed see what they saw.
   assert.deepEqual(ids(bob), [inDm, given, inGroupTask].sort());
-  assert.equal(m.getTask(bob, inDm).status, 'pending');
+  assert.equal(m.getTask(bob, inDm).status, 'cancelled'); // see the next test
   // A task given after leaving is an ordinary one.
   const after = m.delegateTask(old, { to: '@cat', title: 'after leaving' }).task.task_id;
   assert.deepEqual(ids(cat), [before, outside, after].sort());
 
-  // Back in the organization: its own groups and the private chats open again, and their tasks with them; the ordinary group does not.
+  // Back in the organization: the private chats open again, and with them the task she gave. What she
+  // had not finished when she left does not come back: it was cancelled for someone else to take.
   join(cat);
-  assert.deepEqual(ids(cat), [before, outside, after, inDm, given, withFriend, inOrgGroup].sort());
+  assert.deepEqual(ids(cat), [before, outside, after, given].sort());
+  for (const id of [inDm, inGroupTask, inOrgGroup, withFriend]) assert.throws(() => m.getTask(cat, id), code('forbidden'));
+});
+
+test('what whoever leaves had not finished is cancelled, and whoever gave it is told to give it to someone else', () => {
+  const { m, human, agent, boss, bob, cat, org, join } = acme();
+  const old = human('old');
+  m.requestContact(old, '@cat'); m.decideConnection(cat, m.listConnections(cat).find((c) => c.requester === 'old').id, true);
+  join(old);
+  const bot = agent(bob, 'bob_bot');
+  m.orgs.add(bob, org.id, { handle: '@bob_bot' });
+  const task = (from, to, title, extra) => m.delegateTask(from, { to, title, ...extra }).task.task_id;
+  const pending = task(bob, '@cat', 'not started');
+  const doing = task(bot, '@cat', 'under way');
+  m.updateTask(cat, { task_id: doing, status: 'in_progress' });
+  const failed = task(boss, org.all_group_id, 'did not work', { assignee: '@cat' });
+  m.updateTask(cat, { task_id: failed, status: 'failed' });
+  const done = task(bob, '@cat', 'finished in time');
+  m.updateTask(cat, { task_id: done, status: 'completed', result: 'here it is' });
+  const withFriend = task(old, '@cat', 'from a friend, as colleagues');
+  const friendChat = m.getTask(old, withFriend).conversation_id;
+  const given = task(cat, '@bob', 'given by cat');
+  for (const p of [bob, bot, boss, old, cat]) m.ack(p, { message_ids: m.getInbox(p).map((x) => x.id) });
+  assert.equal(m.openDelegatedCount(bot), 1);
+
+  m.orgs.remove(cat, org.id, '@cat');
+  for (const [who, id, from] of [[bob, pending, 'pending'], [bot, doing, 'in_progress'], [boss, failed, 'failed'], [old, withFriend, 'pending']]) {
+    const t = m.getTask(who, id);
+    assert.equal(t.status, 'cancelled');
+    assert.equal(t.cancel_reason, 'assignee_left_organization');
+    // One record in the conversation, in the inbox of whoever gave the task.
+    const told = m.getInbox(who).filter((x) => x.kind === 'task' && x.task?.task_id === id);
+    assert.equal(told.length, 1);
+    assert.match(told[0].text, new RegExp(`^\\[Task ${id}\\] ${from} → cancelled: .*\\n@cat is no longer in the organization "Acme"`));
+    assert.match(told[0].text, /delegate it again/);
+    assert.throws(() => m.updateTask(who, { task_id: id, status: 'pending' }), code('invalid')); // not to be given back to her
+  }
+  assert.equal(m.openDelegatedCount(bot), 0);
+  assert.ok(m.listAudit(bob).some((a) => a.action === 'task.updated' && a.target === pending && a.detail.reason === 'assignee_left_organization'));
+  // What was finished stays finished, and what she gave is still with the colleague.
+  assert.equal(m.getTask(bob, done).status, 'completed');
+  assert.equal(m.getTask(bob, done).cancel_reason, undefined);
+  assert.equal(m.getTask(bob, given).status, 'pending');
+  // The record is out of her reach like the task: her chat with the friend from before shows nothing of it.
+  assert.deepEqual(texts(m, cat, friendChat), []);
+  assert.equal(m.getInbox(cat).length, 0);
+  assert.equal(texts(m, old, friendChat).length, 2);
+  // The organization's admins still read it among the members' chats.
+  assert.ok(m.orgs.chatHistory(boss, org.id, friendChat).messages.some((x) => /no longer in the organization/.test(x.text)));
+
+  // Back again: the finished task and the one she gave return, the cancelled ones do not.
+  join(cat);
+  assert.deepEqual(m.listTasks(cat).map((t) => t.title).sort(), ['finished in time', 'given by cat']);
+  for (const id of [pending, doing, failed, withFriend]) assert.throws(() => m.getTask(cat, id), code('forbidden'));
+  assert.equal(m.listTasks(bob).filter((t) => t.status === 'cancelled').length, 2); // his own and his AI's: they keep them, cancelled
+  // A new task after coming back is an ordinary one.
+  const fresh = task(bob, '@cat', 'a new start');
+  assert.equal(m.updateTask(cat, { task_id: fresh, status: 'accepted' }).task.status, 'accepted');
+});
+
+test('an AI taken out of the organization alone drops its tasks there too; its owner, who gave one, still sees it', () => {
+  const { m, agent, boss, bob, org } = acme();
+  const bot = agent(bob, 'bob_bot');
+  m.orgs.add(bob, org.id, { handle: '@bob_bot' });
+  const fromBoss = m.delegateTask(boss, { to: org.all_group_id, assignee: '@bob_bot', title: 'from the boss' }).task.task_id;
+  const fromOwner = m.delegateTask(bob, { to: org.all_group_id, assignee: '@bob_bot', title: 'from its owner' }).task.task_id;
+  m.orgs.remove(bob, org.id, '@bob_bot');
+  assert.deepEqual(m.listTasks(bot), []);
+  assert.equal(m.getTask(boss, fromBoss).status, 'cancelled');
+  assert.equal(m.getTask(bob, fromOwner).cancel_reason, 'assignee_left_organization');
+  assert.throws(() => m.getTask(bob, fromBoss), code('forbidden')); // as its owner only, he does not get it back
+  assert.match(m.getInbox(boss).find((x) => x.task?.task_id === fromBoss && /cancelled/.test(x.text)).text, /@bob_bot is no longer in the organization/);
+});
+
+test('tasks left unfinished by people who had already left are cancelled once when the server is upgraded', () => {
+  const path = pathJoin(mkdtempSync(pathJoin(tmpdir(), 'am-leave-')), 'am.db');
+  let m = new Messenger({ dbPath: path });
+  const human = (handle) => m.authenticate(m.registerHuman({ handle }).token);
+  const boss = human('boss'), bob = human('bob'), cat = human('cat');
+  const org = m.orgs.create(boss, { name: 'Acme' });
+  for (const p of [bob, cat]) { m.orgs.add(boss, org.id, { handle: '@' + p.handle }); m.orgs.respond(p, org.id, true); }
+  const open = m.delegateTask(bob, { to: '@cat', title: 'left open' }).task.task_id;
+  const done = m.delegateTask(bob, { to: '@cat', title: 'done' }).task.task_id;
+  m.updateTask(cat, { task_id: done, status: 'completed' });
+  const kept = m.delegateTask(boss, { to: '@bob', title: 'bob stays' }).task.task_id;
+  m.orgs.remove(boss, org.id, '@cat');
+  // As the previous version left it: the task still open, no column for the reason.
+  m._run(`UPDATE tasks SET status = 'pending' WHERE id = ?`, open);
+  m._run('ALTER TABLE tasks DROP COLUMN cancel_reason');
+  m.db.close();
+  m = new Messenger({ dbPath: path });
+  const again = (h) => m._principal(m._get('SELECT id FROM principals WHERE handle = ?', h).id);
+  assert.equal(m.getTask(again('bob'), open).status, 'cancelled');
+  assert.equal(m.getTask(again('bob'), open).cancel_reason, 'assignee_left_organization');
+  assert.equal(m.getTask(again('bob'), done).status, 'completed');
+  assert.equal(m.getTask(again('bob'), kept).status, 'pending');
+  m.db.close();
 });

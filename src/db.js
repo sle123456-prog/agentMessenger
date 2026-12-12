@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS contexts(
 CREATE TABLE IF NOT EXISTS tasks(
   id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, title TEXT NOT NULL, instructions TEXT,
   creator_id TEXT NOT NULL, assignee_id TEXT NOT NULL, status TEXT NOT NULL, context_id TEXT,
-  parent_task_id TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  parent_task_id TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, cancel_reason TEXT);
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS verifications(
@@ -156,6 +156,16 @@ export function openDb(path = ':memory:') {
       WHERE a.action IN ('org.left', 'org.member_removed') AND a.target IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = a.target AND om.principal_id = p.id)
       GROUP BY a.target, p.id`);
+  }
+  // Why the server cancelled a task. Tasks left unfinished by people who had already left their
+  // organization are cancelled once, here, without a notice to whoever gave them.
+  if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'cancel_reason')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN cancel_reason TEXT');
+    db.exec(`UPDATE tasks SET status = 'cancelled', cancel_reason = 'assignee_left_organization'
+      WHERE status NOT IN ('completed', 'cancelled') AND EXISTS (
+        SELECT 1 FROM messages m JOIN message_orgs mo ON mo.message_id = m.id
+        JOIN org_departures d ON d.org_id = mo.org_id AND d.principal_id = tasks.assignee_id
+        WHERE m.seq = (SELECT MIN(seq) FROM messages WHERE task_id = tasks.id) AND m.created_at <= d.left_at)`);
   }
   db.exec('CREATE INDEX IF NOT EXISTS att_sched ON attachments(scheduled_id) WHERE scheduled_id IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');

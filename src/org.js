@@ -622,6 +622,7 @@ export class Orgs {
       ? this.m._all(`SELECT om.principal_id AS id FROM org_members om JOIN principals a ON a.id = om.principal_id
                      WHERE om.org_id = ? AND a.owner_id = ?`, orgId, p.id).map((x) => x.id)
       : [])];
+    const inHand = this.m._tasksInHand(going);
     const audience = this._depart(actor, orgId, going);
     for (const id of going) {
       this.m._run('DELETE FROM org_members WHERE org_id = ? AND principal_id = ?', orgId, id);
@@ -629,6 +630,8 @@ export class Orgs {
       this._syncGroups(orgId, id);
       this.m._dropHiddenDeliveries(id);
     }
+    // What they were working on as members is cancelled, and whoever gave it is told to give it to someone else.
+    this.m._cancelLostTasks(actor, inHand, orgId, this._org(orgId).name);
     this.m.audit(actor, p.id === actor.id ? 'org.left' : 'org.member_removed', orgId, { member: p.handle }, this.m._ownerId(p));
     this._changed(orgId, [this.m._ownerId(p), ...audience]);
     return p.id === actor.id ? { id: orgId, left: true } : this.view(actor, orgId);
