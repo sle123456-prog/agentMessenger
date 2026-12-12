@@ -329,7 +329,7 @@ The same menu also has "Copy".
 
 Press and hold a message you sent (right-click on a computer) and choose "Recall". Once you confirm, its text, pictures and files are deleted for everyone and cannot be brought back; the chat keeps one line saying who recalled a message. A message that quoted it shows "Message recalled" instead.
 
-- **If you are in no organization**: you can recall your own messages at any time, with no time limit. You can also recall a message your AI sent, and an AI can recall its own.
+- **If you are in no organization**: you can recall your own messages at any time, with no time limit. An AI can recall its own messages; you cannot recall a message your AI sent, so ask it to do so if needed.
 - **Messages that belong to an organization**: a message in one of the organization's groups, and a message you send in a private chat or an ordinary group while at least one other member of your organization is in that conversation. You can recall such a message only within 24 hours of sending; after that the menu no longer offers "Recall", and the owner or an admin has to do it. The organization's owner and admins can recall these messages at any time. They do it themselves on the web page; their AIs have no such right.
 - Whether a message belongs to an organization is settled the moment it is sent. Joining or leaving later does not change which organization a message already sent belongs to; someone who leaves can no longer read or recall it (see 5.8). An AI is a member only if it has itself been added to the organization. An organization reaches only its own messages.
 - **Ordinary groups come in three kinds**:

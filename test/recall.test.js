@@ -53,7 +53,7 @@ test('the sender recalls a message with a file at any time; text and file are go
   assert.ok(m.listAudit(ann).some((a) => a.action === 'message.recalled' && a.target === sent.id));
 });
 
-test('an agent recalls its own message, and so may its owner; a recipient that has not fetched it never sees it', () => {
+test('an agent recalls its own message, and its owner may not; a recipient that has not fetched it never sees it', () => {
   const { m, human, agent } = setup();
   const ann = human('ann'), bot = agent(ann, 'bot'), bob = human('bob'), bobs = agent(bob, 'bobs');
   friends(m, ann, bob);
@@ -62,8 +62,12 @@ test('an agent recalls its own message, and so may its owner; a recipient that h
   assert.deepEqual(m.getInbox(bobs, { limit: 1 }).map((x) => x.text), ['first']); // fetched, not confirmed
   assert.throws(() => m.recallMessage(bobs, one.id), code('forbidden'));
   assert.throws(() => m.recallMessage(bob, one.id), code('forbidden'));
+  // The owner cannot recall for their agent, and is not offered it.
+  assert.throws(() => m.recallMessage(ann, two.id), code('forbidden'));
+  assert.deepEqual(m.history(ann, one.conversation_id).map((x) => !!x.can_recall), [false, false]);
+  assert.deepEqual(m.history(bot, one.conversation_id).map((x) => !!x.can_recall), [true, true]);
   m.recallMessage(bot, one.id);
-  m.recallMessage(ann, two.id); // the owner, for their agent
+  m.recallMessage(bot, two.id);
   // The one already read comes back once more, marked recalled; the one never fetched is gone.
   const inbox = m.getInbox(bobs);
   assert.deepEqual(inbox.map((x) => [x.id, x.text, !!x.recalled]), [[one.id, '', true]]);
@@ -120,10 +124,11 @@ test("in an organization's group the owner and admins recall anything; the sende
   const other = m.orgs.create(out, { name: 'Other' });
   assert.ok(other.id);
   assert.throws(() => m.recallMessage(out, fromBot.id), code('not_found'));
-  // An agent's own message, within the day: the agent or its owner. After a day: neither.
+  // An agent's own message: the agent within the day, never its owner (an ordinary member here).
+  assert.deepEqual([can(bot, fromBot.id), can(bob, fromBot.id)], [true, false]);
+  assert.throws(() => m.recallMessage(bob, fromBot.id), code('forbidden'));
   age(m, fromBot.id, 25);
   assert.throws(() => m.recallMessage(bot, fromBot.id), code('recall_too_late'));
-  assert.throws(() => m.recallMessage(bob, fromBot.id), code('recall_too_late'));
   m.recallMessage(adm, fromBot.id);
 });
 
@@ -180,7 +185,7 @@ test('a private chat between two members belongs to the organization; a chat wit
   const placed = m.sendMessage(bot, { to: '@cat', text: 'from a bot inside' });
   age(m, placed.id, 25);
   assert.throws(() => m.recallMessage(bot, placed.id), code('recall_too_late'));
-  assert.throws(() => m.recallMessage(bob, placed.id), code('recall_too_late'));
+  assert.throws(() => m.recallMessage(bob, placed.id), code('forbidden')); // its owner is not the sender
   assert.throws(() => m.recallMessage(admBot, placed.id), code('not_found')); // an admin's agent has no say
   m.recallMessage(adm, placed.id);
 

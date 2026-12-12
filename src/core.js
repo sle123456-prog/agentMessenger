@@ -826,7 +826,8 @@ export class Messenger extends EventEmitter {
   // Joining or leaving later does not change which organization a message already sent belongs to;
   // whoever leaves can no longer read or recall it (see "leaving" in org.js).
   //   A message that belongs to no organization
-  //                   the sender (or the person who owns the sending agent) may recall, with no time limit.
+  //                   the sender may recall, with no time limit. Nobody else may: the person who owns the
+  //                   sending agent included.
   //   A message that belongs to an organization
   //                   the owner and admins of that organization, who are people, may recall it at
   //                   any time; the sender may recall only within 24 hours of sending.
@@ -875,7 +876,8 @@ export class Messenger extends EventEmitter {
     if (!['text', 'context'].includes(m.kind)) return { no: 'kind' };
     const orgs = this._recallOrgs(m);
     if (this._oversees(actor, m.id)) return { as: 'admin' };
-    if (!this._onSide(actor, m.sender_id)) return { no: 'not_yours', org: orgs.length > 0 };
+    // Only whoever said it takes it back: an agent's owner cannot recall for it.
+    if (actor.id !== m.sender_id) return { no: 'not_yours', org: orgs.length > 0 };
     if (orgs.length && Date.now() - Date.parse(m.created_at) > this.limits.orgRecallWindowMs) return { no: 'too_late' };
     return { as: 'sender' };
   }
