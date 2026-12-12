@@ -133,6 +133,17 @@
   .sq.logo { background: #fff; overflow: hidden; }
   @media (prefers-color-scheme: dark) { .sq.logo { background: #e9eeed; } }
   .sq.logo img { width: 68%; height: 68%; object-fit: contain; }
+  .sq.pic { background: var(--soft); overflow: hidden; }
+  .sq.pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .sq.xl { width: 112px; height: 112px; font-size: 40px; }
+  /* the square on a card that can be changed: a small button sits on its lower right corner */
+  .av-edit { position: relative; flex: none; display: inline-flex; }
+  .av-edit button.round { position: absolute; right: -8px; bottom: -8px; width: 28px; height: 28px; min-height: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+  /* a larger area to press than the button shows */
+  .av-edit button.round::after { content: ''; position: absolute; inset: -10px; }
+  .camera { position: fixed; inset: 0; z-index: 45; background: rgba(0, 0, 0, .92); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 16px; }
+  .camera video { width: min(80vw, 60vh); height: min(80vw, 60vh); object-fit: cover; border-radius: 28px; background: #000; transform: scaleX(-1); }
+  .camera .row { gap: 16px; }
   .sq.md { width: 44px; height: 44px; font-size: 16px; } .sq.sm { width: 38px; height: 38px; font-size: 14px; } .sq.xs { width: 22px; height: 22px; font-size: 11px; }
 
   /* home */
@@ -338,6 +349,19 @@ const LANG = (() => {
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
 // English for every text T() is given. A test checks that none is missing.
 const EN = {
+  "更换头像": "Change picture",
+  "从相册选择": "Choose from photos",
+  "拍照": "Take a photo",
+  "保存当前头像到本地": "Save current picture",
+  "恢复默认头像": "Use the default picture",
+  "头像已更换": "Picture changed",
+  "已恢复默认头像": "Default picture restored",
+  "这张图片打不开，请换一张": "This picture cannot be opened; choose another",
+  "头像没换成：{0}": "The picture was not changed: {0}",
+  "打不开摄像头：{0}": "The camera cannot be opened: {0}",
+  "拍这一张": "Use this shot",
+  "头像保存不了：{0}": "The picture cannot be saved: {0}",
+  "正在上传…": "Uploading…",
   "[图片]": "[Picture]",
   "图片已过期，服务器已清除": "This picture has expired and was cleared from the server",
   "文件已过期，服务器已清除": "This file has expired and was cleared from the server",
@@ -932,7 +956,7 @@ const saved = {
   /** Keep the account that just came in. Answers the session it replaces, if it was already here with another one. */
   remember(me, token) {
     const list = this.all(), i = list.findIndex((a) => a.id === me.id);
-    const entry = { id: me.id, token, handle: me.handle, display_name: me.display_name };
+    const entry = { id: me.id, token, handle: me.handle, display_name: me.display_name, avatar: me.avatar };
     const old = i >= 0 && list[i].token !== token ? list[i].token : null;
     if (i >= 0) list[i] = entry; else list.push(entry);
     this.write(list.slice(-this.MAX));
@@ -1275,7 +1299,7 @@ async function logout() {
 // ---------- account switcher ----------
 // The page is loaded again for the other account, so nothing of this one stays on screen or in memory.
 const otherAccounts = () => saved.all().filter((a) => a.id !== S.me?.id);
-const asPerson = (a) => ({ id: a.id, kind: 'human', handle: a.handle, display_name: a.display_name });
+const asPerson = (a) => ({ id: a.id, kind: 'human', handle: a.handle, display_name: a.display_name, avatar: a.avatar });
 const acctName = (a) => [a.display_name, h('span', { class: 'muted small', style: 'font-weight:400' }, ' @' + a.handle)];
 function switchTo(a) { store.set(a.token); location.reload(); }
 function addAccount() {
@@ -1379,11 +1403,13 @@ async function refresh() {
   const loadMsgs = (id) => api('GET', `/api/conversations/${id}/messages?limit=200`).catch(() => null);
   const loadOrg = (id) => api('GET', `/api/orgs/${id}`).catch(() => null);
   const askedOrg = S.orgId;
-  let msgs, org;
-  [S.convs, S.agents, S.contacts, S.approvals, S.tasks, S.scheduled, S.orgs, msgs, org] = await Promise.all([
+  let msgs, org, self;
+  [S.convs, S.agents, S.contacts, S.approvals, S.tasks, S.scheduled, S.orgs, msgs, org, self] = await Promise.all([
     api('GET', '/api/conversations'), api('GET', '/api/agents'), api('GET', '/api/contacts'), api('GET', '/api/approvals').catch(() => []), api('GET', '/api/tasks'), api('GET', '/api/scheduled'), api('GET', '/api/orgs'),
-    asked ? loadMsgs(asked) : null, askedOrg ? loadOrg(askedOrg) : null,
+    asked ? loadMsgs(asked) : null, askedOrg ? loadOrg(askedOrg) : null, api('GET', '/api/me').catch(() => null),
   ]);
+  // My own picture may have been changed on another device.
+  if (self && S.me && self.id === S.me.id && self.avatar !== S.me.avatar) { S.me = { ...S.me, avatar: self.avatar }; saved.remember(S.me, S.token); }
   // The built-in role handbooks do not change while the page is open.
   if (S.orgs.length && !S.roles.length) S.roles = await api('GET', '/api/roles').catch(() => []);
   if (!S.teams.length) S.teams = await api('GET', '/api/org-templates').catch(() => []);
@@ -1511,6 +1537,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 
 // Line icons, drawn from path data so nothing is loaded from elsewhere.
 const ICONS = {
+  camera: 'M3 8h4l2-3h6l2 3h4v11H3zM8.5 13.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M14.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', file: 'M14 3H6v18h12V7zM14 3v4h4', down: 'M12 4v11M7 11l5 5 5-5M5 20h14',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', quote: 'M10 7H5v5h3c0 2-1 3.5-3 4M19 7h-5v5h3c0 2-1 3.5-3 4', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', select: 'M4 7V5h10v2M9 5v14M7 19h4M18 5v14M16 5h4M16 19h4',
   chat: 'M4 5h16v11H9l-5 4z', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
@@ -1577,7 +1604,30 @@ function initial(s, letters = 2) {
   if (words.length > 1 && latin(words[1][0])) return (first + words[1][0]).toUpperCase();
   return first.toUpperCase() + (latin(chars[1]) ? chars[1].toLowerCase() : '');
 }
+// A picture somebody chose for themselves or for their AI. Like a file it is fetched with the
+// sign-in token and kept in memory; until it is here, the drawn square stands in for it.
+const avatarUrls = new Map(); // address -> object URL, or the promise of one, or 'failed'
+function avatarUrl(path) {
+  const known = avatarUrls.get(path);
+  if (known) return known;
+  const p = fetch(path, { headers: { authorization: 'Bearer ' + S.token } })
+    .then(async (r) => { if (!r.ok) throw new Error(r.statusText); const u = URL.createObjectURL(await r.blob()); avatarUrls.set(path, u); return u; })
+    .catch((e) => { avatarUrls.set(path, 'failed'); setTimeout(() => avatarUrls.delete(path), 30_000); throw e; });
+  avatarUrls.set(path, p);
+  return p;
+}
+const picSq = (url, cls) => h('span', { class: `sq pic ${cls}`, 'aria-hidden': 'true' }, h('img', { src: url, alt: '', draggable: 'false' }));
 function sq(p, cls = '') {
+  const drawn = drawnSq(p, cls);
+  if (!p.avatar) return drawn;
+  const url = avatarUrl(p.avatar);
+  if (url === 'failed') return drawn;
+  if (typeof url === 'string') return picSq(url, cls);
+  url.then((u) => { if (drawn.isConnected) drawn.replaceWith(picSq(u, cls)); }).catch(() => {});
+  return drawn;
+}
+/** The square drawn for someone with no picture of their own: a logo or initials on their colour. */
+function drawnSq(p, cls = '') {
   const kind = p.kind === 'agent' && KINDS.find((k) => k.runtime === p.runtime);
   if (kind && LOGOS[kind.icon]) return kindSq(kind, cls);
   const tone = toneOf(p);
@@ -2462,6 +2512,120 @@ function renderChat() {
     ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : c.ended ? T("你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。") : T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。")));
 }
 
+// ---------- changing a profile picture ----------
+const AVATAR_PX = 512;
+/** Whose picture a sheet is about: mine, or one of my AIs. */
+const avatarOwner = (id) => (id === S.me.id ? S.me : S.agents.find((a) => a.id === id));
+/** The square on a card, with the button that changes it on its lower right corner. */
+function avatarEdit(p, back) {
+  return h('span', { class: 'av-edit' }, sq(p),
+    h('button', { class: 'round', 'aria-label': T("更换头像"), title: T("更换头像"), onclick: openSheet('avatar', { id: p.id, back }) }, ico('camera', 16)));
+}
+/** A picture, a video frame or a canvas, cut to its middle square and made small enough to send. */
+async function squareJpeg(src) {
+  let from = src, w, h2;
+  if (src instanceof Blob) {
+    try { from = await createImageBitmap(src, { imageOrientation: 'from-image' }); } catch {
+      const url = URL.createObjectURL(src);
+      try {
+        from = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(T("这张图片打不开，请换一张"))); i.src = url; });
+      } finally { setTimeout(() => URL.revokeObjectURL(url), 10_000); }
+    }
+  }
+  w = from.videoWidth || from.naturalWidth || from.width; h2 = from.videoHeight || from.naturalHeight || from.height;
+  if (!w || !h2) throw new Error(T("这张图片打不开，请换一张"));
+  const side = Math.min(w, h2), px = Math.min(AVATAR_PX, side);
+  const c = h('canvas', { width: px, height: px }), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, px, px); // a see-through picture gets a white ground
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(from, (w - side) / 2, (h2 - side) / 2, side, side, 0, 0, px, px);
+  from.close?.();
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error(T("这张图片打不开，请换一张")))), 'image/jpeg', 0.9));
+}
+async function uploadAvatar(id, src) {
+  try {
+    toast.ok(T("正在上传…"));
+    const blob = await squareJpeg(src);
+    const res = await fetch('/api/avatars/' + id, { method: 'PUT', body: blob, headers: { 'content-type': 'image/jpeg', 'x-am-lang': LANG, authorization: 'Bearer ' + S.token } });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.message || json.error || res.statusText);
+    if (json.avatar) avatarUrls.set(json.avatar, URL.createObjectURL(blob)); // already here: no need to fetch it back
+    if (id === S.me.id) { S.me = { ...S.me, avatar: json.avatar }; saved.remember(S.me, S.token); }
+    toast.ok(T("头像已更换"));
+    await refresh();
+  } catch (e) { fail(T("头像没换成：{0}", e.message)); }
+}
+// The photo library, and on a phone the camera: the system's own pickers, kept outside the part of the page that is rebuilt.
+const avatarPickers = {};
+function pickAvatar(id, camera) {
+  const key = camera ? 'camera' : 'album';
+  let el = avatarPickers[key];
+  if (!el) {
+    el = avatarPickers[key] = h('input', { type: 'file', tabindex: '-1', 'aria-hidden': 'true', style: 'position:fixed;left:-999px;top:0;width:1px;height:1px;opacity:0', accept: 'image/*', capture: camera ? 'user' : null });
+    el.addEventListener('change', () => { const f = el.files[0]; el.value = ''; if (f) uploadAvatar(el.who, f); });
+    document.body.append(el);
+  }
+  el.who = id; el.click();
+}
+/** Take the picture with the camera. A phone hands over to its camera app; a computer shows what its camera sees. */
+async function shootAvatar(id) {
+  if (matchMedia('(pointer: coarse)').matches || !navigator.mediaDevices?.getUserMedia) return pickAvatar(id, true);
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); } catch (e) {
+    throw new Error(T("打不开摄像头：{0}", e.message || e.name));
+  }
+  const close = () => { stream.getTracks().forEach((t) => t.stop()); box.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const video = h('video', { autoplay: true, playsinline: true, muted: true });
+  video.srcObject = stream;
+  const box = h('div', { class: 'camera', role: 'dialog', 'aria-modal': 'true', 'aria-label': T("拍照") }, video,
+    h('div', { class: 'row' },
+      h('button', { onclick: close }, T("取消")),
+      h('button', { class: 'primary shoot', onclick: async () => {
+        if (!video.videoWidth) return;
+        // What the person saw was mirrored; the picture is kept the way they saw it.
+        const side = Math.min(video.videoWidth, video.videoHeight), c = h('canvas', { width: side, height: side }), g = c.getContext('2d');
+        g.translate(side, 0); g.scale(-1, 1);
+        g.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, side, side);
+        close();
+        await uploadAvatar(id, c);
+      } }, ico('camera', 18), ' ', T("拍这一张"))));
+  document.addEventListener('keydown', onKey, true);
+  document.body.append(box);
+  box.querySelector('.shoot').focus();
+}
+/** The picture now in use, as a file: the one that was chosen, or the drawn square as a PNG. */
+async function currentAvatarFile(p) {
+  if (p.avatar) {
+    const blob = await (await fetch(await avatarUrl(p.avatar))).blob();
+    return { blob, ext: { 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' }[blob.type] || 'jpg' };
+  }
+  const px = AVATAR_PX, c = h('canvas', { width: px, height: px }), g = c.getContext('2d');
+  const kind = p.kind === 'agent' && KINDS.find((k) => k.runtime === p.runtime);
+  const logo = kind && LOGOS[kind.icon];
+  if (logo) {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, px, px);
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('logo')); i.src = logo; });
+    const iw = img.naturalWidth || px, ih = img.naturalHeight || px, k = (px * 0.68) / Math.max(iw, ih);
+    g.drawImage(img, (px - iw * k) / 2, (px - ih * k) / 2, iw * k, ih * k);
+  } else {
+    g.fillStyle = toneOf(p) || getComputedStyle(document.documentElement).getPropertyValue('--human').trim() || '#47626a';
+    g.fillRect(0, 0, px, px);
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `700 ${Math.round(px * 0.36)}px ${getComputedStyle(document.body).fontFamily}`;
+    g.fillText(initial(p.display_name || p.handle), px / 2, px / 2 + px * 0.02);
+  }
+  return { blob: await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('canvas'))), 'image/png')), ext: 'png' };
+}
+const saveAvatar = (p) => act(async () => {
+  let f;
+  try { f = await currentAvatarFile(p); } catch (e) { throw new Error(T("头像保存不了：{0}", e.message)); }
+  const url = URL.createObjectURL(f.blob);
+  const a = h('a', { href: url, download: `${p.handle}-avatar.${f.ext}`, hidden: true });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+});
+
 // ---------- sheets ----------
 function sheetBox(title, ...kids) {
   // The connect steps cannot be brought back once closed, so a stray tap outside must not close them.
@@ -2855,7 +3019,7 @@ const SHEETS = {
   me() {
     const rest = otherAccounts();
     return sheetBox(T("我的账号"),
-      h('div', { class: 'card row' }, sq(S.me),
+      h('div', { class: 'card row' }, avatarEdit(S.me, { type: 'me' }),
         h('div', { class: 'grow' }, h('div', { class: 'b cut' }, S.me.display_name), h('div', { class: 'muted small cut' }, '@' + S.me.handle),
           S.me.email ? h('div', { class: 'muted small cut' }, S.me.email) : null)),
       rest.length ? h('div', { class: 'muted small' }, T("其他账号，点一下切换：")) : null,
@@ -2871,6 +3035,21 @@ const SHEETS = {
       h('button', { class: 'wide plain', onclick: manualRefresh }, T("刷新")),
       langSwitch(),
       h('button', { class: 'wide', onclick: logout }, rest.length ? T("退出这个账号") : T("退出登录")));
+  },
+  avatar(s) {
+    const p = avatarOwner(s.id);
+    if (!p) return null;
+    return sheetBox(T("更换头像"),
+      s.back ? h('button', { class: 'link', onclick: () => { S.sheet = s.back; render(); } }, T("返回")) : null,
+      h('div', { style: 'display:flex;justify-content:center;padding:4px 0 8px' }, sq(p, 'xl')),
+      h('button', { class: 'wide', onclick: () => pickAvatar(p.id, false) }, ico('image', 18), ' ', T("从相册选择")),
+      h('button', { class: 'wide', onclick: act(() => shootAvatar(p.id)) }, ico('camera', 18), ' ', T("拍照")),
+      h('button', { class: 'wide', onclick: saveAvatar(p) }, ico('down', 18), ' ', T("保存当前头像到本地")),
+      p.avatar ? h('button', { class: 'wide plain', onclick: act(async () => {
+        await api('DELETE', '/api/avatars/' + p.id);
+        if (p.id === S.me.id) { S.me = { ...S.me, avatar: undefined }; saved.remember(S.me, S.token); }
+        toast.ok(T("已恢复默认头像")); await refresh();
+      }) }, T("恢复默认头像")) : null);
   },
   audit() {
     return sheetBox(T("操作记录"),
@@ -2912,7 +3091,7 @@ const SHEETS = {
       .map((k) => h('option', { value: k.runtime, selected: k.runtime === (a.runtime || 'custom') }, k.label)));
     kindSel.addEventListener('change', act(async () => { await api('PATCH', `/api/agents/${a.id}`, { runtime: kindSel.value }); toast.ok(T("已修改")); await refresh(); }));
     return sheetBox(a.display_name,
-      h('div', { class: 'card row', style: `background:color-mix(in srgb, ${toneOf(a)} 18%, var(--panel))` }, sq(a),
+      h('div', { class: 'card row', style: `background:color-mix(in srgb, ${toneOf(a)} 18%, var(--panel))` }, avatarEdit(a, s),
         h('div', { class: 'grow' },
           h('div', { class: 'row', style: 'gap:2px' }, h('span', { class: 'b cut', style: 'min-width:0' }, a.display_name),
             h('button', { class: 'round pen', 'aria-label': T("修改名字"), title: T("修改名字"), onclick: openSheet('rename', { id: a.id, back: s }) }, ico('pen', 18))),

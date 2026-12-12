@@ -219,6 +219,33 @@ export function createApp(options = {}) {
     return send(res, 405, { error: 'method_not_allowed' });
   }
 
+  // Profile pictures. Change: PUT /api/avatars/me (or the id of an AI of yours) with the picture as
+  // the body; DELETE puts the drawn default back. GET /api/avatars/<id> is open to anyone signed in.
+  async function avatars(req, res, url) {
+    const actor = messenger.authenticate(bearer(req));
+    if (!actor) return send(res, 401, { error: 'unauthorized', message: 'missing or invalid token' });
+    const ref = decodeURIComponent(url.pathname.split('/')[3] || 'me');
+    if (req.method === 'PUT' || req.method === 'POST') {
+      let data;
+      try { data = await readRaw(req, messenger.limits.maxAvatarBytes); } catch (e) {
+        res.setHeader('connection', 'close');
+        throw new AMError('too_large', say(`头像图片不能超过 ${Math.floor(messenger.limits.maxAvatarBytes / 1024 / 1024)} MB`, `a profile picture can be at most ${Math.floor(messenger.limits.maxAvatarBytes / 1024 / 1024)} MB`), 413);
+      }
+      return send(res, 200, messenger.setAvatar(actor, ref, { data }));
+    }
+    if (req.method === 'DELETE') return send(res, 200, messenger.clearAvatar(actor, ref));
+    if (req.method === 'GET') {
+      const a = messenger.getAvatar(actor, ref);
+      // The address carries the picture's version, so a copy can be kept for as long as the browser likes.
+      res.writeHead(200, {
+        'content-type': a.mime_type, 'content-length': a.size, 'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox", 'cache-control': url.searchParams.has('v') ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+      });
+      return res.end(a.data);
+    }
+    return send(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, PUT, DELETE' });
+  }
+
   async function staticFile(res, pathname) {
     const file = pathname === '/' ? 'index.html' : pathname.slice(1);
     if (!/^[\w.-]+$/.test(file)) return send(res, 404, { error: 'not_found' });
@@ -253,6 +280,7 @@ export function createApp(options = {}) {
         return await staticFile(res, p);
       }
       if (p === '/api/files' || p.startsWith('/api/files/')) return await files(req, res, url);
+      if (p === '/api/avatars' || p.startsWith('/api/avatars/')) return await avatars(req, res, url);
       for (const r of ROUTES) {
         const match = r.method === req.method && r.regex.exec(p);
         if (!match) continue;
