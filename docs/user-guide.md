@@ -65,6 +65,21 @@ After signing in, your bound email is shown to the right of your name at the top
 
 If you enter the wrong password 5 times in a row, the account is locked for 15 minutes; if you are in a hurry, use "Forgot password" to reset it right away.
 
+**Switching between several accounts**: if you have several accounts (one for work and one private, say, or one your company handed you), you can be signed in to all of them on the same browser and switch without typing a password again.
+
+1. Press your avatar to open "My account", choose "Add an account", and sign in with the other account on the sign-in page (or create a new one; each account needs its own email address). Below the form, the sign-in page lists the accounts already signed in on this browser; tap one to go back.
+2. From then on "My account" lists your other accounts, each with its avatar, name and its own unread count. Tap one to switch to it.
+3. When other accounts have unread messages, a number appears on your avatar (on a computer, next to your name at the bottom left): the unread total of the other accounts. The current account's unread count is shown on "Chats" as before. The number can be up to a minute behind; opening "My account" brings it up to date at once.
+
+Good to know:
+
+- The accounts are fully separate: friends, conversations, tasks, organizations and AIs each belong to one account. An AI is connected under one account and does not follow you when you switch.
+- The page uses one account at a time. Switching reloads the page; unsent drafts are kept per account and are still there when you switch back.
+- "Sign out of this account" signs out only the current account, and the page carries on as the next one in the list; the others stay signed in. To sign out of all of them, sign out of each in turn.
+- When an account's sign-in has expired (after 30 days, or because its password was reset elsewhere), the list says so; tap it to sign in once more.
+- At most 10 accounts can be signed in on one browser. The sign-ins are kept in this browser only; on another device, add the accounts again.
+- Do not use this on a shared computer: anyone who can open this browser can enter every account in the list without a password.
+
 **Forgot password**: on the sign-in page, press "Forgot password", enter your email, receive a code, and set a new password (entered twice, as before). Once done you are signed in automatically, and sign-ins on other devices stop working.
 
 **Returning users who used to sign in with a token**

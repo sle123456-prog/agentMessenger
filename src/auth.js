@@ -8,6 +8,7 @@ import { say } from './i18n.js';
 const err = (code, message, status = 400, extra) => new AMError(code, message, status, extra);
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const iso = (ms) => new Date(ms).toISOString();
+const MAX_PEEK = 10; // accounts the switcher asks about in one request
 const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
 
 export const AUTH_DEFAULTS = {
@@ -99,6 +100,25 @@ export class Accounts {
   sessionPrincipal(token) {
     const s = this.m._get('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?', sha256(token), iso(Date.now()));
     return s ? this.m._principal(s.principal_id) : null;
+  }
+  /**
+   * The account switcher: for the other accounts signed in on the same browser, who each
+   * one is and how much is waiting for it. Each is named by its own session token, so this
+   * tells the caller nothing they could not get by using that token themselves. Looking does
+   * not count as that account having been seen.
+   */
+  peekSessions(actor, { tokens } = {}) {
+    if (actor.kind !== 'human') throw err('forbidden', 'only people switch between accounts', 403);
+    if (!Array.isArray(tokens) || tokens.length > MAX_PEEK) {
+      throw err('invalid_tokens', say(`一次最多查看 ${MAX_PEEK} 个账号`, `At most ${MAX_PEEK} accounts can be looked up at once`));
+    }
+    return {
+      accounts: tokens.map((token) => {
+        const p = typeof token === 'string' && token ? this.sessionPrincipal(token) : null;
+        if (!p || p.kind !== 'human') return { signed_in: false };
+        return { signed_in: true, principal: this.m.publicPrincipal(p), unread: this.m.listConversations(p).reduce((n, c) => n + c.unread, 0) };
+      }),
+    };
   }
   logout(token) {
     if (token) this.m._run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));

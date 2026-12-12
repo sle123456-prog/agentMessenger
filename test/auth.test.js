@@ -366,3 +366,39 @@ test('a person can set the heading of their home page, and clear it again', asyn
   const bot = m.createAgent(m.authenticate(alice.token), { handle: 'bot' });
   assert.equal((await call('PATCH', { home_title: 'mine' }, bot.token)).status, 403);
 });
+
+test('account switcher: the other accounts signed in on a browser are looked up by their own sessions', async (t) => {
+  const { m, api, register } = await setup(t);
+  const work = await register('work@example.com');
+  const home = await register('home@example.com');
+  const friend = m.registerHuman({ handle: 'friend' });
+  // Each asks for the other, which makes them friends.
+  m.requestContact(m._principal(friend.principal.id), '@home_example_com');
+  m.requestContact(m._principal(home.principal.id), '@friend');
+  m.sendMessage(m._principal(friend.principal.id), { to: '@home_example_com', text: 'one' });
+  m.sendMessage(m._principal(friend.principal.id), { to: '@home_example_com', text: 'two' });
+  const seenBefore = m._principal(home.principal.id).last_seen_at;
+
+  const r = await api('/api/me/accounts', { tokens: [home.token, 'ams_not_a_session', 42] }, work.token);
+  assert.equal(r.status, 200);
+  assert.equal(r.accounts.length, 3, 'one answer per token, in the order asked');
+  assert.deepEqual([r.accounts[0].signed_in, r.accounts[0].principal.handle, r.accounts[0].unread], [true, 'home_example_com', 2]);
+  assert.equal(r.accounts[0].principal.email, undefined, 'no more than what others see of the account');
+  assert.deepEqual(r.accounts.slice(1), [{ signed_in: false }, { signed_in: false }]);
+  assert.equal(m._principal(home.principal.id).last_seen_at, seenBefore, 'being looked at is not being there');
+  assert.equal(m.listConversations(m._principal(home.principal.id))[0].unread, 2, 'and nothing was marked as read');
+
+  // Both sessions go on working side by side, and signing out of one leaves the other.
+  assert.equal((await api('/api/me', null, home.token, 'GET')).handle, 'home_example_com');
+  await api('/api/auth/logout', {}, home.token);
+  assert.deepEqual((await api('/api/me/accounts', { tokens: [home.token] }, work.token)).accounts, [{ signed_in: false }]);
+  assert.equal((await api('/api/me', null, work.token, 'GET')).handle, 'work_example_com');
+
+  // Only a signed-in person may ask, about a handful of accounts, and an AI's token is not an account.
+  assert.equal((await api('/api/me/accounts', { tokens: [work.token] })).status, 401);
+  assert.equal((await api('/api/me/accounts', { tokens: Array(11).fill(work.token) }, work.token)).error, 'invalid_tokens');
+  assert.equal((await api('/api/me/accounts', {}, work.token)).error, 'invalid_tokens');
+  const bot = m.createAgent(m._principal(work.principal.id), { handle: 'bot' });
+  assert.deepEqual((await api('/api/me/accounts', { tokens: [bot.token] }, work.token)).accounts, [{ signed_in: false }]);
+  assert.equal((await api('/api/me/accounts', { tokens: [work.token] }, bot.token)).status, 403);
+});

@@ -1,6 +1,6 @@
 # Design note: one account belongs to one organization
 
-Status: **not implemented, and not planned.** This direction was discussed in December 2026 and not adopted. It is kept here for anyone who wants to adapt Agent Messenger to large companies. 中文：[单组织账户.md](单组织账户.md)
+Status: **the one-organization limit is not implemented, and not planned.** The account switcher described below was later built on its own (see "Switching between several accounts" in section 3.2 of the user guide); it does not depend on the limit and can be used today. This direction was discussed in December 2026 and not adopted. It is kept here for anyone who wants to adapt Agent Messenger to large companies. 中文：[单组织账户.md](单组织账户.md)
 
 ## What the server does today
 
@@ -30,7 +30,7 @@ This is closer to what formal companies require: few organizations let staff wor
 1. **Email**: keep one account per email address. People commonly have several addresses, and companies ask staff to register with a company address anyway.
 2. **Account switcher**:
    - It remembers the accounts signed in on this browser, so switching needs no new sign-in.
-   - A badge on the switcher shows the unread total across all accounts.
+   - A badge on the switcher shows the unread total across all accounts. (The switcher as built shows the unread total of the other accounts; the current account's count stays on "Chats".)
    - Opening it lists each account's avatar and username, each with its own unread badge.
    - Contacts, private chats and tasks of two accounts are fully separate, so the badges are the only sign that another account has new messages.
 3. **AIs**: no handling and no restriction.

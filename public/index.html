@@ -120,6 +120,9 @@
   #view > h2 { margin-top: 24px; }
   #chat { display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--line); }
   #tabbar, .only-m { display: none !important; }
+  .acct-row { display: flex; gap: 10px; align-items: center; justify-content: flex-start; text-align: left; }
+  .dotted { position: relative; overflow: visible; }
+  .dotted .count { position: absolute; top: -4px; right: -6px; margin: 0; }
   .count { min-width: 20px; height: 20px; border-radius: 10px; padding: 0 6px; background: var(--accent); color: var(--on-accent); font-size: .706rem; font-weight: 700; line-height: 20px; text-align: center; margin-left: auto; white-space: nowrap; }
   /* On the selected item the count turns over, so it never disappears into it. */
   .active .count { background: var(--on-inv); color: var(--inv); }
@@ -531,6 +534,15 @@ const EN = {
   "返回我的账号": "Back to my account",
   "操作记录": "Activity log",
   "退出登录": "Sign out",
+  "退出这个账号": "Sign out of this account",
+  "添加账号": "Add an account",
+  "其他账号，点一下切换：": "Other accounts. Tap one to switch:",
+  "登录已过期，点这里重新登录": "The sign-in has expired. Tap to sign in again",
+  "{0} 条未读消息": "{0} unread",
+  "其他账号有 {0} 条未读消息": "{0} unread in your other accounts",
+  "这个浏览器上已登录的账号，点一下直接进入：": "Accounts already signed in on this browser. Tap one to go in:",
+  "这个浏览器上最多同时登录 {0} 个账号，请先退出一个。": "At most {0} accounts can be signed in on this browser at once. Sign out of one first.",
+  "@{0} 的登录已过期，请重新登录。": "The sign-in for @{0} has expired. Please sign in again.",
   "我的账号": "My account",
   "触发时只发送“有几条新消息”的提醒，不包含消息内容。密钥保存后不再显示。每次触发都会消耗该平台的用量。被叫醒的是一次独立的后台运行，不是你正在进行的对话；建议给后台任务单独接入一个 AI，不要和你平时对话用的那个共用。": "A trigger sends only a notice that new messages arrived, never the message content. The key is not shown again once saved. Each trigger uses some of that platform’s quota. The run it wakes is a separate background run, not a conversation you have open, so give background tasks their own AI rather than sharing the one you chat with.",
   "移除": "Remove",
@@ -899,6 +911,26 @@ const store = {
   get() { try { return localStorage.getItem('am_token'); } catch { return null; } },
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
+// Several accounts can be signed in on this browser at once. One is in use (am_token); the
+// others wait here, each with its own session, and are switched to without signing in again.
+const saved = {
+  KEY: 'am_accounts', MAX: 10,
+  all() {
+    try { const v = JSON.parse(localStorage.getItem(this.KEY) || '[]'); return Array.isArray(v) ? v.filter((a) => a && a.id && a.token && a.handle) : []; } catch { return []; }
+  },
+  write(list) { try { list.length ? localStorage.setItem(this.KEY, JSON.stringify(list)) : localStorage.removeItem(this.KEY); } catch {} },
+  /** Keep the account that just came in. Answers the session it replaces, if it was already here with another one. */
+  remember(me, token) {
+    const list = this.all(), i = list.findIndex((a) => a.id === me.id);
+    const entry = { id: me.id, token, handle: me.handle, display_name: me.display_name };
+    const old = i >= 0 && list[i].token !== token ? list[i].token : null;
+    if (i >= 0) list[i] = entry; else list.push(entry);
+    this.write(list.slice(-this.MAX));
+    return old;
+  },
+  forget(id) { this.write(this.all().filter((a) => a.id !== id)); },
+  forgetToken(token) { this.write(this.all().filter((a) => a.token !== token)); },
+};
 const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], roles: [], teams: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
   uploading: 0 };
 const root = document.getElementById('root');
@@ -1019,8 +1051,15 @@ function authCard(title, onSubmit, ...kids) {
     h('div', { class: 'logo' }, ico('chat', 28)),
     h('h1', {}, 'Agent Messenger'),
     h('div', { class: 'muted' }, T("让你的 AI 和别人的 AI 互相发消息、交接资料、协作完成任务。")),
-    h('h2', {}, title), msg, form, langSwitch()));
+    h('h2', {}, title), msg, form, A.view === 'login' ? signedInHere() : null, langSwitch()));
   form.querySelector('input:not([readonly])')?.focus();
+}
+/** On the sign-in page: the accounts already signed in on this browser, one tap away. */
+function signedInHere() {
+  const list = saved.all();
+  if (!list.length) return null;
+  return h('div', { class: 'stack here' }, h('div', { class: 'muted small' }, T("这个浏览器上已登录的账号，点一下直接进入：")),
+    list.map((a) => h('button', { type: 'button', class: 'wide plain acct-row', onclick: () => enter(a.token).catch(() => {}) }, sq(asPerson(a), 'sm'), h('span', { class: 'grow cut' }, acctName(a)))));
 }
 /** The language choice: one button per language, the current one marked. */
 const langSwitch = () => h('div', { class: 'lang-row' }, h('span', { class: 'muted small', id: 'lang-label' }, T("语言")),
@@ -1198,23 +1237,69 @@ async function enter(token) {
       go('legacy_token', info(T("Token 登录已停用。请为账号绑定邮箱并设置密码，点“下一步”继续。")));
     } else {
       store.set(null);
+      if (e.code === 'unauthorized') saved.forgetToken(token); // that session is over; the other accounts stay
       go('login', e.code === 'legacy_token' ? info(T("Token 登录已停用，请使用邮箱和密码登录。"))
         : e.code === 'unauthorized' ? info(T("登录已过期，请重新登录。")) : null);
     }
     throw e;
   }
   store.set(token);
+  // Signed in again as an account that was already here: its earlier session is not needed any more.
+  const replaced = saved.remember(S.me, token);
+  if (replaced) fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + replaced }, body: '{}' }).catch(() => {});
   A.msg = null;
   connectEvents();
   S.sheet = pendingConnect.restore(); // back from pasting into another app, after a reload
   await refresh();
   checkVersion(); // remember which version this page started with
+  peekAccounts(true).catch(() => {});
 }
+/** Signs out the account in use. If others are signed in on this browser, the page goes on as the first of them. */
 async function logout() {
   try { await api('POST', '/api/auth/logout', {}); } catch {}
   pendingConnect.clear();
+  saved.forget(S.me.id);
+  store.set(saved.all()[0]?.token ?? null); location.reload();
+}
+
+// ---------- account switcher ----------
+// The page is loaded again for the other account, so nothing of this one stays on screen or in memory.
+const otherAccounts = () => saved.all().filter((a) => a.id !== S.me?.id);
+const asPerson = (a) => ({ id: a.id, kind: 'human', handle: a.handle, display_name: a.display_name });
+const acctName = (a) => [a.display_name, h('span', { class: 'muted small', style: 'font-weight:400' }, ' @' + a.handle)];
+function switchTo(a) { store.set(a.token); location.reload(); }
+function addAccount() {
+  if (saved.all().length >= saved.MAX) return toast(T("这个浏览器上最多同时登录 {0} 个账号，请先退出一个。", saved.MAX));
+  store.set(null); location.reload(); // the sign-in page; the accounts already here are listed on it
+}
+/** An account whose session is over: take it off the list and open the sign-in page with its username filled in. */
+function signInAgain(a) {
+  saved.forget(a.id);
+  try { sessionStorage.setItem('am_login_hint', a.handle); } catch {}
   store.set(null); location.reload();
 }
+// What is waiting for the other accounts, by account id: { unread } or { expired }.
+const peeked = {};
+let peekAt = 0;
+const othersUnread = () => otherAccounts().reduce((n, a) => n + (peeked[a.id]?.unread || 0), 0);
+async function peekAccounts(now = false) {
+  const list = otherAccounts();
+  if (!S.me || !list.length || (!now && Date.now() - peekAt < 20_000)) return;
+  peekAt = Date.now();
+  const before = JSON.stringify(peeked);
+  const r = await api('POST', '/api/me/accounts', { tokens: list.map((a) => a.token) });
+  let renamed = false;
+  list.forEach((a, i) => {
+    const x = r.accounts?.[i];
+    peeked[a.id] = x?.signed_in ? { unread: x.unread } : { expired: true };
+    if (x?.signed_in && (x.principal.handle !== a.handle || x.principal.display_name !== a.display_name)) {
+      a.handle = x.principal.handle; a.display_name = x.principal.display_name; renamed = true;
+    }
+  });
+  if (renamed) saved.write(saved.all().map((a) => list.find((b) => b.id === a.id) || a));
+  if (S.me && (renamed || JSON.stringify(peeked) !== before)) render();
+}
+setInterval(() => { if (S.me && !document.hidden) peekAccounts().catch(() => {}); }, 60_000);
 
 const convTitle = (c) => c.kind === 'group' ? c.title : others(c).map(nameOf).join(T(" 和 ")) || T("(空)");
 
@@ -1240,6 +1325,7 @@ async function catchUp() {
   connectEvents();
   await refresh();
   checkVersion();
+  peekAccounts().catch(() => {});
 }
 setInterval(() => {
   if (!S.me || document.hidden) return;
@@ -1533,6 +1619,8 @@ const incomingPending = () => S.contacts.filter((c) => c.direction === 'incoming
 // Questions the person's own AIs have put to them and that still wait for an answer.
 const pendingAsks = () => S.approvals.filter((a) => a.status === 'pending');
 const friends = () => S.contacts.filter((c) => c.status === 'accepted').map((c) => (c.direction === 'incoming' ? c.requester : c.target));
+/** On the account button: how much is unread in the other accounts signed in on this browser. */
+const othersCount = () => { const n = othersUnread(); return n ? h('span', { class: 'count', role: 'img', 'aria-label': T("其他账号有 {0} 条未读消息", n), title: T("其他账号有 {0} 条未读消息", n) }, String(n)) : null; };
 const unreadTotal = () => S.convs.reduce((n, c) => n + (c.unread || 0), 0);
 
 // ---------- frame ----------
@@ -1552,6 +1640,7 @@ const openConv = (id) => act(async () => {
 });
 const openSheet = (type, data = {}) => act(async () => {
   S.sheet = { type, ...data };
+  if (type === 'me') peekAccounts(true).catch(() => {});
   if (type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
   await loadOrgChats(S.sheet);
   render();
@@ -1652,7 +1741,7 @@ function renderRail() {
     nav().map(([k, label, icon]) => h('button', { class: S.view === k ? 'active' : '', onclick: goView(k) },
       ico(icon), label, navCount(k) ? h('span', { class: 'count' }, String(navCount(k))) : null)),
     h('button', { class: 'acct', onclick: openSheet('me') }, sq(S.me, 'sm'),
-      h('span', { class: 'grow cut' }, S.me.display_name, h('span', { class: 'muted small', style: 'font-weight:400' }, ' @' + S.me.handle))));
+      h('span', { class: 'grow cut' }, S.me.display_name, h('span', { class: 'muted small', style: 'font-weight:400' }, ' @' + S.me.handle)), othersCount()));
 }
 function renderTabbar() {
   return h('nav', { id: 'tabbar', 'aria-label': T("主导航") },
@@ -1722,7 +1811,7 @@ const VIEWS = {
           h('div', { class: 'row', style: 'gap:2px' },
             h('h1', { style: 'min-width:0;overflow-wrap:anywhere' }, S.me.home_title || (S.agents.length ? T("你的 AI 伙伴们") : T("先接入一个 AI 吧"))),
             h('button', { class: 'round pen', 'aria-label': T("修改首页标题"), title: T("修改首页标题"), onclick: openSheet('slogan') }, ico('pen', 18)))),
-        h('button', { class: 'round only-m', style: 'background:none', 'aria-label': T("我的账号"), onclick: openSheet('me') }, sq(S.me, 'md'))),
+        h('button', { class: 'round only-m dotted', style: 'background:none', 'aria-label': T("我的账号"), onclick: openSheet('me') }, sq(S.me, 'md'), othersCount())),
       S.notice ? h('div', { class: 'notice' }, S.notice, ' ', h('button', { class: 'link', onclick: () => { S.notice = null; render(); } }, T("知道了"))) : null,
       S.agents.length ? h('div', { class: 'pals' }, S.agents.map(palCard),
         h('button', { class: 'pal', onclick: openSheet('add', { runtime: 'muse' }) },
@@ -2734,15 +2823,24 @@ const SHEETS = {
       self && m.role === 'owner' ? h('div', { class: 'small muted' }, T("你是所有者。想退出，先把所有者转给另一位成员。")) : null);
   },
   me() {
+    const rest = otherAccounts();
     return sheetBox(T("我的账号"),
       h('div', { class: 'card row' }, sq(S.me),
         h('div', { class: 'grow' }, h('div', { class: 'b cut' }, S.me.display_name), h('div', { class: 'muted small cut' }, '@' + S.me.handle),
           S.me.email ? h('div', { class: 'muted small cut' }, S.me.email) : null)),
+      rest.length ? h('div', { class: 'muted small' }, T("其他账号，点一下切换：")) : null,
+      rest.map((a) => {
+        const k = peeked[a.id];
+        return h('button', { class: 'wide plain acct-row', onclick: () => (k?.expired ? signInAgain(a) : switchTo(a)) }, sq(asPerson(a), 'sm'),
+          h('span', { class: 'grow cut' }, acctName(a), k?.expired ? h('div', { class: 'muted small', style: 'font-weight:400' }, T("登录已过期，点这里重新登录")) : null),
+          k?.unread ? h('span', { class: 'count', role: 'img', 'aria-label': T("{0} 条未读消息", k.unread) }, String(k.unread)) : null);
+      }),
+      h('button', { class: 'wide plain', onclick: addAccount }, T("添加账号")),
       h('button', { class: 'wide plain', onclick: openSheet('orgnew') }, T("创建或加入组织")),
       h('button', { class: 'wide plain', onclick: openSheet('audit') }, T("操作记录")),
       h('button', { class: 'wide plain', onclick: manualRefresh }, T("刷新")),
       langSwitch(),
-      h('button', { class: 'wide', onclick: logout }, T("退出登录")));
+      h('button', { class: 'wide', onclick: logout }, rest.length ? T("退出这个账号") : T("退出登录")));
   },
   audit() {
     return sheetBox(T("操作记录"),
@@ -3048,6 +3146,11 @@ viewFromHash();
 findLogos();
 window.addEventListener('hashchange', () => { viewFromHash(); if (S.me) render(); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.sheet && S.sheet.type !== 'connect') closeSheet(); });
+try {
+  const hint = sessionStorage.getItem('am_login_hint');
+  sessionStorage.removeItem('am_login_hint');
+  if (hint && !S.token) { A.login = hint; A.msg = info(T("@{0} 的登录已过期，请重新登录。", hint)); }
+} catch {}
 if (S.token) enter(S.token).catch(() => {}); else renderAuth();
 </script>
 </body>
