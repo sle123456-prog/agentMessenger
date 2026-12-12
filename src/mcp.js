@@ -413,7 +413,7 @@ export const TOOLS = [
   },
   {
     name: 'list_tasks', readOnly: true,
-    description: 'List tasks you created or are assigned (or all tasks in a conversation), including full results.',
+    description: 'List tasks you created or are assigned (or all tasks in a conversation), including full results. Tasks given in a conversation you can no longer read are not listed.',
     properties: { conversation_id: str('Optional conversation filter'), status: str('Optional status filter') },
     run: (m, me, a) => m.listTasks(me, a),
   },

@@ -1593,17 +1593,27 @@ export class Messenger extends EventEmitter {
   _task(actor, id) {
     const t = this._get('SELECT * FROM tasks WHERE id = ?', id);
     if (!t) throw err('not_found', sayEn('no such task', '找不到这个任务'), 404);
-    if (!this._canRead(actor, t.conversation_id)) throw err('forbidden', sayEn('not your task', '这不是你的任务'), 403);
+    if (this._taskGone(actor, t)) throw err('forbidden', sayEn('not your task', '这不是你的任务'), 403);
     return t;
+  }
+  /**
+   * A task is out of reach with the conversation it was given in: when that can no longer be read
+   * (a group one was taken out of, a private chat closed by leaving an organization), or when the
+   * message that gave it belongs to an organization the reader has left since.
+   */
+  _taskGone(actor, t) {
+    if (!this._canRead(actor, t.conversation_id)) return true;
+    const first = this._get('SELECT id FROM messages WHERE task_id = ? ORDER BY seq LIMIT 1', t.id);
+    return !!first && this._hidden(actor, first.id);
   }
 
   getTask(actor, id) { return this.taskView(this._task(actor, id)); }
 
   /** Tasks this principal delegated that are still awaiting the assignee. */
   openDelegatedCount(actor) {
-    return this._get(
-      `SELECT COUNT(*) AS n FROM tasks WHERE creator_id = ? AND status IN ('pending','accepted','in_progress')`, actor.id,
-    ).n;
+    return this._all(
+      `SELECT * FROM tasks WHERE creator_id = ? AND status IN ('pending','accepted','in_progress')`, actor.id,
+    ).filter((t) => !this._taskGone(actor, t)).length;
   }
 
   listTasks(actor, { conversation_id, status } = {}) {
@@ -1612,6 +1622,7 @@ export class Messenger extends EventEmitter {
     let rows = conversation_id
       ? (this._requireRead(actor, conversation_id), this._all('SELECT * FROM tasks WHERE conversation_id = ? ORDER BY created_at DESC', conversation_id))
       : this._all(`SELECT * FROM tasks WHERE creator_id IN (${marks}) OR assignee_id IN (${marks}) ORDER BY created_at DESC LIMIT 200`, ...ids, ...ids);
+    rows = rows.filter((t) => !this._taskGone(actor, t));
     if (status) rows = rows.filter((t) => t.status === status);
     return rows.map((t) => this.taskView(t));
   }

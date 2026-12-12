@@ -248,3 +248,46 @@ test('colleagues cannot add each other as friends; friends from before stay frie
   m.orgs.remove(boss, org.id, '@cat');
   assert.equal(m.requestContact(cat, '@bob').status, 'pending');
 });
+
+test('tasks given as members are gone from the task list of whoever leaves; the others keep them', () => {
+  const { m, human, boss, bob, cat, org, join } = acme();
+  const old = human('old');
+  m.requestContact(old, '@cat'); m.decideConnection(cat, m.listConnections(cat).find((c) => c.requester === 'old').id, true);
+  const before = m.delegateTask(old, { to: '@cat', title: 'before joining' }).task.task_id;
+  join(old);
+  const group = m.createGroup(bob, { title: 'project', members: ['@cat'] });
+  const own = m.createGroup(cat, { title: 'cat and a friend', members: ['@pal'] });
+  const inDm = m.delegateTask(bob, { to: '@cat', title: 'in a private chat' }).task.task_id;
+  const given = m.delegateTask(cat, { to: '@bob', title: 'given by cat' }).task.task_id;
+  const inGroupTask = m.delegateTask(bob, { to: group.id, assignee: '@cat', title: 'in a group' }).task.task_id;
+  const inOrgGroup = m.delegateTask(boss, { to: org.all_group_id, assignee: '@cat', title: 'in the all-hands group' }).task.task_id;
+  const withFriend = m.delegateTask(old, { to: '@cat', title: 'from a friend, as colleagues' }).task.task_id;
+  const outside = m.delegateTask(m._principal(m._get("SELECT id FROM principals WHERE handle = 'pal'").id), { to: own.id, assignee: '@cat', title: 'nothing to do with the organization' }).task.task_id;
+  const ids = (who, q) => m.listTasks(who, q).map((t) => t.task_id).sort();
+  const all = [before, inDm, given, inGroupTask, inOrgGroup, withFriend, outside].sort();
+  assert.deepEqual(ids(cat), all);
+  assert.equal(m.openDelegatedCount(cat), 1);
+
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.deepEqual(ids(cat), [before, outside].sort());
+  assert.deepEqual(ids(cat, { status: 'pending' }), [before, outside].sort());
+  assert.equal(m.openDelegatedCount(cat), 0);
+  for (const id of [inDm, given, inGroupTask, inOrgGroup, withFriend]) {
+    assert.throws(() => m.getTask(cat, id), code('forbidden'));
+    assert.throws(() => m.updateTask(cat, { task_id: id, status: 'completed', result: 'done anyway' }), code('forbidden'));
+  }
+  // In the chat with the friend from before, only the task given as colleagues is gone.
+  const friendChat = m.getTask(cat, before).conversation_id;
+  assert.deepEqual(ids(cat, { conversation_id: friendChat }), [before]);
+  assert.deepEqual(ids(old, { conversation_id: friendChat }).length, 2);
+  // Those who stayed see what they saw.
+  assert.deepEqual(ids(bob), [inDm, given, inGroupTask].sort());
+  assert.equal(m.getTask(bob, inDm).status, 'pending');
+  // A task given after leaving is an ordinary one.
+  const after = m.delegateTask(old, { to: '@cat', title: 'after leaving' }).task.task_id;
+  assert.deepEqual(ids(cat), [before, outside, after].sort());
+
+  // Back in the organization: its own groups and the private chats open again, and their tasks with them; the ordinary group does not.
+  join(cat);
+  assert.deepEqual(ids(cat), [before, outside, after, inDm, given, withFriend, inOrgGroup].sort());
+});
