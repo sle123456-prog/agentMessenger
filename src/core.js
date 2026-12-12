@@ -535,7 +535,8 @@ export class Messenger extends EventEmitter {
    */
   groupFromDm(actor, convId, { title, acknowledged } = {}, { ask = false } = {}) {
     const dm = this._requireRead(actor, convId);
-    const pair = dm.kind === 'dm' ? this._memberRows(convId) : [];
+    // Both joined the chat at the same moment: by username, so the two are always named in the same order.
+    const pair = dm.kind === 'dm' ? this._memberRows(convId).sort((a, b) => (a.handle < b.handle ? -1 : 1)) : [];
     if (actor.kind !== 'human' || pair.length !== 2 || !pair.every((p) => p.kind === 'agent' && p.owner_id === actor.id)) {
       throw err('invalid', sayEn('only the private chat between two of your own agents can be turned into a group', '只有你自己的两个 AI 之间的私聊才能这样拉群'));
     }
