@@ -29,6 +29,7 @@ const newId = (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`;
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const HANDLE_RE = /^[a-z0-9_]{2,32}$/;
 const TASK_STATUSES = ['pending', 'accepted', 'in_progress', 'needs_input', 'completed', 'failed', 'cancelled'];
+const resultPreview = (r) => `${String(r).slice(0, 500)}${String(r).length > 500 ? '… (full result: get_task)' : ''}`; // what a task record shows of a result
 const LEFT_ORG = 'assignee_left_organization'; // tasks.cancel_reason
 const ASSIGNEE_STATUSES = ['accepted', 'in_progress', 'needs_input', 'completed', 'failed'];
 
@@ -1544,11 +1545,75 @@ export class Messenger extends EventEmitter {
       context_id: t.context_id, parent_task_id: t.parent_task_id, result: t.result,
       // `assignee_left_organization`: cancelled by the server when the assignee left; it has to be given to someone else.
       cancel_reason: t.cancel_reason ?? undefined,
+      ...this._handover(t),
       created_at: t.created_at, updated_at: t.updated_at,
     };
   }
 
+  /**
+   * What happened to a task after it was given: every status change with the note or result that came
+   * with it, read from the task records in its conversation. `status` is where the task stood before
+   * the server cancelled it.
+   */
+  _taskProgress(t) {
+    const updates = [];
+    let status = 'pending';
+    const shown = t.result ? resultPreview(t.result).trim() : '';
+    for (const m of this._all(`SELECT * FROM messages WHERE task_id = ? AND kind = 'task' AND recalled_at IS NULL ORDER BY seq`, t.id)) {
+      const head = /^\[Task \S+\] (\w+) → (\w+): /.exec(m.text);
+      if (!head) continue; // the record that gave the task
+      const left = t.cancel_reason === LEFT_ORG && head[2] === 'cancelled' && m.sender_id === t.assignee_id;
+      if (left) continue; // the server's own record of the cancellation
+      status = head[2];
+      const by = this._principal(m.sender_id);
+      // The result as it stands is on the task in full; a record that only repeats its beginning adds nothing.
+      let text = m.text.slice(head[0].length + t.title.length).trim();
+      if (shown && text.endsWith(shown)) text = text.slice(0, -shown.length).trim();
+      updates.push({ at: m.created_at, by: by.handle, by_name: by.display_name, from: head[1], to: head[2], text: text || undefined });
+    }
+    return { status, updates };
+  }
+  /** The task that takes over one cancelled because its assignee left their organization, if `t` is that task. */
+  _takenOver(t) {
+    if (!t.parent_task_id) return null;
+    const parent = this._get('SELECT * FROM tasks WHERE id = ?', t.parent_task_id);
+    if (!parent || parent.cancel_reason !== LEFT_ORG) return null;
+    return this._ownerId(this._principal(parent.creator_id)) === this._ownerId(this._principal(t.creator_id)) ? parent : null;
+  }
+  /**
+   * Both ends of a handover. The cancelled task shows how far its assignee got (`progress`) and whom it
+   * was given to next (`reassigned_to`); the task that takes it over carries the same progress and the
+   * result so far (`continues`), so that whoever picks it up starts from there.
+   */
+  _handover(t) {
+    const out = {};
+    if (t.cancel_reason === LEFT_ORG) {
+      out.progress = this._taskProgress(t);
+      const next = this._all('SELECT * FROM tasks WHERE parent_task_id = ? ORDER BY created_at DESC, rowid DESC', t.id).find((n) => this._takenOver(n));
+      if (next) {
+        const p = this._principal(next.assignee_id);
+        out.reassigned_to = { task_id: next.id, assignee: p.handle, assignee_name: p.display_name };
+      }
+    }
+    const parent = this._takenOver(t);
+    if (parent) {
+      const p = this._principal(parent.assignee_id);
+      out.continues = { task_id: parent.id, assignee: p.handle, assignee_name: p.display_name, ...this._taskProgress(parent), result: parent.result ?? undefined };
+    }
+    return out;
+  }
+
   delegateTask(actor, a = {}) {
+    // Giving again a task that was cancelled because its assignee left their organization: what is not
+    // said anew (title, instructions, context package) is taken from that task.
+    let carried = null;
+    if (a.parent_task_id) {
+      const parent = this._get('SELECT * FROM tasks WHERE id = ?', a.parent_task_id);
+      if (parent?.cancel_reason === LEFT_ORG && this._onSide(actor, parent.creator_id) && !this._taskGone(actor, parent)) {
+        carried = parent;
+        a = { ...a, title: a.title || parent.title, instructions: a.instructions ?? parent.instructions ?? undefined };
+      }
+    }
     if (!a.title) throw err('invalid', sayEn('title is required', '请写清楚任务标题'));
     const conv = this._resolveTarget(actor, a.to);
     const members = this._memberRows(conv.id);
@@ -1557,6 +1622,13 @@ export class Messenger extends EventEmitter {
     else if (conv.kind === 'dm') assignee = members.find((p) => p.id !== actor.id);
     else throw err('invalid', 'assignee is required in a group');
     if (!members.some((m) => m.id === assignee.id)) throw err('invalid', `@${assignee.handle} is not a member of the conversation`);
+    if (carried && a.context_id === undefined && carried.context_id) {
+      // The package comes along when the new assignee may read it, or when it is the giver's to share.
+      const c = this._get('SELECT * FROM contexts WHERE id = ?', carried.context_id);
+      if (c && !c.revoked_at && (JSON.parse(c.recipients).includes(assignee.id) || assignee.id === c.creator_id || this._onSide(actor, c.creator_id))) {
+        a = { ...a, context_id: c.id };
+      }
+    }
     if (a.context_id) {
       const c = this._get('SELECT * FROM contexts WHERE id = ?', a.context_id);
       if (!c) throw err('not_found', 'no such context package', 404);
@@ -1589,7 +1661,8 @@ export class Messenger extends EventEmitter {
     const sent = this._post(actor, conv, {
       kind: 'task', task_id: id, context_id: a.context_id || null, idempotency_key: a.idempotency_key,
       notify: [assignee.id],
-      text: `[Task ${id}] for @${assignee.handle}: ${a.title}${a.instructions ? `\n${a.instructions}` : ''}`,
+      text: `[Task ${id}] for @${assignee.handle}: ${a.title}${a.instructions ? `\n${a.instructions}` : ''}${carried
+        ? `\nThis continues ${carried.id}, which @${this._principal(carried.assignee_id).handle} had in hand until they left the organization. How far they got, with their notes and results so far, is under task.continues: start from there.` : ''}`,
     });
     return { task: this.taskView(this._get('SELECT * FROM tasks WHERE id = ?', id)), message_id: sent.id, reach: sent.reach };
   }
@@ -1643,7 +1716,7 @@ export class Messenger extends EventEmitter {
         kind: 'task', task_id: t.id, notify: [creator.id], bypassGuards: true,
         orgs: first ? this._recallOrgs(first) : [],
         at: this._get('SELECT left_at FROM org_departures WHERE org_id = ? AND principal_id = ?', orgId, assignee.id)?.left_at,
-        text: `[Task ${t.id}] ${t.status} → cancelled: ${t.title}\n@${assignee.handle} is no longer in the organization "${orgName}", so this task was cancelled automatically. It needs to be given to someone else: delegate it again.`,
+        text: `[Task ${t.id}] ${t.status} → cancelled: ${t.title}\n@${assignee.handle} is no longer in the organization "${orgName}", so this task was cancelled automatically. It needs to be given to someone else: call delegate_task with parent_task_id "${t.id}" and the new assignee. Its title, instructions and context package, and the progress and results so far, go along.`,
       });
     }
   }
@@ -1682,7 +1755,7 @@ export class Messenger extends EventEmitter {
       status, result != null ? String(result) : null, now(), t.id);
     this.audit(actor, 'task.updated', t.id, { from: t.status, to: status });
     const other = asAssignee ? t.creator_id : t.assignee_id;
-    const preview = result ? `\n${String(result).slice(0, 500)}${String(result).length > 500 ? '… (full result: get_task)' : ''}` : '';
+    const preview = result ? `\n${resultPreview(result)}` : '';
     // State changes must reach the other party even when the loop breaker is open.
     this._post(actor, this._conv(t.conversation_id), {
       kind: 'task', task_id: t.id, notify: [other], bypassGuards: true,

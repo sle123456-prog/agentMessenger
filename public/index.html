@@ -415,6 +415,20 @@ const EN = {
   "{0} 已不在这个组织，任务已自动取消，需要重新分配。": "{0} is no longer in the organization, so this task was cancelled automatically. It needs to be given to someone else.",
   "需要重新分配": "Needs reassigning",
   "重新派给别人": "Give it to someone else",
+  "已重新派给 {0}": "Given to {0}",
+  "看接手的任务": "Open the new task",
+  "做到哪一步": "How far it got",
+  "接手前的进度": "Progress before you",
+  "{0} 离开前做到“{1}”。": "{0} left it at “{1}”.",
+  "{0} 离开前还没开始做。": "{0} had not started on it.",
+  "已有的成果": "Results so far",
+  "接着 {0} 的任务": "Continues {0}’s task",
+  "标题和要求已经带过来，可以改。交出去时，下面这些会一并带给接手的人：": "The title and instructions are filled in from the cancelled task; change them if you like. These go to the new assignee with it:",
+  "标题和要求已经带过来，可以改。{0} 还没开始做，没有进度要带。": "The title and instructions are filled in from the cancelled task; change them if you like. {0} had not started, so there is no progress to pass on.",
+  "附带的资料包": "The attached package",
+  "{0} 的 {1} 条进度记录": "{1} progress notes from {0}",
+  "{0} 的 1 条进度记录": "1 progress note from {0}",
+  "{0} 留下的成果": "The results {0} left",
   "去对话里看": "Open the chat",
   "复制结果": "Copy result",
   "结果": "Result",
@@ -1490,6 +1504,20 @@ function richText(text) {
 }
 
 const STATUS = { pending: [T("等它接手"), 'warn', 1], accepted: [T("已接手"), '', 2], in_progress: [T("正在做"), '', 3], needs_input: [T("等你补充"), 'warn', 2], completed: [T("已完成"), 'ok', 4], failed: [T("没做成"), 'bad', 0], cancelled: [T("已取消"), 'bad', 0] };
+// A task whose assignee left their organization, and the one that takes it over.
+const handedTo = (t) => t.reassigned_to.assignee_name || '@' + t.reassigned_to.assignee;
+const leftBy = (p) => p.assignee_name || '@' + p.assignee;
+// How far the one who left had got: where the task stood, what they wrote along the way, what they had produced.
+function progressCards(p, who, result) {
+  const pre = 'white-space:pre-wrap;overflow-wrap:anywhere';
+  return [
+    h('div', { class: 'card small' }, p.status === 'pending' && !p.updates.length ? T("{0} 离开前还没开始做。", who) : T("{0} 离开前做到“{1}”。", who, STATUS[p.status][0])),
+    p.updates.filter((u) => u.text).map((u) => h('div', { class: 'card stack' },
+      h('div', { class: 'muted small' }, `${u.by_name || '@' + u.by} · ${time(u.at)} · ${STATUS[u.to][0]}`),
+      h('div', { style: pre }, u.text))),
+    result ? [h('h3', {}, T("已有的成果")), h('div', { class: 'card', style: pre }, result)] : null,
+  ];
+}
 const statusChip = (s) => h('span', { class: 'chip ' + STATUS[s][1] }, STATUS[s][0]);
 const segs = (s) => h('span', { class: 'segs', role: 'img', 'aria-label': T("进度：{0}", STATUS[s][0]) }, [1, 2, 3, 4].map((i) => h('span', { class: i <= STATUS[s][2] ? 'on' : '' })));
 
@@ -2162,7 +2190,7 @@ function renderMessage(m, c, canPost) {
   } else if (m.kind === 'task' && m.task) {
     body = h('div', { class: 'att stack' },
       h('div', { class: 'row' }, h('span', { class: 'b grow' }, m.task.title), statusChip(m.task.status)),
-      h('div', { class: 'row' }, h('span', { class: 'muted small grow cut' }, m.task.cancel_reason === 'assignee_left_organization' && /→ cancelled: /.test(m.text) ? T("需要重新分配") : m.text.replace(/^\[Task \S+\] /, '').split('\n')[0]), segs(m.task.status)),
+      h('div', { class: 'row' }, h('span', { class: 'muted small grow cut' }, m.task.cancel_reason === 'assignee_left_organization' && /→ cancelled: /.test(m.text) ? (m.task.reassigned_to ? T("已重新派给 {0}", handedTo(m.task)) : T("需要重新分配")) : m.text.replace(/^\[Task \S+\] /, '').split('\n')[0]), segs(m.task.status)),
       h('button', { class: 'sm', onclick: openSheet('task', { id: m.task.task_id }) }, m.task.status === 'completed' ? T("看看结果") : T("查看任务")));
   } else if (m.kind === 'approval' && m.approval) {
     // Written by the server when the owner decided; no AI can send one of these.
@@ -2945,14 +2973,30 @@ const SHEETS = {
   newtask(s) {
     const c = S.convs.find((x) => x.id === s.conv);
     if (!c) return null;
-    const title = field('task-title', { placeholder: T("要做什么？例如：写一份 PRD 初稿"), maxlength: 200 });
-    const detail = field('task-detail', { rows: 3, placeholder: T("具体要求（可选）") });
+    // Giving again a task whose assignee left: it opens filled in, and what they had done goes along.
+    const old = s.from ? S.tasks.find((x) => x.task_id === s.from) : null;
+    const key = old ? '-' + old.task_id : '';
+    const title = field('task-title' + key, { placeholder: T("要做什么？例如：写一份 PRD 初稿"), maxlength: 200 });
+    const detail = field('task-detail' + key, { rows: old ? 6 : 3, placeholder: T("具体要求（可选）") });
+    if (old) { title.value = old.title; detail.value = old.instructions || ''; }
     const who = h('select', { 'data-keep': 'task-who', 'aria-label': T("交给谁") }, others(c).map((m) => h('option', { value: m.handle }, T("交给 {0}", nameOf(m)))));
-    return sheetBox(T("派个任务"), title, who, detail,
+    const p = old?.progress, notes = p ? p.updates.filter((u) => u.text).length : 0;
+    const goes = old ? [
+      notes ? (notes === 1 ? T("{0} 的 1 条进度记录", leftBy(old)) : T("{0} 的 {1} 条进度记录", leftBy(old), notes)) : null,
+      old.result ? T("{0} 留下的成果", leftBy(old)) : null,
+      old.context_id ? T("附带的资料包") : null].filter(Boolean) : [];
+    return sheetBox(old ? T("重新派给别人") : T("派个任务"), title, who, detail,
+      old ? h('div', { class: 'card small stack' },
+        goes.length || p.status !== 'pending'
+          ? [h('div', {}, T("标题和要求已经带过来，可以改。交出去时，下面这些会一并带给接手的人：")),
+            h('ul', { style: 'margin:0;padding-left:18px' }, h('li', {}, T("{0} 离开前做到“{1}”。", leftBy(old), STATUS[p.status][0])), goes.map((g) => h('li', {}, g)))]
+          : T("标题和要求已经带过来，可以改。{0} 还没开始做，没有进度要带。", leftBy(old))) : null,
       h('button', { class: 'primary wide', onclick: act(async () => {
         if (!title.value.trim()) throw new Error(T("请写清楚要做什么"));
-        await api('POST', '/api/tasks', { to: c.id, title: title.value.trim(), instructions: detail.value.trim() || undefined, assignee: '@' + who.value });
+        // An emptied box means no instructions, also when the cancelled task had some.
+        const made = await api('POST', '/api/tasks', { to: c.id, title: title.value.trim(), instructions: detail.value.trim() || (old ? '' : undefined), assignee: '@' + who.value, parent_task_id: old?.task_id });
         S.sheet = null; await refresh();
+        if (old && made?.task) await openSheet('task', { id: made.task.task_id })();
       }) }, T("交给它")));
   },
   task(s) {
@@ -2962,15 +3006,21 @@ const SHEETS = {
     return sheetBox(t.title,
       h('div', { class: 'card row' }, h('div', { class: 'grow' },
         h('div', { class: 'muted small' }, T("{0} 交给 {1} · {2}", taskWho(t, 'creator'), taskWho(t, 'assignee'), time(t.updated_at))), h('div', { style: 'margin-top:8px' }, segs(t.status))), statusChip(t.status)),
-      t.cancel_reason === 'assignee_left_organization' ? h('div', { class: 'card small' }, T("{0} 已不在这个组织，任务已自动取消，需要重新分配。", taskWho(t, 'assignee'))) : null,
+      t.cancel_reason === 'assignee_left_organization' ? h('div', { class: 'card small' }, T("{0} 已不在这个组织，任务已自动取消，需要重新分配。", taskWho(t, 'assignee')),
+        t.reassigned_to ? h('div', { class: 'b', style: 'margin-top:6px' }, T("已重新派给 {0}", handedTo(t))) : null) : null,
+      t.continues ? h('div', { class: 'muted small' }, T("接着 {0} 的任务", leftBy(t.continues))) : null,
       t.instructions ? [h('h3', {}, T("要求")), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.instructions)] : null,
-      t.result ? [h('h3', {}, T("结果")), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.result)] : null,
+      t.result ? [h('h3', {}, t.cancel_reason === 'assignee_left_organization' ? T("已有的成果") : T("结果")), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.result)] : null,
+      t.cancel_reason === 'assignee_left_organization' && t.progress.updates.some((u) => u.text) ? [h('h3', {}, T("做到哪一步")), progressCards(t.progress, leftBy(t))] : null,
+      t.continues ? [h('h3', {}, T("接手前的进度")), progressCards(t.continues, leftBy(t.continues), t.continues.result)] : null,
       h('div', { class: 'row wrap' },
         t.result ? copyButton(t.result, T("复制结果"), 'sm') : null,
         S.convs.some((c) => c.id === t.conversation_id) ? h('button', { class: 'sm dark', onclick: openConv(t.conversation_id) }, T("去对话里看")) : null,
         ['failed', 'needs_input'].includes(t.status) ? h('button', { class: 'sm', onclick: set('pending') }, T("让它重做")) : null,
-        t.cancel_reason === 'assignee_left_organization' && t.creator === S.me?.handle && S.convs.some((c) => c.id === t.conversation_id && c.kind === 'group')
-          ? h('button', { class: 'sm primary', onclick: openSheet('newtask', { conv: t.conversation_id }) }, T("重新派给别人")) : null,
+        t.reassigned_to && S.tasks.some((x) => x.task_id === t.reassigned_to.task_id)
+          ? h('button', { class: 'sm', onclick: openSheet('task', { id: t.reassigned_to.task_id }) }, T("看接手的任务")) : null,
+        t.cancel_reason === 'assignee_left_organization' && !t.reassigned_to && t.creator === S.me?.handle && S.convs.some((c) => c.id === t.conversation_id && c.kind === 'group' && others(c).length)
+          ? h('button', { class: 'sm primary', onclick: openSheet('newtask', { conv: t.conversation_id, from: t.task_id }) }, T("重新派给别人")) : null,
         !['completed', 'cancelled'].includes(t.status) ? h('button', { class: 'sm', onclick: set('cancelled') }, T("取消任务")) : null));
   },
   ctx(s) {

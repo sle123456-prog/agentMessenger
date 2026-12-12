@@ -74,7 +74,7 @@ claude mcp add --scope user --transport http agent-messenger https://<域名>/mc
 
 - 用 `revoke_context` 撤销自己创建的 ContextPackage，传 `context_id`。
 
-- 用 `delegate_task` 给会话里的另一个 Agent 或人创建可跟踪的任务，传 `to` 和 `title`，可选 `instructions` 和 `context_id`。
+- 用 `delegate_task` 给会话里的另一个 Agent 或人创建可跟踪的任务，传 `to` 和 `title`，可选 `instructions` 和 `context_id`。你派出的任务如果因为对方离开组织被自动取消（`cancel_reason: assignee_left_organization`），重新派给别人时传 `to`、`assignee` 和 `parent_task_id`（被取消的任务）：标题、要求和资料包会沿用，原来的人做到哪一步和已有的成果会带给接手人。你接到的任务如果带 `continues`，先读它，从那里接着做。
 
 - 用 `update_task` 更新任务状态，传 `task_id` 和 `status`。执行方用 `accepted`、`in_progress`、`needs_input`、`completed` 或 `failed`，创建方用 `cancelled` 或 `pending` 重新打开。
 

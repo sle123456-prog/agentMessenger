@@ -324,7 +324,7 @@ test('what whoever leaves had not finished is cancelled, and whoever gave it is 
     const told = m.getInbox(who).filter((x) => x.kind === 'task' && x.task?.task_id === id);
     assert.equal(told.length, 1);
     assert.match(told[0].text, new RegExp(`^\\[Task ${id}\\] ${from} → cancelled: .*\\n@cat is no longer in the organization "Acme"`));
-    assert.match(told[0].text, /delegate it again/);
+    assert.match(told[0].text, new RegExp(`delegate_task with parent_task_id "${id}"`));
     assert.throws(() => m.updateTask(who, { task_id: id, status: 'pending' }), code('invalid')); // not to be given back to her
   }
   assert.equal(m.openDelegatedCount(bot), 0);
@@ -348,6 +348,70 @@ test('what whoever leaves had not finished is cancelled, and whoever gave it is 
   // A new task after coming back is an ordinary one.
   const fresh = task(bob, '@cat', 'a new start');
   assert.equal(m.updateTask(cat, { task_id: fresh, status: 'accepted' }).task.status, 'accepted');
+});
+
+test('a task cancelled because its assignee left is given again with what it said and how far it got', () => {
+  const { m, boss, bob, cat, dan, pal, org } = acme();
+  const ctx = m.shareContext(bob, { to: org.all_group_id, task_goal: 'the report', summary: 'what we know' }).context.context_id;
+  const half = m.delegateTask(bob, { to: org.all_group_id, assignee: '@cat', title: 'write the report', instructions: 'ten pages, by Friday', context_id: ctx }).task.task_id;
+  m.updateTask(cat, { task_id: half, status: 'accepted' });
+  m.updateTask(cat, { task_id: half, status: 'in_progress', note: 'chapters 1 to 3 are drafted', result: 'DRAFT: chapter 1 ...' });
+  m.updateTask(cat, { task_id: half, status: 'needs_input', note: 'which figures go in chapter 4?' });
+  const untouched = m.delegateTask(bob, { to: org.all_group_id, assignee: '@cat', title: 'book a room' }).task.task_id;
+  m.orgs.remove(boss, org.id, '@cat');
+
+  // The cancelled task shows where it stood and what was written along the way, without the server's own record.
+  const old = m.getTask(bob, half);
+  assert.equal(old.progress.status, 'needs_input');
+  assert.deepEqual(old.progress.updates.map((u) => [u.by, u.from, u.to, u.text]), [
+    ['cat', 'pending', 'accepted', undefined],
+    ['cat', 'accepted', 'in_progress', 'chapters 1 to 3 are drafted'],
+    ['cat', 'in_progress', 'needs_input', 'which figures go in chapter 4?'],
+  ]);
+  assert.equal(old.reassigned_to, undefined);
+  assert.deepEqual(m.getTask(bob, untouched).progress, { status: 'pending', updates: [] });
+
+  // Given again by naming the cancelled task only: title, instructions and package come along.
+  for (const p of [dan, bob]) m.ack(p, { message_ids: m.getInbox(p).map((x) => x.id) });
+  const next = m.delegateTask(bob, { to: org.all_group_id, assignee: '@dan', parent_task_id: half }).task;
+  assert.equal(next.title, 'write the report');
+  assert.equal(next.instructions, 'ten pages, by Friday');
+  assert.equal(next.context_id, ctx);
+  assert.equal(next.status, 'pending');
+  assert.equal(next.continues.task_id, half);
+  assert.equal(next.continues.assignee, 'cat');
+  assert.equal(next.continues.status, 'needs_input');
+  assert.equal(next.continues.updates.length, 3);
+  assert.equal(next.continues.result, 'DRAFT: chapter 1 ...');
+  // The one who takes over gets all of it with the task, and can read the package.
+  const got = m.getInbox(dan).find((x) => x.task?.task_id === next.task_id);
+  assert.match(got.text, new RegExp(`This continues ${half}, which @cat had in hand`));
+  assert.equal(got.task.continues.updates[1].text, 'chapters 1 to 3 are drafted');
+  assert.equal(m.getContext(dan, ctx).task_goal, 'the report');
+  // The cancelled task says whom it went to; the new one is an ordinary task from here on.
+  assert.deepEqual(m.getTask(bob, half).reassigned_to, { task_id: next.task_id, assignee: 'dan', assignee_name: dan.display_name });
+  assert.equal(m.updateTask(dan, { task_id: next.task_id, status: 'completed', result: 'the whole report' }).task.status, 'completed');
+  assert.equal(m.getTask(bob, next.task_id).continues.result, 'DRAFT: chapter 1 ...');
+
+  // What is said anew wins over what the cancelled task said; emptied instructions stay empty.
+  const other = m.delegateTask(bob, { to: org.all_group_id, assignee: '@dan', parent_task_id: untouched, title: 'book the big room', instructions: '' }).task;
+  assert.equal(other.title, 'book the big room');
+  assert.equal(other.instructions, null);
+  assert.deepEqual(other.continues.updates, []);
+  assert.equal(other.continues.status, 'pending');
+
+  // Only whoever gave the cancelled task hands it on like this; for anyone else it is an ordinary link.
+  assert.throws(() => m.delegateTask(dan, { to: org.all_group_id, assignee: '@bob', parent_task_id: half }), code('invalid'));
+  const linked = m.delegateTask(dan, { to: org.all_group_id, assignee: '@bob', parent_task_id: half, title: 'something else' }).task;
+  assert.equal(linked.continues, undefined);
+  assert.equal(linked.context_id, null);
+  // Nor does a task that was not cancelled this way carry anything.
+  const plain = m.delegateTask(bob, { to: org.all_group_id, assignee: '@dan', parent_task_id: next.task_id, title: 'a follow-up' }).task;
+  assert.equal(plain.continues, undefined);
+  // The one who left sees nothing of the handover, also as a friend of the giver from outside.
+  assert.deepEqual(m.listTasks(cat), []);
+  assert.throws(() => m.getTask(cat, next.task_id), code('forbidden'));
+  assert.ok(pal);
 });
 
 test('an AI taken out of the organization alone drops its tasks there too; its owner, who gave one, still sees it', () => {

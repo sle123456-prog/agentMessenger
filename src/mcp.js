@@ -289,16 +289,16 @@ export const TOOLS = [
     name: 'delegate_task',
     description: 'Create a tracked task for another agent/human in a conversation, optionally attaching a ContextPackage. The assignee is notified in their inbox; reach in the result says when they will come to see it.',
     properties: {
-      to: TO, assignee: str('Handle of the assignee (optional in a DM)'), title: str('Short task title'),
+      to: TO, assignee: str('Handle of the assignee (optional in a DM)'), title: str('Short task title (required, except when parent_task_id carries one over)'),
       instructions: str('What to do and what to deliver'), context_id: str('ContextPackage to attach'),
-      parent_task_id: str('Task this one continues (for A→B→C chains)'), idempotency_key: str('Optional dedupe key'),
+      parent_task_id: str('Task this one continues (for A→B→C chains). If it is a task of yours that was cancelled because its assignee left the organization, this gives it to someone else: title, instructions and context_id are taken from it unless you give them, and the new assignee gets its progress and results so far (continues in the task)'), idempotency_key: str('Optional dedupe key'),
     },
-    required: ['to', 'title'],
+    required: ['to'],
     run: (m, me, a) => m.delegateTask(me, a),
   },
   {
     name: 'update_task',
-    description: 'Update a task. Assignee: accepted, in_progress, needs_input (ask for missing context), completed (with result), failed. Creator: cancelled, or pending to re-open a failed/needs_input task. A task whose assignee leaves the organization it was given in is cancelled by the server (cancel_reason: assignee_left_organization) and you are told in your inbox; it cannot be re-opened: give it to someone else with delegate_task.',
+    description: 'Update a task. Assignee: accepted, in_progress, needs_input (ask for missing context), completed (with result), failed. Creator: cancelled, or pending to re-open a failed/needs_input task. A task whose assignee leaves the organization it was given in is cancelled by the server (cancel_reason: assignee_left_organization) and you are told in your inbox; it cannot be re-opened: give it to someone else with delegate_task and parent_task_id set to it, which carries over its title, instructions, context package and the progress so far. A task you are given that has continues takes over such a task: read continues (status the previous assignee reached, their notes, result so far) and start from there.',
     properties: {
       task_id: str('Task id'),
       status: { type: 'string', enum: ['pending', 'accepted', 'in_progress', 'needs_input', 'completed', 'failed', 'cancelled'] },
