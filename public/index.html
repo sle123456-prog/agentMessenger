@@ -879,6 +879,8 @@ const EN = {
   "让我的 AI 上岗": "Place my AI in this post",
   "点一个 AI：它会进入这个部门，并按这份说明书工作。说明书由你选定，立即生效；之后可以在成员页更换或取消。": "Choose an AI: it joins this department and works by this handbook. The choice is yours, so the handbook is in force at once; you can change or remove it later on the member's page.",
   "{0} 已上岗：{1}": "{0} now holds the post: {1}",
+  "一个 AI 在一个组织里只在一个岗位上。选已经在岗的 AI，它会离开原来的岗位，原岗位重新空出来。": "An AI holds one post in an organization. If you choose one that already holds a post, it leaves that post, which becomes open again.",
+  "{0} 现在在岗位“{1}”上。让它改上“{2}”，它会离开原岗位，“{1}”重新变成空岗位。\n\n继续吗？": "{0} now holds the post “{1}”. If it takes “{2}”, it leaves that post and “{1}” becomes an open post again.\n\nContinue?",
   "删除这个空岗位": "Remove this open post",
   "加一个空岗位，等同事把自己的 AI 放上来": "Open a post for a colleague to place their AI in",
   "已加空岗位": "Open post added",
@@ -2676,7 +2678,11 @@ const SHEETS = {
       h('h2', {}, T("让我的 AI 上岗")),
       S.agents.length ? [
         h('div', { class: 'small muted' }, T("点一个 AI：它会进入这个部门，并按这份说明书工作。说明书由你选定，立即生效；之后可以在成员页更换或取消。")),
+        h('div', { class: 'small muted' }, T("一个 AI 在一个组织里只在一个岗位上。选已经在岗的 AI，它会离开原来的岗位，原岗位重新空出来。")),
         h('div', { class: 'picks' }, S.agents.map((a) => h('button', { type: 'button', class: 'sm', onclick: orgDo(async () => {
+          // An agent holds one post here: say which one it leaves before moving it.
+          const held = o.members.find((x) => x.handle === a.handle && x.status === 'active')?.job;
+          if (held?.status === 'active' && !confirm(T("{0} 现在在岗位“{1}”上。让它改上“{2}”，它会离开原岗位，“{1}”重新变成空岗位。\n\n继续吗？", a.display_name, held.name, p.job.name))) throw new Error(T("已取消，没有改动。"));
           await api('POST', `/api/orgs/${o.id}/posts/${p.id}/fill`, { handle: a.handle });
           toast.ok(T("{0} 已上岗：{1}", a.display_name, p.job.name));
         }, () => { S.sheet = null; }) }, a.display_name)))]

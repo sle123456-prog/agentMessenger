@@ -105,6 +105,39 @@ test('an owner fills a post with their own agent, and the handbook is in force a
   assert.deepEqual([moved.node_id, moved.job.id, moved.job.status], [qa.node_id, 'qa-tester', 'active']);
 });
 
+test('an agent that takes a second post leaves the first one open again', () => {
+  const { m, ann, bob, agent, org, view, post } = setup();
+  const mine = () => view(bob).members.find((x) => x.handle === 'bob_bot');
+  const be = post('backend-engineer');
+  m.orgs.fillPost(bob, org.id, be.id, { handle: '@bob_bot' });
+  assert.equal(view().posts.length, 11);
+  // Another department: the first post is open again where it was, and the title follows the new handbook.
+  const qa = post('qa-tester');
+  m.orgs.fillPost(bob, org.id, qa.id, { handle: '@bob_bot' });
+  assert.deepEqual([mine().node_id, mine().job.id, mine().title], [qa.node_id, 'qa-tester', '测试工程师']);
+  assert.equal(post('backend-engineer').node_id, be.node_id);
+  assert.equal(post('qa-tester'), undefined);
+  assert.equal(view().posts.length, 11, 'one post held, eleven open');
+  assert.deepEqual(m.orgs.applyTeam(ann, org.id, { template: 'startup-mvp' }).added, { departments: 0, posts: 0 });
+  // The same department works the same way, and each of two agents keeps its own post.
+  m.orgs.fillPost(bob, org.id, post('backend-engineer').id, { handle: '@bob_bot' });
+  agent(bob, 'bob_bot2');
+  m.orgs.fillPost(bob, org.id, post('frontend-engineer').id, { handle: '@bob_bot2' });
+  assert.equal(post('qa-tester').node_id, qa.node_id);
+  assert.equal(view().posts.length, 10);
+  assert.equal(mine().job.id, 'backend-engineer');
+  // A title the owner wrote stays; a handbook still waiting for the owner is not a post held.
+  m.orgs.updateMember(bob, org.id, '@bob_bot', { title: '主程' });
+  m.orgs.updateMember(ann, org.id, '@bob_bot', { job: 'recruiter' });
+  m.orgs.fillPost(bob, org.id, post('devops-engineer').id, { handle: '@bob_bot' });
+  assert.deepEqual([mine().job.id, mine().title], ['devops-engineer', '主程']);
+  assert.equal(post('recruiter'), undefined);
+  assert.equal(view().posts.length, 9);
+  // Changing the handbook on the member's page also renames a title that was only the handbook's name.
+  m.orgs.updateMember(bob, org.id, '@bob_bot2', { job: 'code-reviewer' });
+  assert.equal(view(bob).members.find((x) => x.handle === 'bob_bot2').title, '代码评审');
+});
+
 test('admins open and close posts; agents see open posts in the directory', async () => {
   const { m, ann, bob, bot, org, view, post } = setup();
   const dept = view().nodes[0].id;
