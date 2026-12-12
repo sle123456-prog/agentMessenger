@@ -649,6 +649,7 @@ export class Orgs {
   /**
    * Called while those leaving are still listed as members. Records that they left and takes them out of
    * the ordinary groups they were in with another member of the organization; returns who to refresh.
+   * A group they also share with a colleague from another organization of theirs is kept.
    */
   _depart(actor, orgId, going) {
     const audience = new Set();
@@ -659,7 +660,11 @@ export class Orgs {
         `SELECT c.id FROM conversations c JOIN members me ON me.conversation_id = c.id AND me.principal_id = ?
          WHERE c.kind = 'group' AND c.org_id IS NULL AND EXISTS (
            SELECT 1 FROM members x JOIN org_members y ON y.principal_id = x.principal_id AND y.org_id = ? AND y.status = 'active'
-           WHERE x.conversation_id = c.id AND x.principal_id <> ?)`, id, orgId, id)) {
+           WHERE x.conversation_id = c.id AND x.principal_id <> ?)
+         AND NOT EXISTS (
+           SELECT 1 FROM org_members s JOIN org_members y ON y.org_id = s.org_id AND y.status = 'active' AND y.principal_id <> s.principal_id
+           JOIN members x ON x.conversation_id = c.id AND x.principal_id = y.principal_id
+           WHERE s.principal_id = ? AND s.status = 'active' AND s.org_id <> ?)`, id, orgId, id, id, orgId)) {
         out.push([c.id, id]);
         // A person would still read the group through an AI of theirs that stayed in it, so those go too.
         if (this.m._principal(id).kind === 'human') {

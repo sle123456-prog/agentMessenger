@@ -452,3 +452,55 @@ test('tasks left unfinished by people who had already left are cancelled once wh
   assert.equal(m.getTask(again('bob'), kept).status, 'pending');
   m.db.close();
 });
+
+// A message can belong to two organizations: its sender shares both with someone in the conversation.
+// Leaving one of them does not take it away; it stays readable through the other.
+function twoOrgs() {
+  const t = acme();
+  const { m, human, cat, bob } = t;
+  const out = human('out'), eve = human('eve');
+  const other = m.orgs.create(out, { name: 'Other' });
+  for (const p of [cat, bob, eve]) { m.orgs.add(out, other.id, { handle: '@' + p.handle }); m.orgs.respond(p, other.id, true); }
+  return { ...t, out, eve, other };
+}
+
+test('what belongs to two organizations stays readable to someone who left only one of them', () => {
+  const { m, boss, out, bob, cat, org, other } = twoOrgs();
+  const dm = m.sendMessage(cat, { to: '@bob', text: 'both of ours' });
+  const g = m.createGroup(cat, { title: 'two hats', members: ['@bob'] });
+  const sent = m.sendMessage(bob, { to: g.id, text: '@cat in both', attachments: [{ name: 'a.txt', mime_type: 'text/plain', text: 'file' }] });
+  const task = { id: m.delegateTask(bob, { to: g.id, assignee: '@cat', title: 'for both' }).task.task_id };
+  m.updateTask(cat, { task_id: task.id, status: 'in_progress' });
+
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.deepEqual(inGroup(m, g.id), ['bob', 'cat']); // still colleagues in the other one
+  assert.deepEqual(texts(m, cat, dm.conversation_id), ['both of ours']);
+  assert.equal(m.history(cat, g.id)[0].text, '@cat in both');
+  assert.ok(m.getFile(cat, sent.attachments[0].id));
+  assert.equal(m.getInbox(cat).some((x) => x.id === sent.id), true);
+  assert.equal(m.getTask(cat, task.id).status, 'in_progress'); // not cancelled
+  assert.equal(m.listTasks(cat).some((x) => x.title === 'for both'), true);
+  assert.equal(m.history(bob, dm.conversation_id)[0].sender.left_organization, undefined);
+  assert.ok(m.recallMessage(cat, dm.id).recalled);
+
+  // Out of the second one as well: nothing is left to read it through.
+  m.orgs.remove(out, other.id, '@cat');
+  assert.deepEqual(inGroup(m, g.id), ['bob']);
+  assert.throws(() => m.history(cat, dm.conversation_id), code('forbidden'));
+  assert.throws(() => m.getFile(cat, sent.attachments[0].id), code('not_found'));
+  assert.equal(m.getTask(bob, task.id).status, 'cancelled');
+  assert.equal(m.history(bob, g.id)[0].sender.left_organization, undefined);
+  assert.equal(m.history(bob, g.id).find((x) => x.sender.handle === 'cat')?.sender.left_organization, true);
+});
+
+test('in a group kept through the other organization, what belonged only to the one they left is hidden', () => {
+  const { m, boss, cat, dan, eve, org } = twoOrgs();
+  const g = m.createGroup(cat, { title: 'mixed', members: ['@dan', '@eve'] }); // dan: Acme only, eve: Other only
+  m.sendMessage(dan, { to: g.id, text: 'acme only' });
+  m.sendMessage(eve, { to: g.id, text: 'other only' });
+  m.sendMessage(cat, { to: g.id, text: 'both' });
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.deepEqual(inGroup(m, g.id), ['cat', 'dan', 'eve']);
+  assert.deepEqual(texts(m, cat, g.id), ['other only', 'both']);
+  assert.deepEqual(texts(m, dan, g.id), ['acme only', 'other only', 'both']);
+});

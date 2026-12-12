@@ -165,7 +165,9 @@ export function openDb(path = ':memory:') {
       WHERE status NOT IN ('completed', 'cancelled') AND EXISTS (
         SELECT 1 FROM messages m JOIN message_orgs mo ON mo.message_id = m.id
         JOIN org_departures d ON d.org_id = mo.org_id AND d.principal_id = tasks.assignee_id
-        WHERE m.seq = (SELECT MIN(seq) FROM messages WHERE task_id = tasks.id) AND m.created_at <= d.left_at)`);
+        WHERE m.seq = (SELECT MIN(seq) FROM messages WHERE task_id = tasks.id) AND m.created_at <= d.left_at
+          AND NOT EXISTS (SELECT 1 FROM message_orgs ko JOIN org_members km ON km.org_id = ko.org_id
+            AND km.principal_id = d.principal_id AND km.status = 'active' WHERE ko.message_id = m.id))`);
   }
   db.exec('CREATE INDEX IF NOT EXISTS att_sched ON attachments(scheduled_id) WHERE scheduled_id IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
