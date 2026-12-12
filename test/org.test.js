@@ -58,13 +58,15 @@ test('colleagues talk without a contact request; strangers still need one', () =
   m.orgs.respond(bob, org.id, true);
   m.sendMessage(ann, { to: '@bob', text: 'welcome' });
   // An agent is in only when its owner puts it there.
-  assert.throws(() => m.sendMessage(annBot, { to: '@bob_bot', text: 'hi' }), code('approval_required'));
+  // Colleagues do not become friends, so an AI outside the organization does not reach them at all.
+  assert.throws(() => m.sendMessage(annBot, { to: '@bob_bot', text: 'hi' }), code('colleagues'));
   assert.throws(() => m.orgs.add(ann, org.id, { handle: '@bob_bot' }), code('forbidden'));
   m.orgs.add(ann, org.id, { handle: '@ann_bot' });
   m.orgs.add(bob, org.id, { handle: '@bob_bot', title: 'Translator' });
   m.sendMessage(annBot, { to: '@bob_bot', text: 'hi' });
   assert.equal(m.getInbox(bobBot).length, 1);
-  assert.throws(() => m.sendMessage(annBot, { to: '@bob_private', text: 'hi' }), code('approval_required'));
+  assert.throws(() => m.sendMessage(annBot, { to: '@bob_private', text: 'hi' }), code('colleagues'));
+  assert.equal(m.listConnections(ann).length, 0); // and no request was left behind
   assert.equal(m.getInbox(bobPrivate).length, 0);
   assert.throws(() => m.sendMessage(ann, { to: '@dan', text: 'hi' }), code('approval_required'));
   assert.equal(m.getInbox(dan).length, 0);

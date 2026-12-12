@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS contexts(
 CREATE TABLE IF NOT EXISTS tasks(
   id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, title TEXT NOT NULL, instructions TEXT,
   creator_id TEXT NOT NULL, assignee_id TEXT NOT NULL, status TEXT NOT NULL, context_id TEXT,
-  parent_task_id TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  parent_task_id TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, cancel_reason TEXT);
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS verifications(
@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS attachments(
   size INTEGER NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL, expired_at TEXT, scheduled_id TEXT);
 CREATE INDEX IF NOT EXISTS att_msg ON attachments(message_id);
 CREATE INDEX IF NOT EXISTS att_up ON attachments(uploader_id, created_at);
+CREATE TABLE IF NOT EXISTS message_orgs(
+  message_id TEXT NOT NULL, org_id TEXT NOT NULL, conversation_id TEXT NOT NULL, PRIMARY KEY(message_id, org_id));
+CREATE INDEX IF NOT EXISTS message_orgs_org ON message_orgs(org_id, conversation_id);
+CREATE TABLE IF NOT EXISTS org_departures(
+  org_id TEXT NOT NULL, principal_id TEXT NOT NULL, left_at TEXT NOT NULL, PRIMARY KEY(org_id, principal_id));
+CREATE INDEX IF NOT EXISTS org_departures_who ON org_departures(principal_id);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
@@ -84,6 +90,8 @@ CREATE TABLE IF NOT EXISTS audit(
 
 export function openDb(path = ':memory:') {
   const db = new DatabaseSync(path);
+  const tagged = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_orgs'`).get();
+  const departures = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'org_departures'`).get();
   db.exec(SCHEMA);
   // Columns added after the first release; ALTER keeps existing databases working.
   const cols = new Set(db.prepare('PRAGMA table_info(principals)').all().map((c) => c.name));
@@ -119,6 +127,46 @@ export function openDb(path = ':memory:') {
   // The role handbook chosen for an agent, who chose it, and the version its owner agreed to.
   const ocols = new Set(db.prepare('PRAGMA table_info(org_members)').all().map((c) => c.name));
   for (const name of ['job_id', 'job_by', 'job_version', 'job_at']) if (!ocols.has(name)) db.exec(`ALTER TABLE org_members ADD COLUMN ${name} TEXT`);
+  // Which organizations a message belongs to is written down when it is sent. Messages from before
+  // that was recorded get it once, from who is a member now and when they joined.
+  if (!tagged) {
+    db.exec(`INSERT OR IGNORE INTO message_orgs(message_id, org_id, conversation_id)
+      SELECT m.id, c.org_id, c.id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.org_id IS NOT NULL`);
+    db.exec(`INSERT OR IGNORE INTO message_orgs(message_id, org_id, conversation_id)
+      SELECT m.id, s.org_id, c.id FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id AND c.kind = 'dm'
+      JOIN org_members s ON s.principal_id = m.sender_id AND s.status = 'active' AND s.joined_at <= m.created_at
+      WHERE NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = c.id AND NOT EXISTS (
+        SELECT 1 FROM org_members y WHERE y.org_id = s.org_id AND y.principal_id = x.principal_id
+          AND y.status = 'active' AND y.joined_at <= m.created_at))`);
+    // An ordinary group: the sender and at least one other of today's members were in the organization.
+    db.exec(`INSERT OR IGNORE INTO message_orgs(message_id, org_id, conversation_id)
+      SELECT m.id, s.org_id, c.id FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id AND c.kind = 'group' AND c.org_id IS NULL
+      JOIN org_members s ON s.principal_id = m.sender_id AND s.status = 'active' AND s.joined_at <= m.created_at
+      WHERE EXISTS (SELECT 1 FROM members x JOIN org_members y ON y.principal_id = x.principal_id
+        AND y.org_id = s.org_id AND y.status = 'active' AND y.joined_at <= m.created_at
+        WHERE x.conversation_id = c.id AND x.principal_id <> m.sender_id)`);
+  }
+  // Who left which organization, and when: from then on they cannot read what belongs to it. People who
+  // left before this was recorded are taken from the audit record, which names them.
+  if (!departures) {
+    db.exec(`INSERT OR REPLACE INTO org_departures(org_id, principal_id, left_at)
+      SELECT a.target, p.id, MAX(a.ts) FROM audit a JOIN principals p ON p.handle = json_extract(a.detail, '$.member')
+      WHERE a.action IN ('org.left', 'org.member_removed') AND a.target IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = a.target AND om.principal_id = p.id)
+      GROUP BY a.target, p.id`);
+  }
+  // Why the server cancelled a task. Tasks left unfinished by people who had already left their
+  // organization are cancelled once, here, without a notice to whoever gave them.
+  if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'cancel_reason')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN cancel_reason TEXT');
+    db.exec(`UPDATE tasks SET status = 'cancelled', cancel_reason = 'assignee_left_organization'
+      WHERE status NOT IN ('completed', 'cancelled') AND EXISTS (
+        SELECT 1 FROM messages m JOIN message_orgs mo ON mo.message_id = m.id
+        JOIN org_departures d ON d.org_id = mo.org_id AND d.principal_id = tasks.assignee_id
+        WHERE m.seq = (SELECT MIN(seq) FROM messages WHERE task_id = tasks.id) AND m.created_at <= d.left_at)`);
+  }
   db.exec('CREATE INDEX IF NOT EXISTS att_sched ON attachments(scheduled_id) WHERE scheduled_id IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;

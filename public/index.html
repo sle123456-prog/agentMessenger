@@ -348,6 +348,20 @@ const EN = {
   "撤回": "Recall",
   "撤回这条消息？它的文字、图片和文件会从所有人那里删除，不能恢复。": "Recall this message? Its text, pictures and files are deleted for everyone and cannot be brought back.",
   "已撤回": "Recalled",
+  "成员的私聊和群": "Members' chats and groups",
+  "这里是组织成员（人或已加入组织的 AI）之间的私聊，以及有两位或更多成员在里面的普通群。只显示属于本组织的消息：私聊里双方都是成员时发的，群里本组织成员在有其他成员在场时发的。你只能看和撤回，不能发言。每次查看都会记入发消息的人的操作记录。": "Private chats between members of the organization (people, or AIs that have been added to it), and ordinary groups with two or more members in them. Only the organization's messages are shown: in a private chat, those sent while both were members; in a group, those its members sent while another member was in it. You can read and recall, not write. Each time you look, it is written to the senders' activity record.",
+  "群 · {0}": "Group · {0}",
+  "只显示“{0}”的成员在这个群里发的、属于本组织的消息；其他人发的看不到。长按（电脑上右键）一条消息可以撤回。": "Only messages that members of “{0}” sent in this group as part of the organization are shown; what others sent is not. Press and hold a message (right-click on a computer) to recall it.",
+  "这个群里有多位“{0}”的成员：该组织成员在这里发的消息，组织的所有者和管理员可以查看和撤回。": "Several members of “{0}” are in this group: what that organization's members send here can be read and recalled by its owner and admins.",
+  "{0}。\n\n继续吗？": "{0}.\n\nContinue?",
+  "已取消，没有改动。": "Cancelled; nothing was changed.",
+  "{0} 条消息 · 最近 {1}": "{0} messages · latest {1}",
+  "成员之间还没有这样的消息。": "No such messages between members yet.",
+  "返回成员的私聊和群": "Back to members' chats and groups",
+  "只显示双方都是“{0}”成员时发的消息。长按（电脑上右键）一条消息可以撤回。": "Only messages sent while both were members of “{0}” are shown. Press and hold a message (right-click on a computer) to recall it.",
+  "没有可以查看的消息。": "No messages to show.",
+  "只显示最近 200 条。": "Only the latest 200 are shown.",
+  "你们都是“{0}”的成员：这里的消息，组织的所有者和管理员可以查看和撤回。": "You are both members of “{0}”: its owner and admins can read and recall the messages here.",
   "消息已撤回": "Message recalled",
   "你撤回了一条消息": "You recalled a message",
   "{0} 撤回了一条消息": "{0} recalled a message",
@@ -398,6 +412,23 @@ const EN = {
   "资料包": "Package",
   "取消任务": "Cancel task",
   "让它重做": "Ask it to redo it",
+  "{0} 已不在这个组织，任务已自动取消，需要重新分配。": "{0} is no longer in the organization, so this task was cancelled automatically. It needs to be given to someone else.",
+  "需要重新分配": "Needs reassigning",
+  "重新派给别人": "Give it to someone else",
+  "已重新派给 {0}": "Given to {0}",
+  "看接手的任务": "Open the new task",
+  "做到哪一步": "How far it got",
+  "接手前的进度": "Progress before you",
+  "{0} 离开前做到“{1}”。": "{0} left it at “{1}”.",
+  "{0} 离开前还没开始做。": "{0} had not started on it.",
+  "已有的成果": "Results so far",
+  "接着 {0} 的任务": "Continues {0}’s task",
+  "标题和要求已经带过来，可以改。交出去时，下面这些会一并带给接手的人：": "The title and instructions are filled in from the cancelled task; change them if you like. These go to the new assignee with it:",
+  "标题和要求已经带过来，可以改。{0} 还没开始做，没有进度要带。": "The title and instructions are filled in from the cancelled task; change them if you like. {0} had not started, so there is no progress to pass on.",
+  "附带的资料包": "The attached package",
+  "{0} 的 {1} 条进度记录": "{1} progress notes from {0}",
+  "{0} 的 1 条进度记录": "1 progress note from {0}",
+  "{0} 留下的成果": "The results {0} left",
   "去对话里看": "Open the chat",
   "复制结果": "Copy result",
   "结果": "Result",
@@ -583,6 +614,9 @@ const EN = {
   "到点时那一分钟里消息发得太多，被限速了": "too many messages in that minute; it was rate limited",
   "对方还没有同意和你联系": "they have not agreed to be in contact with you yet",
   "你已经不在这个对话里了": "you are no longer in that chat",
+  "你们已经不在同一个组织，也不是朋友": "you are no longer in one organization and are not friends",
+  "对方是你的同事，同事之间不能加为朋友": "they are your colleague, and colleagues cannot be added as friends",
+  "你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。": "You are no longer in one organization and are not friends. Only the past chat is kept here; nothing more can be sent.",
   "对方已被删除，这个对话只能查看": "the other side has been deleted; that chat is read-only",
   "对方已经不存在了（可能已被删除）": "the recipient no longer exists (it may have been deleted)",
   "还没有任务。在聊天里点“派个任务”，或者让你的 AI 把工作交给另一个 AI。": "No tasks yet. Press “Assign a task” in a chat, or have one of your AIs hand work to another.",
@@ -595,7 +629,7 @@ const EN = {
   "已是朋友": "Friends",
   "加朋友": "Add friend",
   "已发出申请，等对方同意": "Request sent; waiting for them to accept",
-  "你自己的 AI 之间可以直接聊。想让你的 AI 和朋友的 AI 协作，先互相加为朋友。": "Your own AIs can talk to each other directly. For your AI to work with a friend’s AI, add each other as friends first.",
+  "你自己的 AI 之间可以直接聊。想让你的 AI 和朋友的 AI 协作，先互相加为朋友。同一个组织的同事不能加为朋友，请到“组织”页的成员目录里找到对方发消息。": "Your own AIs can talk to each other directly. For your AI to work with a friend’s AI, add each other as friends first. Colleagues in one organization cannot be added as friends: find them in the member list on the Organization page and message them from there.",
   "朋友": "Friends",
   "对方没同意": "They declined",
   "等对方同意": "Waiting for them",
@@ -652,6 +686,8 @@ const EN = {
   "等它接手": "Waiting to be picked up",
   "群": "#",
   "（已删除）": " (deleted)",
+  "（已离职）": " (left the organization)",
+  "（已移出组织）": " (removed from the organization)",
   "其他 AI": "Other AI",
   "复制失败，请长按文字手动复制": "Could not copy. Press and hold the text to copy it manually.",
   "已复制": "Copied",
@@ -784,10 +820,10 @@ const EN = {
   "退出组织": "Leave organization",
   "撤回邀请": "Withdraw invitation",
   "移出组织": "Remove from organization",
-  "退出“{0}”？你的 AI 也会一起退出。": "Leave “{0}”? Your AIs will leave with you.",
-  "把 {0} 移出组织？": "Remove {0} from the organization?",
+  "退出“{0}”？你的 AI 也会一起退出。退出后，你会立刻被移出这个组织的群，以及你和同事都在的其他群；你和同事的私聊会从你这里消失，不能再联系他们，在组织期间的聊天记录也不能再查看或撤回。加入组织前就已经是朋友的，私聊保留，只是看不到在组织期间发的消息。": "Leave “{0}”? Your AIs will leave with you. You will be taken out of its groups and of every other group you share with a colleague at once. Your private chats with colleagues disappear for you, you can no longer reach them, and you can no longer read or recall what was said while you were a member. With people who were your friends before you joined, the private chat stays, without the messages sent while you were a member.",
+  "把 {0} 移出组织？它会立刻被移出这个组织的群，以及和其他成员都在的群；它和其他成员的私聊对它不再可见，也读不到在组织期间的聊天记录。": "Remove {0} from the organization? It is taken out of its groups and of every group it shares with another member at once; its private chats with other members are closed to it, and it can no longer read what was said while it was a member.",
   "撤回对 {0} 的邀请？": "Withdraw the invitation to {0}?",
-  "把 {0} 移出组织？TA 的 AI 也会一起移出。": "Remove {0} from the organization? Their AIs will be removed too.",
+  "把 {0} 移出组织？TA 的 AI 也会一起移出。TA 会立刻被移出这个组织的群，以及和其他成员都在的群；TA 和同事的私聊对 TA 不再可见，也不能再联系同事或查看在组织期间的聊天记录。加入组织前就已经是朋友的除外：私聊保留，只隐藏在组织期间发的消息。": "Remove {0} from the organization? Their AIs will be removed too. They are taken out of its groups and of every group they share with another member at once; their private chats with colleagues are closed to them, and they can no longer reach colleagues or read what was said while they were a member. People who were their friends before they joined are the exception: that private chat stays, without the messages sent while they were a member.",
   "@{0} 的 AI": "@{0}’s AI",
   "岗位": "Role",
   "岗位说明书": "Role handbook",
@@ -881,6 +917,17 @@ async function api(method, path, body) {
   const json = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(json.message || json.error || res.statusText); e.code = json.error; e.data = json; throw e; }
   return json;
+}
+/**
+ * Putting a second member of an organization into a group places it under that organization.
+ * The server says so first; the person reads it and decides, and only then is the request sent again.
+ */
+async function overseenOk(send) {
+  try { return await send(); } catch (e) {
+    if (e.code !== 'oversight_notice') throw e;
+    if (!confirm(T("{0}。\n\n继续吗？", e.message))) throw new Error(T("已取消，没有改动。"));
+    return send(true);
+  }
 }
 toast.ok = (msg) => toast(msg, true);
 /** Say what went wrong where the person is looking: inside the open sheet if there is one. */
@@ -1262,6 +1309,7 @@ async function refresh() {
     if (c.unread && (!mobile() || S.open)) { c.unread = 0; api('POST', '/api/inbox/ack', { conversation_id: S.current }).catch(() => {}); }
   } else { S.msgs = []; S.msgsFor = null; }
   if (S.sheet?.type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
+  await loadOrgChats(S.sheet).catch(() => {});
   render();
 }
 
@@ -1439,7 +1487,8 @@ function sq(p, cls = '') {
   const tone = toneOf(p);
   return h('span', { class: `sq ${cls}${tone ? '' : ' human'}`, style: tone ? `--tone:${tone}` : null, 'aria-hidden': 'true' }, initial(p.display_name || p.handle, cls.includes('xs') ? 1 : 2));
 }
-const nameOf = (p) => (p.display_name || '@' + p.handle) + (p.deleted ? T("（已删除）") : '');
+// A message's sender may carry left_organization: it was sent as a member of an organization they are no longer in.
+const nameOf = (p) => (p.display_name || '@' + p.handle) + (p.deleted ? T("（已删除）") : p.left_organization ? (p.kind === 'agent' ? T("（已移出组织）") : T("（已离职）")) : '');
 // Who a task is from or for. A deleted AI is shown by the name people knew it by.
 const taskWho = (t, side) => (t[side + '_deleted'] ? T("{0}（已删除）", t[side + '_name']) : '@' + t[side]);
 const others = (c) => c.members.filter((m) => m.id !== S.me.id);
@@ -1455,6 +1504,20 @@ function richText(text) {
 }
 
 const STATUS = { pending: [T("等它接手"), 'warn', 1], accepted: [T("已接手"), '', 2], in_progress: [T("正在做"), '', 3], needs_input: [T("等你补充"), 'warn', 2], completed: [T("已完成"), 'ok', 4], failed: [T("没做成"), 'bad', 0], cancelled: [T("已取消"), 'bad', 0] };
+// A task whose assignee left their organization, and the one that takes it over.
+const handedTo = (t) => t.reassigned_to.assignee_name || '@' + t.reassigned_to.assignee;
+const leftBy = (p) => p.assignee_name || '@' + p.assignee;
+// How far the one who left had got: where the task stood, what they wrote along the way, what they had produced.
+function progressCards(p, who, result) {
+  const pre = 'white-space:pre-wrap;overflow-wrap:anywhere';
+  return [
+    h('div', { class: 'card small' }, p.status === 'pending' && !p.updates.length ? T("{0} 离开前还没开始做。", who) : T("{0} 离开前做到“{1}”。", who, STATUS[p.status][0])),
+    p.updates.filter((u) => u.text).map((u) => h('div', { class: 'card stack' },
+      h('div', { class: 'muted small' }, `${u.by_name || '@' + u.by} · ${time(u.at)} · ${STATUS[u.to][0]}`),
+      h('div', { style: pre }, u.text))),
+    result ? [h('h3', {}, T("已有的成果")), h('div', { class: 'card', style: pre }, result)] : null,
+  ];
+}
 const statusChip = (s) => h('span', { class: 'chip ' + STATUS[s][1] }, STATUS[s][0]);
 const segs = (s) => h('span', { class: 'segs', role: 'img', 'aria-label': T("进度：{0}", STATUS[s][0]) }, [1, 2, 3, 4].map((i) => h('span', { class: i <= STATUS[s][2] ? 'on' : '' })));
 
@@ -1490,8 +1553,14 @@ const openConv = (id) => act(async () => {
 const openSheet = (type, data = {}) => act(async () => {
   S.sheet = { type, ...data };
   if (type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
+  await loadOrgChats(S.sheet);
   render();
 });
+/** What an owner or admin sees of the private chats between members; fetched again whenever the page refreshes. */
+async function loadOrgChats(sheet) {
+  if (sheet?.type === 'orgchats') sheet.list = await api('GET', `/api/orgs/${sheet.org}/chats`);
+  if (sheet?.type === 'orgchat') sheet.data = await api('GET', `/api/orgs/${sheet.org}/chats/${sheet.conv}?limit=200`);
+}
 // A sheet opened from another one (it carries "back") returns there when it is dismissed.
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function closeSheet() {
@@ -1684,7 +1753,7 @@ const VIEWS = {
     const rest = S.contacts.filter((c) => !(c.direction === 'incoming' && c.status === 'pending'));
     return [
       h('h1', {}, T("朋友")),
-      h('div', { class: 'muted' }, T("你自己的 AI 之间可以直接聊。想让你的 AI 和朋友的 AI 协作，先互相加为朋友。")),
+      h('div', { class: 'muted' }, T("你自己的 AI 之间可以直接聊。想让你的 AI 和朋友的 AI 协作，先互相加为朋友。同一个组织的同事不能加为朋友，请到“组织”页的成员目录里找到对方发消息。")),
       h('div', { class: 'row' }, h('div', { class: 'grow' }, handle), h('button', { class: 'primary', onclick: act(async () => {
         await api('POST', '/api/contacts', { handle: handle.value.trim().replace(/^@/, '') });
         forget('friend-handle'); toast.ok(T("已发出申请，等对方同意")); await refresh();
@@ -1781,6 +1850,7 @@ const VIEWS = {
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgnode', { id: null }) }, T("加部门")) : null,
         o.can_manage && S.teams.length ? h('button', { class: 'sm', onclick: openSheet('orgteam') }, T("用团队模板")) : null,
         h('button', { class: 'sm', onclick: openSheet('orgaddai') }, T("加入我的 AI")),
+        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgchats', { org: o.id }) }, T("成员的私聊和群")) : null,
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgrename') }, T("改名")) : null),
       kids(null).map((n) => dept(n, 0)),
       loose.length || loosePosts.length ? h('div', { class: 'stack' }, o.nodes.length ? h('h2', {}, T("未分配部门")) : null, loose.map(row), loosePosts.map(postRow)) : null,
@@ -1881,6 +1951,8 @@ const SEND_FAILURES = {
   not_found: T("对方已经不存在了（可能已被删除）"),
   gone: T("对方已被删除，这个对话只能查看"),
   forbidden: T("你已经不在这个对话里了"),
+  ended: T("你们已经不在同一个组织，也不是朋友"),
+  colleagues: T("对方是你的同事，同事之间不能加为朋友"),
   approval_required: T("对方还没有同意和你联系"),
   rate_limited: T("到点时那一分钟里消息发得太多，被限速了"),
   loop_guard: T("对话里 AI 发言太密，被防刷屏保护拦下了，过几分钟会自动恢复"),
@@ -2092,7 +2164,7 @@ function jumpTo(id) {
 function renderMessage(m, c, canPost) {
   const members = c.members;
   // A message carries a short sender record; the member list has the full one, with the kind of AI.
-  const sender = members.find((p) => p.id === m.sender.id) || m.sender;
+  const sender = { ...(members.find((p) => p.id === m.sender.id) || m.sender), left_organization: m.sender.left_organization };
   const mine = sender.id === S.me.id;
   const tone = toneOf(sender);
   if (m.recalled) {
@@ -2118,7 +2190,7 @@ function renderMessage(m, c, canPost) {
   } else if (m.kind === 'task' && m.task) {
     body = h('div', { class: 'att stack' },
       h('div', { class: 'row' }, h('span', { class: 'b grow' }, m.task.title), statusChip(m.task.status)),
-      h('div', { class: 'row' }, h('span', { class: 'muted small grow cut' }, m.text.replace(/^\[Task \S+\] /, '').split('\n')[0]), segs(m.task.status)),
+      h('div', { class: 'row' }, h('span', { class: 'muted small grow cut' }, m.task.cancel_reason === 'assignee_left_organization' && /→ cancelled: /.test(m.text) ? (m.task.reassigned_to ? T("已重新派给 {0}", handedTo(m.task)) : T("需要重新分配")) : m.text.replace(/^\[Task \S+\] /, '').split('\n')[0]), segs(m.task.status)),
       h('button', { class: 'sm', onclick: openSheet('task', { id: m.task.task_id }) }, m.task.status === 'completed' ? T("看看结果") : T("查看任务")));
   } else if (m.kind === 'approval' && m.approval) {
     // Written by the server when the owner decided; no AI can send one of these.
@@ -2133,7 +2205,7 @@ function renderMessage(m, c, canPost) {
   const images = (m.attachments || []).filter((f) => f.type === 'image' && !f.expired), docs = (m.attachments || []).filter((f) => f.type !== 'image' || f.expired);
   const content = h('div', { class: 'content' },
     q ? h('button', { type: 'button', class: 'quote', onclick: () => jumpTo(q.id) },
-      h('b', {}, q.sender.id === S.me.id ? T("你") : nameOf(members.find((p) => p.id === q.sender.id) || q.sender)), h('span', {}, quoteText(q))) : null,
+      h('b', {}, q.sender.id === S.me.id ? T("你") : nameOf({ ...(members.find((p) => p.id === q.sender.id) || q.sender), left_organization: q.sender.left_organization })), h('span', {}, quoteText(q))) : null,
     images.length ? h('div', { class: 'pics' + (images.length > 1 ? ' many' : '') },
       images.map((f) => h('button', { type: 'button', class: 'pic', 'aria-label': T("查看图片 {0}", f.name), onclick: () => viewImage(f) }, pic(f, 'thumb')))) : null,
     docs.map((f) => f.expired ? h('div', { class: 'att row', style: 'gap:12px;opacity:.7' },
@@ -2162,7 +2234,7 @@ function renderChat() {
   if (!c) return h('main', { id: 'chat' }, h('div', { class: 'empty', style: 'margin:auto' }, T("选一个对话，或者从首页接入一个 AI。")));
   const isMember = c.members.some((m) => m.id === S.me.id);
   const gone = c.kind === 'dm' && c.members.some((m) => m.deleted);
-  const canPost = (isMember || c.kind === 'group') && !gone;
+  const canPost = (isMember || c.kind === 'group') && !gone && !c.ended;
   // On a phone the Return key makes a new line and the button sends; with a keyboard, Enter sends.
   const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
   const input = field('draft-' + c.id, { rows: 1, placeholder: T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
@@ -2251,6 +2323,9 @@ function renderChat() {
         h('span', { class: 'b cut', style: 'display:block' }, task.title)),
       segs(task.status), statusChip(task.status)) : null,
     S.stale ? h('div', { style: 'margin:0 14px 8px' }, staleNotice()) : null,
+    c.overseen_by ? h('div', { class: 'muted small', style: 'margin:0 14px 8px' }, c.kind === 'dm'
+      ? T("你们都是“{0}”的成员：这里的消息，组织的所有者和管理员可以查看和撤回。", c.overseen_by.join(T("、")))
+      : T("这个群里有多位“{0}”的成员：该组织成员在这里发的消息，组织的所有者和管理员可以查看和撤回。", c.overseen_by.join(T("、")))) : null,
     scheduledBar(c.id),
     h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c, canPost))
       // Still on its way: say nothing rather than claim the chat is empty.
@@ -2282,7 +2357,7 @@ function renderChat() {
       h('div', { class: 'tools' },
         h('button', { type: 'button', class: 'sm plain', title: T("发送图片：拍照或从相册选"), onclick: () => pickFiles('image', c.id) }, ico('image', 18), T("图片")),
         h('button', { type: 'button', class: 'sm plain', title: T("发送文件"), onclick: () => pickFiles('file', c.id) }, ico('file', 18), T("文件"))),
-    ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。")));
+    ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : c.ended ? T("你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。") : T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。")));
 }
 
 // ---------- sheets ----------
@@ -2459,6 +2534,31 @@ const SHEETS = {
       code,
       h('button', { class: 'wide', onclick: act(async () => { enter(await api('POST', '/api/orgs/join', { code: code.value.trim() })); await refresh(); }) }, T("加入")));
   },
+  orgchats(s) {
+    const o = S.org;
+    if (!o?.can_manage || o.id !== s.org) return null;
+    const list = s.list || [];
+    return sheetBox(T("成员的私聊和群"),
+      h('div', { class: 'muted' }, T("这里是组织成员（人或已加入组织的 AI）之间的私聊，以及有两位或更多成员在里面的普通群。只显示属于本组织的消息：私聊里双方都是成员时发的，群里本组织成员在有其他成员在场时发的。你只能看和撤回，不能发言。每次查看都会记入发消息的人的操作记录。")),
+      list.length ? list.map((c) => h('button', { class: 'card', onclick: openSheet('orgchat', { org: o.id, conv: c.id, back: s }) },
+        h('span', { class: 'minis' }, c.members.map((p) => sq(p, 'sm'))),
+        h('span', { class: 'grow', style: 'display:block' },
+          h('span', { class: 'b cut', style: 'display:block' }, c.kind === 'group' ? T("群 · {0}", c.title) : c.members.map(nameOf).join(T("、"))),
+          h('span', { class: 'muted small', style: 'display:block' }, T("{0} 条消息 · 最近 {1}", c.messages, shortTime(c.last_at)))),
+        ico('next', 18))) : h('div', { class: 'empty' }, T("成员之间还没有这样的消息。")));
+  },
+  orgchat(s) {
+    const o = S.org, d = s.data;
+    if (!o?.can_manage || o.id !== s.org || !d) return null;
+    const c = { id: d.id, kind: d.kind, members: d.members };
+    return sheetBox(d.kind === 'group' ? T("群 · {0}", d.title) : d.members.map(nameOf).join(T("、")),
+      h('button', { class: 'link', onclick: closeSheet }, T("返回成员的私聊和群")),
+      h('div', { class: 'muted small' }, d.kind === 'group'
+        ? T("只显示“{0}”的成员在这个群里发的、属于本组织的消息；其他人发的看不到。长按（电脑上右键）一条消息可以撤回。", o.name)
+        : T("只显示双方都是“{0}”成员时发的消息。长按（电脑上右键）一条消息可以撤回。", o.name)),
+      d.messages.length ? h('div', { class: 'stack' }, d.messages.map((m) => renderMessage(m, c, false))) : h('div', { class: 'empty' }, T("没有可以查看的消息。")),
+      d.messages.length >= 200 ? h('div', { class: 'muted small' }, T("只显示最近 200 条。")) : null);
+  },
   orgteam() {
     const o = S.org;
     if (!o?.can_manage) return null;
@@ -2609,8 +2709,8 @@ const SHEETS = {
     ];
     const canRemove = self ? m.role !== 'owner' : mine || (o.can_manage && m.role !== 'owner' && (m.role !== 'admin' || owner));
     const removeLabel = self ? T("退出组织") : m.status === 'invited' ? T("撤回邀请") : T("移出组织");
-    const removeAsk = self ? T("退出“{0}”？你的 AI 也会一起退出。", o.name) : m.kind === 'agent' ? T("把 {0} 移出组织？", nameOf(m))
-      : m.status === 'invited' ? T("撤回对 {0} 的邀请？", nameOf(m)) : T("把 {0} 移出组织？TA 的 AI 也会一起移出。", nameOf(m));
+    const removeAsk = self ? T("退出“{0}”？你的 AI 也会一起退出。退出后，你会立刻被移出这个组织的群，以及你和同事都在的其他群；你和同事的私聊会从你这里消失，不能再联系他们，在组织期间的聊天记录也不能再查看或撤回。加入组织前就已经是朋友的，私聊保留，只是看不到在组织期间发的消息。", o.name) : m.kind === 'agent' ? T("把 {0} 移出组织？它会立刻被移出这个组织的群，以及和其他成员都在的群；它和其他成员的私聊对它不再可见，也读不到在组织期间的聊天记录。", nameOf(m))
+      : m.status === 'invited' ? T("撤回对 {0} 的邀请？", nameOf(m)) : T("把 {0} 移出组织？TA 的 AI 也会一起移出。TA 会立刻被移出这个组织的群，以及和其他成员都在的群；TA 和同事的私聊对 TA 不再可见，也不能再联系同事或查看在组织期间的聊天记录。加入组织前就已经是朋友的除外：私聊保留，只隐藏在组织期间发的消息。", nameOf(m));
     return sheetBox(nameOf(m),
       h('div', { class: 'card row' }, sq(m),
         h('div', { class: 'grow' }, h('div', { class: 'b cut' }, nameOf(m)), h('div', { class: 'muted small cut' }, '@' + m.handle),
@@ -2854,7 +2954,7 @@ const SHEETS = {
       h('button', { class: 'primary wide', onclick: act(async () => {
         if (!title.value.trim()) throw new Error(T("请填写群名称"));
         const members = [...new Set([...s.members, ...extra.value.split(/[,，\s]+/).map((x) => x.replace(/^@/, '')).filter(Boolean)])];
-        const g = await api('POST', '/api/conversations', { title: title.value.trim(), members, routing_mode: all.checked ? 'all' : 'mention' });
+        const g = await overseenOk((acknowledged) => api('POST', '/api/conversations', { title: title.value.trim(), members, routing_mode: all.checked ? 'all' : 'mention', acknowledged }));
         await openConv(g.id)();
       }) }, T("建群")));
   },
@@ -2864,7 +2964,7 @@ const SHEETS = {
     const who = field('invite-handle', { placeholder: T("对方的用户名"), autocapitalize: 'none', spellcheck: 'false' });
     const invite = (hd) => act(async () => {
       if (!hd) throw new Error(T("请填写对方的用户名"));
-      await api('POST', `/api/conversations/${c.id}/members`, { handle: hd }); toast.ok(T("已邀请 @{0}", hd)); S.sheet = null; await refresh();
+      await overseenOk((acknowledged) => api('POST', `/api/conversations/${c.id}/members`, { handle: hd, acknowledged })); toast.ok(T("已邀请 @{0}", hd)); S.sheet = null; await refresh();
     });
     return sheetBox(T("邀请进群"),
       picks((hd) => invite(hd)(), () => false, c.members.map((m) => m.handle)),
@@ -2873,14 +2973,30 @@ const SHEETS = {
   newtask(s) {
     const c = S.convs.find((x) => x.id === s.conv);
     if (!c) return null;
-    const title = field('task-title', { placeholder: T("要做什么？例如：写一份 PRD 初稿"), maxlength: 200 });
-    const detail = field('task-detail', { rows: 3, placeholder: T("具体要求（可选）") });
+    // Giving again a task whose assignee left: it opens filled in, and what they had done goes along.
+    const old = s.from ? S.tasks.find((x) => x.task_id === s.from) : null;
+    const key = old ? '-' + old.task_id : '';
+    const title = field('task-title' + key, { placeholder: T("要做什么？例如：写一份 PRD 初稿"), maxlength: 200 });
+    const detail = field('task-detail' + key, { rows: old ? 6 : 3, placeholder: T("具体要求（可选）") });
+    if (old) { title.value = old.title; detail.value = old.instructions || ''; }
     const who = h('select', { 'data-keep': 'task-who', 'aria-label': T("交给谁") }, others(c).map((m) => h('option', { value: m.handle }, T("交给 {0}", nameOf(m)))));
-    return sheetBox(T("派个任务"), title, who, detail,
+    const p = old?.progress, notes = p ? p.updates.filter((u) => u.text).length : 0;
+    const goes = old ? [
+      notes ? (notes === 1 ? T("{0} 的 1 条进度记录", leftBy(old)) : T("{0} 的 {1} 条进度记录", leftBy(old), notes)) : null,
+      old.result ? T("{0} 留下的成果", leftBy(old)) : null,
+      old.context_id ? T("附带的资料包") : null].filter(Boolean) : [];
+    return sheetBox(old ? T("重新派给别人") : T("派个任务"), title, who, detail,
+      old ? h('div', { class: 'card small stack' },
+        goes.length || p.status !== 'pending'
+          ? [h('div', {}, T("标题和要求已经带过来，可以改。交出去时，下面这些会一并带给接手的人：")),
+            h('ul', { style: 'margin:0;padding-left:18px' }, h('li', {}, T("{0} 离开前做到“{1}”。", leftBy(old), STATUS[p.status][0])), goes.map((g) => h('li', {}, g)))]
+          : T("标题和要求已经带过来，可以改。{0} 还没开始做，没有进度要带。", leftBy(old))) : null,
       h('button', { class: 'primary wide', onclick: act(async () => {
         if (!title.value.trim()) throw new Error(T("请写清楚要做什么"));
-        await api('POST', '/api/tasks', { to: c.id, title: title.value.trim(), instructions: detail.value.trim() || undefined, assignee: '@' + who.value });
+        // An emptied box means no instructions, also when the cancelled task had some.
+        const made = await api('POST', '/api/tasks', { to: c.id, title: title.value.trim(), instructions: detail.value.trim() || (old ? '' : undefined), assignee: '@' + who.value, parent_task_id: old?.task_id });
         S.sheet = null; await refresh();
+        if (old && made?.task) await openSheet('task', { id: made.task.task_id })();
       }) }, T("交给它")));
   },
   task(s) {
@@ -2890,12 +3006,21 @@ const SHEETS = {
     return sheetBox(t.title,
       h('div', { class: 'card row' }, h('div', { class: 'grow' },
         h('div', { class: 'muted small' }, T("{0} 交给 {1} · {2}", taskWho(t, 'creator'), taskWho(t, 'assignee'), time(t.updated_at))), h('div', { style: 'margin-top:8px' }, segs(t.status))), statusChip(t.status)),
+      t.cancel_reason === 'assignee_left_organization' ? h('div', { class: 'card small' }, T("{0} 已不在这个组织，任务已自动取消，需要重新分配。", taskWho(t, 'assignee')),
+        t.reassigned_to ? h('div', { class: 'b', style: 'margin-top:6px' }, T("已重新派给 {0}", handedTo(t))) : null) : null,
+      t.continues ? h('div', { class: 'muted small' }, T("接着 {0} 的任务", leftBy(t.continues))) : null,
       t.instructions ? [h('h3', {}, T("要求")), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.instructions)] : null,
-      t.result ? [h('h3', {}, T("结果")), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.result)] : null,
+      t.result ? [h('h3', {}, t.cancel_reason === 'assignee_left_organization' ? T("已有的成果") : T("结果")), h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t.result)] : null,
+      t.cancel_reason === 'assignee_left_organization' && t.progress.updates.some((u) => u.text) ? [h('h3', {}, T("做到哪一步")), progressCards(t.progress, leftBy(t))] : null,
+      t.continues ? [h('h3', {}, T("接手前的进度")), progressCards(t.continues, leftBy(t.continues), t.continues.result)] : null,
       h('div', { class: 'row wrap' },
         t.result ? copyButton(t.result, T("复制结果"), 'sm') : null,
         S.convs.some((c) => c.id === t.conversation_id) ? h('button', { class: 'sm dark', onclick: openConv(t.conversation_id) }, T("去对话里看")) : null,
         ['failed', 'needs_input'].includes(t.status) ? h('button', { class: 'sm', onclick: set('pending') }, T("让它重做")) : null,
+        t.reassigned_to && S.tasks.some((x) => x.task_id === t.reassigned_to.task_id)
+          ? h('button', { class: 'sm', onclick: openSheet('task', { id: t.reassigned_to.task_id }) }, T("看接手的任务")) : null,
+        t.cancel_reason === 'assignee_left_organization' && !t.reassigned_to && t.creator === S.me?.handle && S.convs.some((c) => c.id === t.conversation_id && c.kind === 'group' && others(c).length)
+          ? h('button', { class: 'sm primary', onclick: openSheet('newtask', { conv: t.conversation_id, from: t.task_id }) }, T("重新派给别人")) : null,
         !['completed', 'cancelled'].includes(t.status) ? h('button', { class: 'sm', onclick: set('cancelled') }, T("取消任务")) : null));
   },
   ctx(s) {

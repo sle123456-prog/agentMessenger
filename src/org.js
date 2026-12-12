@@ -116,6 +116,13 @@ export class Orgs {
        WHERE x.principal_id = ? AND y.principal_id = ? AND x.status = 'active' AND y.status = 'active'`, a.id, b.id);
   }
 
+  /** Name of an organization in which both people (by id) are active members, if there is one. */
+  sharedName(oa, ob) {
+    return this.m._get(
+      `SELECT o.name FROM org_members x JOIN org_members y ON y.org_id = x.org_id JOIN orgs o ON o.id = x.org_id
+       WHERE x.principal_id = ? AND y.principal_id = ? AND x.status = 'active' AND y.status = 'active' ORDER BY o.created_at`, oa, ob)?.name;
+  }
+
   // ---------- group chats that follow the structure ----------
   _newGroup(actor, orgId, nodeId, title) {
     const id = newId('conv');
@@ -445,6 +452,7 @@ export class Orgs {
         `INSERT OR REPLACE INTO org_members(org_id, principal_id, role, node_id, title, status, invited_by, joined_at) VALUES (?,?,?,?,?,?,?,?)`,
         orgId, p.id, 'agent', node, t, 'active', actor.id, now());
       if (job) this._setJob(orgId, p.id, this._checkJob(job), actor.id, true); // the owner's own choice needs no second agreement
+      this._arrive(orgId, p.id);
       this._syncGroups(orgId, p.id);
       this.m.audit(actor, 'org.agent_added', orgId, { agent: p.handle, ...(job && { job }) });
     } else {
@@ -467,6 +475,7 @@ export class Orgs {
     if (!r || r.status !== 'invited') throw err('not_found', say('找不到这个邀请', 'No such invitation'), 404);
     if (accept) {
       this.m._run(`UPDATE org_members SET status = 'active', joined_at = ? WHERE org_id = ? AND principal_id = ?`, now(), orgId, actor.id);
+      this._arrive(orgId, actor.id);
       this._syncGroups(orgId, actor.id);
     } else {
       this.m._run('DELETE FROM org_members WHERE org_id = ? AND principal_id = ?', orgId, actor.id);
@@ -509,6 +518,7 @@ export class Orgs {
         `INSERT OR REPLACE INTO org_members(org_id, principal_id, role, node_id, status, invited_by, joined_at) VALUES (?,?,?,?,?,?,?)`,
         inv.org_id, actor.id, 'member', inv.node_id, 'active', inv.created_by, now());
       this.m._run('UPDATE org_invites SET uses = uses + 1 WHERE id = ?', inv.id);
+      this._arrive(inv.org_id, actor.id);
       this._syncGroups(inv.org_id, actor.id);
       this.m.audit(actor, 'org.joined', inv.org_id, { invite: inv.id });
       this._changed(inv.org_id);
@@ -612,14 +622,128 @@ export class Orgs {
       ? this.m._all(`SELECT om.principal_id AS id FROM org_members om JOIN principals a ON a.id = om.principal_id
                      WHERE om.org_id = ? AND a.owner_id = ?`, orgId, p.id).map((x) => x.id)
       : [])];
+    const inHand = this.m._tasksInHand(going);
+    const audience = this._depart(actor, orgId, going);
     for (const id of going) {
       this.m._run('DELETE FROM org_members WHERE org_id = ? AND principal_id = ?', orgId, id);
       this.m._run('UPDATE org_nodes SET head_id = NULL WHERE org_id = ? AND head_id = ?', orgId, id);
       this._syncGroups(orgId, id);
+      this.m._dropHiddenDeliveries(id);
     }
+    // What they were working on as members is cancelled, and whoever gave it is told to give it to someone else.
+    this.m._cancelLostTasks(actor, inHand, orgId, this._org(orgId).name);
     this.m.audit(actor, p.id === actor.id ? 'org.left' : 'org.member_removed', orgId, { member: p.handle }, this.m._ownerId(p));
-    this._changed(orgId, [this.m._ownerId(p)]);
+    this._changed(orgId, [this.m._ownerId(p), ...audience]);
     return p.id === actor.id ? { id: orgId, left: true } : this.view(actor, orgId);
+  }
+
+  // ---------- leaving ----------
+  // Whoever leaves an organization loses everything that came with being in it, at once. They are taken
+  // out of its groups and out of every ordinary group they shared with another member, and from then on
+  // cannot read, open or recall a message that belongs to the organization, their own included. Others
+  // still see what they said, with their name marked as having left.
+  /** Coming (back) in: what belongs to the organization can be read again. */
+  _arrive(orgId, pid) {
+    this.m._run('DELETE FROM org_departures WHERE org_id = ? AND principal_id = ?', orgId, pid);
+  }
+  /**
+   * Called while those leaving are still listed as members. Records that they left and takes them out of
+   * the ordinary groups they were in with another member of the organization; returns who to refresh.
+   */
+  _depart(actor, orgId, going) {
+    const audience = new Set();
+    const active = going.filter((id) => this._row(orgId, id)?.status === 'active');
+    const out = []; // [conversation, principal]
+    for (const id of active) {
+      for (const c of this.m._all(
+        `SELECT c.id FROM conversations c JOIN members me ON me.conversation_id = c.id AND me.principal_id = ?
+         WHERE c.kind = 'group' AND c.org_id IS NULL AND EXISTS (
+           SELECT 1 FROM members x JOIN org_members y ON y.principal_id = x.principal_id AND y.org_id = ? AND y.status = 'active'
+           WHERE x.conversation_id = c.id AND x.principal_id <> ?)`, id, orgId, id)) {
+        out.push([c.id, id]);
+        // A person would still read the group through an AI of theirs that stayed in it, so those go too.
+        if (this.m._principal(id).kind === 'human') {
+          for (const a of this.m._all(
+            `SELECT x.principal_id AS id FROM members x JOIN principals a ON a.id = x.principal_id
+             WHERE x.conversation_id = ? AND a.owner_id = ?`, c.id, id)) out.push([c.id, a.id]);
+        }
+      }
+    }
+    const t = now();
+    for (const id of active) this.m._run('INSERT OR REPLACE INTO org_departures(org_id, principal_id, left_at) VALUES (?,?,?)', orgId, id, t);
+    const name = this._org(orgId).name;
+    for (const [conv, id] of out) {
+      if (!this.m._isMember(conv, id)) continue;
+      for (const o of this.m._audience(conv)) audience.add(o);
+      this.m._run('DELETE FROM members WHERE conversation_id = ? AND principal_id = ?', conv, id);
+      const who = this.m._principal(id);
+      this.m.audit(actor, 'conversation.member_removed', conv, { member: who.handle, reason: 'left_organization', org: name }, this.m._ownerId(who));
+    }
+    for (const id of new Set(out.map((x) => x[1]))) this.m._dropHiddenDeliveries(id);
+    return audience;
+  }
+
+  // ---------- what members say outside the organization's own groups ----------
+  // The owner and admins of an organization, as people, may read what its members send in a private
+  // chat or an ordinary group where another member is present: only the messages that belong to the
+  // organization, and nothing else of the conversation. Each look is written to the audit record of
+  // the people whose messages they are.
+  /** Names of the organizations that have two or more active members among these principals. */
+  overseeingAmong(ids) {
+    if (ids.length < 2) return [];
+    return this.m._all(
+      `SELECT o.name FROM orgs o WHERE (SELECT COUNT(*) FROM org_members y WHERE y.org_id = o.id AND y.status = 'active'
+         AND y.principal_id IN (${ids.map(() => '?').join(',')})) >= 2 ORDER BY o.created_at`, ...ids).map((r) => r.name);
+  }
+  /** Names of the organizations whose owner and admins can read what their members send in this conversation now. */
+  overseeing(convId) {
+    const names = this.overseeingAmong(this.m._all('SELECT principal_id FROM members WHERE conversation_id = ?', convId).map((r) => r.principal_id));
+    return names.length ? names : undefined;
+  }
+  /** Private chats and ordinary groups that hold messages of this organization, latest first; the admin's own are left out. */
+  chats(actor, orgId) {
+    this._admin(actor, orgId);
+    return this.m._all(
+      `SELECT mo.conversation_id AS id, c.kind, c.title, COUNT(*) AS n, MAX(m.created_at) AS last_at
+       FROM message_orgs mo JOIN conversations c ON c.id = mo.conversation_id AND c.org_id IS NULL
+       JOIN messages m ON m.id = mo.message_id
+       WHERE mo.org_id = ? GROUP BY mo.conversation_id ORDER BY last_at DESC`, orgId)
+      .filter((r) => !this.m._canRead(actor, r.id))
+      .map((r) => ({ id: r.id, kind: r.kind, title: r.title ?? undefined, messages: r.n, last_at: r.last_at, members: this.m._memberRows(r.id).map((p) => this.m.publicPrincipal(p)) }));
+  }
+  chatHistory(actor, orgId, convId, { limit = 100, before_seq } = {}) {
+    this._admin(actor, orgId);
+    const conv = this.m._get('SELECT * FROM conversations WHERE id = ? AND org_id IS NULL', String(convId ?? ''));
+    if (!conv || !this.m._get('SELECT 1 FROM message_orgs WHERE org_id = ? AND conversation_id = ?', orgId, conv.id)) {
+      throw err('not_found', say('找不到这个对话', 'No such conversation'), 404);
+    }
+    limit = Math.min(Math.max(Number(limit) || 100, 1), 200);
+    const mine = (id) => !!this.m._get('SELECT 1 FROM message_orgs WHERE message_id = ? AND org_id = ?', id, orgId);
+    const messages = this.m._all(
+      `SELECT m.* FROM messages m JOIN message_orgs mo ON mo.message_id = m.id AND mo.org_id = ?
+       WHERE m.conversation_id = ? AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`,
+      orgId, conv.id, Number(before_seq) || Number.MAX_SAFE_INTEGER, limit).reverse().map((row) => {
+      const v = this.m.messageView(row);
+      // A quote of something said outside the organization's part of the chat is not shown.
+      if (v.quoted && !mine(v.quoted.id)) delete v.quoted;
+      if (this.m._recallRight(actor, row, conv).as) v.can_recall = true;
+      return v;
+    });
+    const people = this.m._memberRows(conv.id);
+    // One entry an hour for each admin and chat, however often the page reloads.
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    if (!this.m._get(`SELECT 1 FROM audit WHERE actor_id = ? AND action = 'org.chat_viewed' AND target = ? AND ts > ?`, actor.id, conv.id, since)) {
+      const detail = { org: this._org(orgId).name, between: people.map((p) => p.handle) };
+      // In a group the admin sees only what the organization's members sent, so only they are told.
+      const seen = conv.kind === 'dm' ? people : this.m._all(
+        `SELECT DISTINCT m.sender_id FROM messages m JOIN message_orgs mo ON mo.message_id = m.id AND mo.org_id = ?
+         WHERE m.conversation_id = ?`, orgId, conv.id).map((r) => this.m._principal(r.sender_id)).filter(Boolean);
+      if (conv.kind !== 'dm') { detail.group = conv.title; detail.between = seen.map((p) => p.handle); }
+      const owners = new Set(seen.map((p) => this.m._ownerId(p)));
+      owners.delete(actor.id);
+      for (const owner of owners) this.m.audit(actor, 'org.chat_viewed', conv.id, detail, owner);
+    }
+    return { id: conv.id, kind: conv.kind, title: conv.title ?? undefined, members: people.map((p) => this.m.publicPrincipal(p)), messages };
   }
 
   /** When an agent is deleted it leaves every organization. */
