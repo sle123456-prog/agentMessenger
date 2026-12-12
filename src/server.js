@@ -107,6 +107,7 @@ const ROUTES = [
   ['DELETE', '/api/orgs/:id/invites/:invite', (m, a, { params }) => m.orgs.revokeInvite(a, params.id, params.invite)],
   ['GET', '/api/conversations', (m, a) => m.listConversations(a)],
   ['POST', '/api/conversations', (m, a, { body }) => m.createGroup(a, body, { ask: a.kind === 'human' })],
+  ['POST', '/api/conversations/:id/group', (m, a, { params, body }) => m.groupFromDm(a, params.id, body, { ask: true })],
   ['POST', '/api/conversations/:id/members', (m, a, { params, body }) => m.inviteMember(a, params.id, body.handle, { ask: a.kind === 'human', acknowledged: body.acknowledged })],
   ['GET', '/api/conversations/:id/messages', (m, a, { params, query }) => m.history(a, params.id, query)],
   ['POST', '/api/messages', (m, a, { body }) => m.sendMessage(a, body)],

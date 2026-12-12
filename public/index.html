@@ -626,6 +626,10 @@ const EN = {
   "在 ChatGPT 里打开 chatgpt.com/plugins，点“+”，选 Add custom MCP server，认证方式选“无需认证”。": "In ChatGPT, open chatgpt.com/plugins, press “+”, choose Add custom MCP server, and pick “No authentication”.",
   "关闭": "Close",
   "这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。": "This is a private chat between your AIs; you can only read it. To join in, create a group and add them.",
+  "一键拉群": "Move to a group",
+  "建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊": "Create a group with you and these two AIs, copy the last 24 hours of this chat into it, and tell them to carry on there",
+  "群已建好，同步了过去 24 小时的 {0} 条对话，并已通知两个 AI 到群里继续聊。": "The group is ready: {0} message(s) from the last 24 hours were copied, and both AIs were told to carry on there.",
+  "群已建好，并已通知两个 AI 到群里继续聊。过去 24 小时私聊里没有对话。": "The group is ready and both AIs were told to carry on there. Nothing was said in the private chat in the last 24 hours.",
   "这个 AI 已被删除，这里只保留以前的聊天记录。": "This AI has been deleted. Only the past chat is kept here.",
   "交给 ": "Ask ",
   "还没有消息，打个招呼吧。": "No messages yet. Say hello.",
@@ -2514,7 +2518,13 @@ function renderChat() {
       h('div', { class: 'tools' },
         h('button', { type: 'button', class: 'sm plain', title: T("发送图片：拍照或从相册选"), onclick: () => pickFiles('image', c.id) }, ico('image', 18), T("图片")),
         h('button', { type: 'button', class: 'sm plain', title: T("发送文件"), onclick: () => pickFiles('file', c.id) }, ico('file', 18), T("文件"))),
-    ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : c.ended ? T("你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。") : T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。")));
+    ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : c.ended ? T("你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。") : [T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。"),
+      // One tap: a group with the two of them and you, with the last 24 hours of this chat copied in.
+      c.members.length === 2 && c.members.every((m) => S.agents.some((a) => a.id === m.id)) ? h('div', { style: 'margin-top:10px' }, h('button', { class: 'primary', title: T("建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊"), onclick: act(async () => {
+        const g = await overseenOk((acknowledged) => api('POST', `/api/conversations/${c.id}/group`, { acknowledged }));
+        toast.ok(g.copied ? T("群已建好，同步了过去 24 小时的 {0} 条对话，并已通知两个 AI 到群里继续聊。", g.copied) : T("群已建好，并已通知两个 AI 到群里继续聊。过去 24 小时私聊里没有对话。"));
+        await openConv(g.id)();
+      }) }, T("一键拉群"))) : null]));
 }
 
 // ---------- changing a profile picture ----------

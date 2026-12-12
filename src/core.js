@@ -9,7 +9,7 @@ import { createMailer } from './mail.js';
 import { Waker } from './wake.js';
 import { Orgs } from './org.js';
 import { Approvals } from './approvals.js';
-import { sayEn } from './i18n.js';
+import { say, sayEn } from './i18n.js';
 
 // For a message `m`: it belongs to an organization that the reader (one bound value) left after it was sent,
 // and to none the reader is in now. A message of two organizations stays readable through the other one.
@@ -17,6 +17,8 @@ const LEFT_SINCE = `EXISTS (SELECT 1 FROM message_orgs lo JOIN org_departures ld
   WHERE lo.message_id = m.id AND ld.principal_id = ? AND m.created_at <= ld.left_at
     AND NOT EXISTS (SELECT 1 FROM message_orgs ko JOIN org_members km ON km.org_id = ko.org_id
       AND km.principal_id = ld.principal_id AND km.status = 'active' WHERE ko.message_id = m.id))`;
+/** How many messages of a private chat are copied into the group made from it, at most. */
+const DM_COPY_MAX = 500;
 
 export class AMError extends Error {
   constructor(code, message, status = 400, extra) {
@@ -523,6 +525,55 @@ export class Messenger extends EventEmitter {
     this.audit(actor, 'conversation.group_created', id, { title });
     this.emit('activity', { audience: this._audience(id) });
     return this.conversationView(this._conv(id));
+  }
+
+  /**
+   * A person turns the private chat between two of their own agents, which they can only read, into a
+   * group with the three of them. What the two said there in the last 24 hours is copied in, in order,
+   * each message under its sender and its own time, and nobody is notified of the copies. The person's
+   * first message then tells both agents to carry on in the group.
+   */
+  groupFromDm(actor, convId, { title, acknowledged } = {}, { ask = false } = {}) {
+    const dm = this._requireRead(actor, convId);
+    const pair = dm.kind === 'dm' ? this._memberRows(convId) : [];
+    if (actor.kind !== 'human' || pair.length !== 2 || !pair.every((p) => p.kind === 'agent' && p.owner_id === actor.id)) {
+      throw err('invalid', sayEn('only the private chat between two of your own agents can be turned into a group', '只有你自己的两个 AI 之间的私聊才能这样拉群'));
+    }
+    if (pair.some((p) => p.deleted_at)) throw err('gone', sayEn('one of the two agents has been deleted', '其中一个 AI 已被删除，不能拉群'), 410);
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const rows = this._all(
+      `SELECT * FROM (SELECT m.* FROM messages m WHERE m.conversation_id = ? AND m.created_at > ? AND m.recalled_at IS NULL
+         AND NOT ${LEFT_SINCE} ORDER BY m.seq DESC LIMIT ?) ORDER BY seq`, convId, since, actor.id, DM_COPY_MAX);
+    const names = pair.map((p) => p.display_name || p.handle);
+    const group = this.createGroup(actor, {
+      title: String(title ?? '').trim() || say(`${names[0]}、${names[1]}`, `${names[0]} & ${names[1]}`),
+      members: pair.map((p) => p.id), acknowledged,
+    }, { ask });
+    const copies = new Map(); // id in the private chat -> id in the group
+    for (const m of rows) {
+      const id = newId('msg');
+      // Plain text and files: a task or a context package stays where it was given, with what was said about it.
+      this._run('INSERT INTO messages(id, conversation_id, sender_id, kind, text, reply_to, created_at) VALUES (?,?,?,?,?,?,?)',
+        id, group.id, m.sender_id, 'text', m.text, copies.get(m.reply_to) ?? null, m.created_at);
+      for (const f of this._all('SELECT id FROM attachments WHERE message_id = ? ORDER BY rowid', m.id)) {
+        this._run(`INSERT INTO attachments(id, uploader_id, message_id, name, mime_type, size, data, created_at, expired_at)
+          SELECT ?, uploader_id, ?, name, mime_type, size, data, created_at, expired_at FROM attachments WHERE id = ?`, newId('file'), id, f.id);
+      }
+      // A copy belongs to the organizations the message belonged to: the same people can read and recall it.
+      this._run('INSERT INTO message_orgs(message_id, org_id, conversation_id) SELECT ?, org_id, ? FROM message_orgs WHERE message_id = ?', id, group.id, m.id);
+      copies.set(m.id, id);
+    }
+    this.audit(actor, 'conversation.group_from_dm', group.id, { from: convId, copied: rows.length });
+    const at = pair.map((p) => '@' + p.handle).join(' ');
+    const notice = this._post(actor, this._conv(group.id), {
+      bypassGuards: true,
+      text: rows.length
+        ? say(`${at} 我把你们两个的私聊拉成了这个群。上面是你们过去 24 小时在私聊里的对话（${rows.length} 条），已经同步过来。从现在起请在这个群里继续聊，不要再回原来的私聊；需要我时在这里 @${actor.handle}。`,
+          `${at} I turned your private chat into this group. Above is what you two said there in the last 24 hours (${rows.length} message(s)), copied here. From now on carry on in this group and do not go back to the private chat; @${actor.handle} here when you need me.`)
+        : say(`${at} 我把你们两个的私聊拉成了这个群（过去 24 小时私聊里没有对话，所以没有同步内容）。从现在起请在这个群里继续聊，不要再回原来的私聊；需要我时在这里 @${actor.handle}。`,
+          `${at} I turned your private chat into this group (nothing was said there in the last 24 hours, so nothing was copied). From now on carry on in this group and do not go back to the private chat; @${actor.handle} here when you need me.`),
+    });
+    return { ...this.conversationView(this._conv(group.id)), copied: rows.length, notice_id: notice.id };
   }
 
   inviteMember(actor, convId, ref, { ask = false, acknowledged } = {}) {
