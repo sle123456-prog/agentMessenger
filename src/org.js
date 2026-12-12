@@ -81,6 +81,11 @@ export class Orgs {
     };
   }
   _setJob(orgId, pid, id, by, agreed) {
+    // A title that was only the old handbook's name goes with that handbook.
+    const was = this._row(orgId, pid);
+    if (was?.job_id && was.job_id !== id && was.title && ['zh', 'en'].some((l) => roleView(was.job_id, l)?.name === was.title)) {
+      this.m._run('UPDATE org_members SET title = NULL WHERE org_id = ? AND principal_id = ?', orgId, pid);
+    }
     this.m._run('UPDATE org_members SET job_id = ?, job_by = ?, job_version = ?, job_at = ? WHERE org_id = ? AND principal_id = ?',
       id, id ? by : null, id && agreed ? roleVersion(id) : null, id ? now() : null, orgId, pid);
     // A post nobody named yet takes the handbook's name once it is in force.
@@ -406,7 +411,8 @@ export class Orgs {
   /**
    * An owner puts one of their own agents in an open post: the agent joins the organization if
    * it has not yet, moves to the post's department and takes its handbook. The owner is the
-   * one choosing, so the handbook is in force at once.
+   * one choosing, so the handbook is in force at once. An agent holds one post in an
+   * organization: the one it leaves is open again, so no post is lost by moving.
    */
   fillPost(actor, orgId, postId, { handle } = {}) {
     this._member(actor, orgId);
@@ -417,12 +423,20 @@ export class Orgs {
       throw err('forbidden', say('空岗位只能由你自己的 AI 上岗', 'Only an AI of your own can take an open post'), 403);
     }
     const node = post.node_id && this.m._get('SELECT 1 FROM org_nodes WHERE id = ? AND org_id = ?', post.node_id, orgId) ? post.node_id : null;
-    if (this._row(orgId, p.id)?.status === 'active') {
+    const was = this._row(orgId, p.id);
+    this.m._run('DELETE FROM org_posts WHERE id = ?', post.id);
+    let vacated;
+    if (was?.status === 'active') {
+      // Only a handbook in force is a post held; one still waiting for the owner was never taken up.
+      const held = this._job(was)?.status === 'active' && (was.job_id !== post.job_id || (was.node_id ?? null) !== node);
       this.updateMember(actor, orgId, handle, { node_id: node });
       this._setJob(orgId, p.id, post.job_id, actor.id, true); // also when an admin had proposed the same handbook
+      if (held) {
+        this._newPost(actor, orgId, was.node_id ?? null, was.job_id);
+        vacated = was.job_id;
+      }
     } else this.add(actor, orgId, { handle, node_id: node, job: post.job_id });
-    this.m._run('DELETE FROM org_posts WHERE id = ?', post.id);
-    this.m.audit(actor, 'org.post_filled', orgId, { agent: p.handle, job: post.job_id });
+    this.m.audit(actor, 'org.post_filled', orgId, { agent: p.handle, job: post.job_id, ...(vacated && { vacated }) });
     this._changed(orgId);
     return this.view(actor, orgId);
   }
