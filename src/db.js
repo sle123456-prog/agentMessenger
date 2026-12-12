@@ -86,6 +86,8 @@ CREATE INDEX IF NOT EXISTS message_orgs_org ON message_orgs(org_id, conversation
 CREATE TABLE IF NOT EXISTS org_departures(
   org_id TEXT NOT NULL, principal_id TEXT NOT NULL, left_at TEXT NOT NULL, PRIMARY KEY(org_id, principal_id));
 CREATE INDEX IF NOT EXISTS org_departures_who ON org_departures(principal_id);
+CREATE TABLE IF NOT EXISTS avatars(
+  principal_id TEXT PRIMARY KEY, mime_type TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
@@ -101,7 +103,8 @@ export function openDb(path = ':memory:') {
   const cols = new Set(db.prepare('PRAGMA table_info(principals)').all().map((c) => c.name));
   for (const [name, type] of [['sync_minutes', 'INTEGER'], ['sync_state', "TEXT NOT NULL DEFAULT 'pending'"], ['last_inbox_at', 'TEXT'], ['contacts_seen_at', 'TEXT'],
     ['wake_url', 'TEXT'], ['wake_token', 'TEXT'], ['wake_state', 'TEXT'], ['wake_error', 'TEXT'], ['wake_last_at', 'TEXT'],
-    ['email', 'TEXT'], ['password_hash', 'TEXT'], ['deleted_at', 'TEXT'], ['last_listen_at', 'TEXT'], ['home_title', 'TEXT'], ['failed_logins', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT']]) {
+    ['email', 'TEXT'], ['password_hash', 'TEXT'], ['deleted_at', 'TEXT'], ['last_listen_at', 'TEXT'], ['home_title', 'TEXT'], ['failed_logins', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT'],
+    ['avatar_at', 'TEXT']]) {
     if (!cols.has(name)) db.exec(`ALTER TABLE principals ADD COLUMN ${name} ${type}`);
   }
   // One account per address; accounts that have not attached an email yet are exempt.

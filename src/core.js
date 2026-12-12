@@ -39,6 +39,15 @@ const ASSIGNEE_STATUSES = ['accepted', 'in_progress', 'needs_input', 'completed'
 const QUOTE_CHARS = 300; // how much of a quoted message travels with the reply
 // Shown in the page as pictures; everything else is a file to download.
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+/** The kind of picture these bytes are, told from how they begin; null for anything else. */
+function imageTypeOf(d) {
+  const at = (i, ...bytes) => bytes.every((b, k) => d[i + k] === b);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x47, 0x49, 0x46, 0x38) && (d[4] === 0x37 || d[4] === 0x39) && d[5] === 0x61) return 'image/gif';
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+  return null;
+}
 const TEXT_TYPES = /^(text\/|application\/(json|xml|yaml|x-yaml|javascript|x-sh|sql|toml|x-ndjson)\b)/;
 
 const DEFAULT_ATTACHMENT_DAYS = 30; // how long a sent file's content is kept
@@ -52,6 +61,7 @@ const DEFAULT_LIMITS = {
   maxContextBytes: 256 * 1024,
   maxFileBytes: 25 * 1024 * 1024, // one image or file
   maxFilesPerMessage: 9,
+  maxAvatarBytes: 2 * 1024 * 1024, // a profile picture; the web page shrinks what it uploads well below this
   maxUploadBytesPerDay: 500 * 1024 * 1024, // per uploader
   maxInlineTextBytes: 256 * 1024, // a text file handed to an agent as text
   maxInlineImageBytes: 5 * 1024 * 1024, // an image handed to an agent as an image
@@ -131,6 +141,7 @@ export class Messenger extends EventEmitter {
       has_webhook: !!p.webhook_url, last_seen_at: p.last_seen_at,
       sync: p.kind === 'agent' ? this.syncStatus(p) : undefined,
       deleted: p.deleted_at ? true : undefined,
+      ...this._avatarOf(p),
     };
   }
 
@@ -246,6 +257,8 @@ export class Messenger extends EventEmitter {
     this._run(`DELETE FROM members WHERE principal_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE kind = 'group')`, a.id);
     this._run(`DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked'`, a.id);
     this._run(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE assignee_id = ? AND status IN ('pending','accepted','in_progress','needs_input')`, t, a.id);
+    this._run('DELETE FROM avatars WHERE principal_id = ?', a.id);
+    this._run('UPDATE principals SET avatar_at = NULL WHERE id = ?', a.id);
     this.orgs.forget(a.id);
     this.approvals.forget(a.id);
     this.audit(actor, 'agent.deleted', a.id, { handle: a.handle });
@@ -598,7 +611,7 @@ export class Messenger extends EventEmitter {
     const v = {
       id: m.id, seq: m.seq, conversation_id: m.conversation_id, kind: m.kind,
       sender: { id: s.id, handle: s.handle, kind: s.kind, display_name: s.display_name, runtime: s.runtime, deleted: s.deleted_at ? true : undefined,
-        ...this._senderLeft(m) }, // sent as a member of an organization the sender has left since
+        ...this._avatarOf(s), ...this._senderLeft(m) }, // sent as a member of an organization the sender has left since
       text: m.text, reply_to: m.reply_to, created_at: m.created_at,
     };
     // A recalled message is a placeholder: who sent it and when, who recalled it, and nothing of what it said.
@@ -1020,6 +1033,65 @@ export class Messenger extends EventEmitter {
     }
     if (TEXT_TYPES.test(info.mime_type) && info.size <= L.maxInlineTextBytes) return { ...info, text: Buffer.from(data).toString('utf8') };
     return { ...info, download_path: `/api/files/${info.id}` };
+  }
+
+  // ---------- profile pictures ----------
+  // A person and an AI each may have a picture of their own in place of the drawn square. It is
+  // shown wherever their name is, so anyone signed in may fetch it; only the principal itself,
+  // or the person who owns the AI, may change it.
+  /** `avatar` for a principal's public view: where its picture is fetched. The address changes with the picture. */
+  _avatarOf(p) {
+    return p.avatar_at ? { avatar: `/api/avatars/${p.id}?v=${Date.parse(p.avatar_at).toString(36)}` } : {};
+  }
+  /** Whose picture the actor means to change: their own ('me' or nothing), or an AI of theirs. */
+  _avatarTarget(actor, ref) {
+    const p = !ref || ref === 'me' || ref === actor.id ? this._principal(actor.id) : this.resolve(ref);
+    if (!p || p.deleted_at) throw err('not_found', sayEn('no such account', '找不到这个账号'), 404);
+    if (!this._onSide(actor, p.id)) throw err('forbidden', sayEn('you can change only your own picture and those of your own AIs', '只能换自己和自己的 AI 的头像'), 403);
+    return p;
+  }
+  /** Everyone whose page shows this principal: its own side, and whoever shares a conversation with it. */
+  _watchers(p) {
+    const audience = new Set([this._ownerId(p)]);
+    for (const r of this._all('SELECT conversation_id AS id FROM members WHERE principal_id = ?', p.id)) for (const o of this._audience(r.id)) audience.add(o);
+    return audience;
+  }
+  setAvatar(actor, ref, { data } = {}) {
+    const p = this._avatarTarget(actor, ref);
+    if (!(data instanceof Uint8Array) || !data.length) throw err('invalid', sayEn('the picture is empty', '图片是空的'));
+    const max = this.limits.maxAvatarBytes;
+    if (data.length > max) {
+      const mb = Math.floor(max / 1024 / 1024);
+      throw err('too_large', sayEn(`a profile picture can be at most ${mb} MB`, `头像图片不能超过 ${mb} MB`), 413);
+    }
+    // What the bytes are, not what the upload says they are.
+    const mime = imageTypeOf(data);
+    if (!mime) throw err('invalid_image', sayEn('a profile picture must be a PNG, JPEG, GIF or WebP image', '头像只能用 PNG、JPEG、GIF 或 WebP 图片'));
+    // Never the same moment twice, so the address always changes with the picture.
+    const at = new Date(Math.max(Date.now(), p.avatar_at ? Date.parse(p.avatar_at) + 1 : 0)).toISOString();
+    this._run('INSERT OR REPLACE INTO avatars(principal_id, mime_type, size, data, updated_at) VALUES (?,?,?,?,?)', p.id, mime, data.length, data, at);
+    this._run('UPDATE principals SET avatar_at = ? WHERE id = ?', at, p.id);
+    this.audit(actor, 'avatar.changed', p.id, { handle: p.handle, size: data.length });
+    this.emit('activity', { audience: this._watchers(p) });
+    return this.publicPrincipal(this._principal(p.id));
+  }
+  /** Back to the drawn square. */
+  clearAvatar(actor, ref) {
+    const p = this._avatarTarget(actor, ref);
+    if (p.avatar_at) {
+      this._run('DELETE FROM avatars WHERE principal_id = ?', p.id);
+      this._run('UPDATE principals SET avatar_at = NULL WHERE id = ?', p.id);
+      this.audit(actor, 'avatar.removed', p.id, { handle: p.handle });
+      this.emit('activity', { audience: this._watchers(p) });
+    }
+    return this.publicPrincipal(this._principal(p.id));
+  }
+  /** Somebody's picture, by id or handle ('me' for one's own). */
+  getAvatar(actor, ref) {
+    const p = !ref || ref === 'me' ? this._principal(actor.id) : this.resolve(ref);
+    const a = p && !p.deleted_at ? this._get('SELECT * FROM avatars WHERE principal_id = ?', p.id) : null;
+    if (!a) throw err('not_found', sayEn('no profile picture', '没有头像图片'), 404);
+    return { id: p.id, handle: p.handle, mime_type: a.mime_type, size: a.size, updated_at: a.updated_at, data: a.data };
   }
 
   // ---------- scheduled messages ----------
