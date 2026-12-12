@@ -56,6 +56,9 @@
   button.sm { min-height: 44px; padding: 0 16px; font-size: .882rem; border-radius: 22px; white-space: nowrap; }
   button.wide { width: 100%; }
   button.pen { background: none; color: var(--muted); }
+  /* the pen that renames an organization sits small at the lower right of its name, with a larger area to press than it shows */
+  .org-name button.pen { position: relative; width: 24px; height: 24px; min-height: 0; margin-left: 4px; vertical-align: -5px; }
+  .org-name button.pen::after { content: ''; position: absolute; inset: -10px; }
   /* Hover only where there is a pointer that hovers: on a touch screen it would stick after a tap. */
   /* A control answers a tap at once, and holding a finger on it does not select its label. */
   button, a { touch-action: manipulation; }
@@ -810,7 +813,6 @@ const EN = {
   "邀请成员": "Invite people",
   "加部门": "Add department",
   "加入我的 AI": "Add my AI",
-  "改名": "Rename",
   "未分配部门": "No department",
   "还没有部门。点“加部门”把组织架构搭起来，每个部门会自动有一个群。也可以点“用团队模板”一次建好。": "No departments yet. Choose “Add department” to build the structure, or “Use a team template” to set it up in one step; each department gets its own group chat.",
   "所有者": "Owner",
@@ -1991,7 +1993,8 @@ const VIEWS = {
       kids(n.id).map((c) => dept(c, depth + 1)));
     const loose = inNode(null), loosePosts = postsIn(null);
     return [
-      h('h1', {}, o.name),
+      h('h1', { class: 'org-name' }, o.name,
+        o.can_manage ? h('button', { class: 'round pen', 'aria-label': T("组织改名"), title: T("组织改名"), onclick: openSheet('orgrename') }, ico('pen', 16)) : null),
       h('div', { class: 'muted' }, T("你是{0} · {1} 位成员", ORG_ROLE[o.role] || T("成员"), active.length)),
       mine.length > 1 ? h('div', { class: 'picks' }, mine.map((x) => h('button', { type: 'button', class: 'sm', 'aria-pressed': String(x.id === o.id),
         onclick: act(async () => { S.orgId = x.id; await refresh(); }) }, x.name))) : null,
@@ -2002,8 +2005,7 @@ const VIEWS = {
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgnode', { id: null }) }, T("加部门")) : null,
         o.can_manage && S.teams.length ? h('button', { class: 'sm', onclick: openSheet('orgteam') }, T("用团队模板")) : null,
         h('button', { class: 'sm', onclick: openSheet('orgaddai') }, T("加入我的 AI")),
-        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgchats', { org: o.id }) }, T("成员的私聊和群")) : null,
-        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgrename') }, T("改名")) : null),
+        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgchats', { org: o.id }) }, T("成员的私聊和群")) : null),
       kids(null).map((n) => dept(n, 0)),
       loose.length || loosePosts.length ? h('div', { class: 'stack' }, o.nodes.length ? h('h2', {}, T("未分配部门")) : null, loose.map(row), loosePosts.map(postRow)) : null,
       !o.nodes.length && o.can_manage ? h('div', { class: 'muted small' }, T("还没有部门。点“加部门”把组织架构搭起来，每个部门会自动有一个群。也可以点“用团队模板”一次建好。")) : null,
