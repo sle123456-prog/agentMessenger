@@ -20,6 +20,7 @@ const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const HUMAN_ROLES = ['owner', 'admin', 'member'];
 const MAX_DEPTH = 6;
 const MAX_POSTS = 100; // open posts in one organization
+const MAX_HELD = 20; // posts one agent holds in one organization
 const clean = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 export class Orgs {
@@ -31,6 +32,15 @@ export class Orgs {
        WHERE om.status = 'active' AND p.kind = 'agent' AND p.deleted_at IS NULL AND o.all_group_id IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = o.all_group_id AND x.principal_id = om.principal_id)`)) {
       this._syncGroups(r.org_id, r.principal_id);
+    }
+    // An agent once had a single handbook, kept on its membership; each is now a post it holds.
+    for (const r of this.m._all('SELECT * FROM org_members WHERE job_id IS NOT NULL')) {
+      this.m._run('INSERT INTO org_member_jobs(id, org_id, principal_id, node_id, job_id, job_by, job_version, job_at) VALUES (?,?,?,?,?,?,?,?)',
+        newId('held'), r.org_id, r.principal_id, r.node_id, r.job_id, r.job_by, r.job_version, r.job_at ?? now());
+      // A title that was only the handbook's name is no longer stored: it is worked out from the posts held.
+      const auto = r.title && ['zh', 'en'].some((l) => roleView(r.job_id, l)?.name === r.title);
+      this.m._run(`UPDATE org_members SET job_id = NULL, job_by = NULL, job_version = NULL, job_at = NULL${auto ? ', title = NULL' : ''} WHERE org_id = ? AND principal_id = ?`,
+        r.org_id, r.principal_id);
     }
   }
 
@@ -66,9 +76,10 @@ export class Orgs {
   }
 
   /**
-   * The role handbook chosen for an agent, and where it stands. It is "active", and handed to
-   * the agent, only once the agent's owner agreed to the version the server has now; chosen
-   * by an admin, or reworded by a later release, it is "pending" until the owner agrees.
+   * A post an agent holds: a role handbook in a department, and where it stands. An agent can
+   * hold several in one organization. A post is "active", and its handbook handed to the agent,
+   * only once the agent's owner agreed to the version the server has now; chosen by an admin,
+   * or reworded by a later release, it is "pending" until the owner agrees.
    */
   _job(r, lang) {
     const v = r.job_id ? roleView(r.job_id, lang) : null;
@@ -78,21 +89,28 @@ export class Orgs {
       status: r.job_version === v.version ? 'active' : 'pending',
       changed: (r.job_version && r.job_version !== v.version) || undefined, // agreed to once, reworded since
       assigned_by: r.job_by ? this.m._principal(r.job_by)?.handle ?? null : null,
+      post_id: r.id, node_id: r.node_id ?? null,
     };
   }
-  _setJob(orgId, pid, id, by, agreed) {
-    // A title that was only the old handbook's name goes with that handbook.
-    const was = this._row(orgId, pid);
-    if (was?.job_id && was.job_id !== id && was.title && ['zh', 'en'].some((l) => roleView(was.job_id, l)?.name === was.title)) {
-      this.m._run('UPDATE org_members SET title = NULL WHERE org_id = ? AND principal_id = ?', orgId, pid);
+  _held(orgId, pid) {
+    return this.m._all('SELECT * FROM org_member_jobs WHERE org_id = ? AND principal_id = ? ORDER BY job_at, rowid', orgId, pid);
+  }
+  _jobs(orgId, pid, lang) {
+    return this._held(orgId, pid).map((r) => this._job(r, lang)).filter(Boolean);
+  }
+  _hold(orgId, pid, node, job, by, agreed) {
+    if (this._held(orgId, pid).length >= MAX_HELD) {
+      throw err('invalid', say(`一个 AI 在一个组织里最多 ${MAX_HELD} 个岗位`, `An AI can hold at most ${MAX_HELD} posts in one organization`));
     }
-    this.m._run('UPDATE org_members SET job_id = ?, job_by = ?, job_version = ?, job_at = ? WHERE org_id = ? AND principal_id = ?',
-      id, id ? by : null, id && agreed ? roleVersion(id) : null, id ? now() : null, orgId, pid);
-    // A post nobody named yet takes the handbook's name once it is in force.
-    if (id && agreed) {
-      this.m._run('UPDATE org_members SET title = ? WHERE org_id = ? AND principal_id = ? AND title IS NULL',
-        roleView(id, say('zh', 'en')).name, orgId, pid);
-    }
+    this.m._run('INSERT INTO org_member_jobs(id, org_id, principal_id, node_id, job_id, job_by, job_version, job_at) VALUES (?,?,?,?,?,?,?,?)',
+      newId('held'), orgId, pid, node, job, by, agreed ? roleVersion(job) : null, now());
+  }
+  /** What a member is called: the title somebody wrote, or else the names of the posts in force. */
+  _title(r, jobs) {
+    return r.title ?? (jobs.filter((j) => j.status === 'active').map((j) => j.name).join(' / ') || null);
+  }
+  _duties(r, jobs) {
+    return r.duties ?? (jobs.filter((j) => j.status === 'active').map((j) => j.summary).join(' ') || null);
   }
   _checkJob(id) {
     if (!roleExists(id)) throw err('invalid', say('没有这份岗位说明书', 'No such role handbook'));
@@ -144,8 +162,10 @@ export class Orgs {
     if (r?.status === 'active') {
       const org = this._org(orgId);
       if (org.all_group_id) want.add(org.all_group_id);
-      if (r.node_id) {
-        const g = this.m._get('SELECT group_id FROM org_nodes WHERE id = ?', r.node_id)?.group_id;
+      // Its own department, and the department of every post it holds that is in force.
+      const held = this._held(orgId, pid).filter((x) => this._job(x)?.status === 'active').map((x) => x.node_id);
+      for (const node of new Set([r.node_id, ...held])) {
+        const g = node && this.m._get('SELECT group_id FROM org_nodes WHERE id = ?', node)?.group_id;
         if (g) want.add(g);
       }
     }
@@ -186,8 +206,8 @@ export class Orgs {
       members: this.m._get(`SELECT COUNT(*) AS n FROM org_members WHERE org_id = ? AND status = 'active'`, o.id).n,
       // Role handbooks chosen for this person's agents that wait for their agreement.
       pending_jobs: actor.kind === 'human' ? this.m._all(
-        `SELECT om.* FROM org_members om JOIN principals a ON a.id = om.principal_id
-         WHERE om.org_id = ? AND a.owner_id = ? AND a.deleted_at IS NULL AND om.job_id IS NOT NULL`, o.id, actor.id,
+        `SELECT j.* FROM org_member_jobs j JOIN principals a ON a.id = j.principal_id
+         WHERE j.org_id = ? AND a.owner_id = ? AND a.deleted_at IS NULL`, o.id, actor.id,
       ).filter((r) => this._job(r)?.status === 'pending').length : undefined,
     }));
   }
@@ -203,12 +223,14 @@ export class Orgs {
        WHERE om.org_id = ? AND p.deleted_at IS NULL ORDER BY (p.kind = 'agent'), om.joined_at`, orgId,
     ).filter((r) => r.status === 'active' || manage) // who has been invited is the admins' business
       .map((r) => {
-        const job = this._job(r, say('zh', 'en'));
+        const jobs = this._jobs(orgId, r.principal_id, say('zh', 'en'));
         return {
           ...this.m.publicPrincipal(this.m._principal(r.principal_id)),
-          role: r.role, status: r.status, node_id: r.node_id, title: r.title,
-          duties: r.duties ?? (job?.status === 'active' ? job.summary : null),
-          job: job ?? undefined,
+          role: r.role, status: r.status, node_id: r.node_id, title: this._title(r, jobs),
+          title_set: r.title ? true : undefined, // written by somebody, not taken from the posts
+          duties: this._duties(r, jobs),
+          jobs: jobs.length ? jobs : undefined, // every post it holds
+          job: jobs[0], // the first of them, for callers that knew a single post
           is_head: heads.has(r.principal_id) || undefined,
         };
       });
@@ -311,8 +333,9 @@ export class Orgs {
     if (this.m._get('SELECT 1 FROM org_nodes WHERE parent_id = ?', n.id)) {
       throw err('not_empty', say('这个部门还有下级部门，先移走或删除它们', 'This department still has sub-departments; move or delete them first'), 409);
     }
-    if (this.m._get('SELECT 1 FROM org_members WHERE org_id = ? AND node_id = ?', orgId, n.id)) {
-      throw err('not_empty', say('这个部门还有成员，先把他们移到别的部门', 'This department still has members; move them elsewhere first'), 409);
+    if (this.m._get('SELECT 1 FROM org_members WHERE org_id = ? AND node_id = ?', orgId, n.id)
+      || this.m._get('SELECT 1 FROM org_member_jobs WHERE org_id = ? AND node_id = ?', orgId, n.id)) {
+      throw err('not_empty', say('这个部门还有成员或在岗的 AI，先把他们移到别的部门', 'This department still has members or an AI holding a post; move them elsewhere first'), 409);
     }
     this.m._run('DELETE FROM org_nodes WHERE id = ?', n.id);
     this.m._run('DELETE FROM org_posts WHERE org_id = ? AND node_id = ?', orgId, n.id); // nobody holds them
@@ -375,7 +398,7 @@ export class Orgs {
       }
       for (const job of jobs.filter(roleExists)) {
         if (this.m._get('SELECT 1 FROM org_posts WHERE org_id = ? AND node_id = ? AND job_id = ?', orgId, node, job)
-          || this.m._get('SELECT 1 FROM org_members WHERE org_id = ? AND node_id = ? AND job_id = ?', orgId, node, job)) continue;
+          || this.m._get('SELECT 1 FROM org_member_jobs WHERE org_id = ? AND node_id = ? AND job_id = ?', orgId, node, job)) continue;
         this._newPost(actor, orgId, node, job);
         posts++;
       }
@@ -410,9 +433,8 @@ export class Orgs {
 
   /**
    * An owner puts one of their own agents in an open post: the agent joins the organization if
-   * it has not yet, moves to the post's department and takes its handbook. The owner is the
-   * one choosing, so the handbook is in force at once. An agent holds one post in an
-   * organization: the one it leaves is open again, so no post is lost by moving.
+   * it has not yet and holds the post in its department. The owner is the one choosing, so the
+   * handbook is in force at once. An agent can hold several posts, so the ones it already has stay.
    */
   fillPost(actor, orgId, postId, { handle } = {}) {
     this._member(actor, orgId);
@@ -424,19 +446,19 @@ export class Orgs {
     }
     const node = post.node_id && this.m._get('SELECT 1 FROM org_nodes WHERE id = ? AND org_id = ?', post.node_id, orgId) ? post.node_id : null;
     const was = this._row(orgId, p.id);
+    if (was?.status !== 'active') this.add(actor, orgId, { handle, node_id: node });
+    const same = this._held(orgId, p.id).filter((x) => x.job_id === post.job_id);
+    if (same.some((x) => (x.node_id ?? null) === node && this._job(x)?.status === 'active')) {
+      throw err('conflict', say(`@${p.handle} 已经在这个部门的这个岗位上`, `@${p.handle} already holds this post in this department`), 409);
+    }
+    // The same handbook still waiting for the owner, proposed by an admin, is settled by this choice.
+    for (const x of same.filter((x) => this._job(x)?.status !== 'active')) this.m._run('DELETE FROM org_member_jobs WHERE id = ?', x.id);
+    this._hold(orgId, p.id, node, post.job_id, actor.id, true);
     this.m._run('DELETE FROM org_posts WHERE id = ?', post.id);
-    let vacated;
-    if (was?.status === 'active') {
-      // Only a handbook in force is a post held; one still waiting for the owner was never taken up.
-      const held = this._job(was)?.status === 'active' && (was.job_id !== post.job_id || (was.node_id ?? null) !== node);
-      this.updateMember(actor, orgId, handle, { node_id: node });
-      this._setJob(orgId, p.id, post.job_id, actor.id, true); // also when an admin had proposed the same handbook
-      if (held) {
-        this._newPost(actor, orgId, was.node_id ?? null, was.job_id);
-        vacated = was.job_id;
-      }
-    } else this.add(actor, orgId, { handle, node_id: node, job: post.job_id });
-    this.m.audit(actor, 'org.post_filled', orgId, { agent: p.handle, job: post.job_id, ...(vacated && { vacated }) });
+    // An agent that had no department gets the one of its first post.
+    if (was?.status === 'active' && !was.node_id && node) this.m._run('UPDATE org_members SET node_id = ? WHERE org_id = ? AND principal_id = ?', node, orgId, p.id);
+    this._syncGroups(orgId, p.id);
+    this.m.audit(actor, 'org.post_filled', orgId, { agent: p.handle, job: post.job_id });
     this._changed(orgId);
     return this.view(actor, orgId);
   }
@@ -465,7 +487,8 @@ export class Orgs {
       this.m._run(
         `INSERT OR REPLACE INTO org_members(org_id, principal_id, role, node_id, title, status, invited_by, joined_at) VALUES (?,?,?,?,?,?,?,?)`,
         orgId, p.id, 'agent', node, t, 'active', actor.id, now());
-      if (job) this._setJob(orgId, p.id, this._checkJob(job), actor.id, true); // the owner's own choice needs no second agreement
+      this.m._run('DELETE FROM org_member_jobs WHERE org_id = ? AND principal_id = ?', orgId, p.id);
+      if (job) this._hold(orgId, p.id, node, job, actor.id, true); // the owner's own choice needs no second agreement
       this._arrive(orgId, p.id);
       this._syncGroups(orgId, p.id);
       this.m.audit(actor, 'org.agent_added', orgId, { agent: p.handle, ...(job && { job }) });
@@ -555,19 +578,34 @@ export class Orgs {
     if (patch.node_id !== undefined) {
       const node = patch.node_id ? this._node(orgId, patch.node_id).id : null;
       this.m._run('UPDATE org_members SET node_id = ? WHERE org_id = ? AND principal_id = ?', node, orgId, p.id);
+      // The posts it held in the department it leaves move with it; the ones in other departments stay.
+      if ((r.node_id ?? null) !== node) {
+        for (const x of this._held(orgId, p.id).filter((x) => (x.node_id ?? null) === (r.node_id ?? null))) {
+          if (this.m._get('SELECT 1 FROM org_member_jobs WHERE org_id = ? AND principal_id = ? AND job_id = ? AND node_id IS ?', orgId, p.id, x.job_id, node)) {
+            this.m._run('DELETE FROM org_member_jobs WHERE id = ?', x.id);
+          } else this.m._run('UPDATE org_member_jobs SET node_id = ? WHERE id = ?', node, x.id);
+        }
+      }
       // Leading a department goes with being in it.
       this.m._run('UPDATE org_nodes SET head_id = NULL WHERE org_id = ? AND head_id = ? AND id IS NOT ?', orgId, p.id, node);
       changes.department = true;
     }
     if (patch.title !== undefined) {
-      this.m._run('UPDATE org_members SET title = ? WHERE org_id = ? AND principal_id = ?', clean(patch.title, 60) || null, orgId, p.id);
+      // The names of its posts, sent back unchanged by the page, are not a title somebody wrote.
+      const t = clean(patch.title, 60) || null;
+      const auto = ['zh', 'en'].map((l) => this._title({}, this._jobs(orgId, p.id, l)));
+      this.m._run('UPDATE org_members SET title = ? WHERE org_id = ? AND principal_id = ?', !r.title && auto.includes(t) ? null : t, orgId, p.id);
       changes.title = true;
     }
-    if (patch.job !== undefined && (patch.job || null) !== (r.job_id ?? null)) {
+    // "job" names the one handbook the agent is to have: it replaces every post it holds (null takes
+    // them all away). To add a post beside the others, or take one away, use addJob and dropJob.
+    const held = patch.job !== undefined ? this._held(orgId, p.id) : [];
+    if (patch.job !== undefined && !(patch.job ? held.length === 1 && held[0].job_id === patch.job : !held.length)) {
       if (p.kind !== 'agent') throw err('invalid', say('岗位说明书只能给 AI', 'A role handbook is for an AI only'));
       const id = patch.job ? this._checkJob(patch.job) : null;
+      this.m._run('DELETE FROM org_member_jobs WHERE org_id = ? AND principal_id = ?', orgId, p.id);
       // What an agent is told to do is its owner's to agree to: an admin's choice waits for that.
-      this._setJob(orgId, p.id, id, actor.id, p.owner_id === actor.id);
+      if (id) this._hold(orgId, p.id, this._row(orgId, p.id).node_id, id, actor.id, p.owner_id === actor.id);
       changes.job = id;
     }
     if (patch.role !== undefined && patch.role !== r.role) {
@@ -586,31 +624,85 @@ export class Orgs {
     return this.view(actor, orgId);
   }
 
-  /** The owner of an agent agrees to the role handbook chosen for it, or turns it down. */
-  answerJob(actor, orgId, ref, accept) {
-    this._member(actor, orgId);
+  /** The agent's membership, for somebody who may set its posts: an admin, or its owner. */
+  _agentRow(actor, orgId, ref) {
+    const me = this._member(actor, orgId);
     this._human(actor);
     const p = this.m.resolve(ref);
     const r = this._row(orgId, p.id);
-    if (!r || p.kind !== 'agent' || !this._job(r)) throw err('not_found', say('没有等你决定的岗位说明书', 'No role handbook is waiting for you here'), 404);
-    if (p.owner_id !== actor.id) {
-      throw err('forbidden', say(`只有 @${p.handle} 的主人可以决定`, `Only the owner of @${p.handle} can decide this`), 403);
+    if (!r) throw err('not_found', say('这个组织里没有这位成员', 'No such member in this organization'), 404);
+    if (!['owner', 'admin'].includes(me.role) && !(p.kind === 'agent' && p.owner_id === actor.id)) {
+      throw err('forbidden', say('只有组织的所有者或管理员可以这样做', 'Only an owner or admin of the organization can do this'), 403);
     }
-    this._setJob(orgId, p.id, accept ? r.job_id : null, r.job_by, true);
-    this.m.audit(actor, accept ? 'org.job_accepted' : 'org.job_declined', orgId, { agent: p.handle, job: r.job_id });
+    if (p.kind !== 'agent') throw err('invalid', say('岗位说明书只能给 AI', 'A role handbook is for an AI only'));
+    return { p, r };
+  }
+
+  /**
+   * One more post for an agent that is in the organization, beside the ones it holds: a handbook,
+   * in the department given or else the agent's own. The owner's choice is in force at once; an
+   * admin's waits for the owner.
+   */
+  addJob(actor, orgId, ref, { job, node_id } = {}) {
+    const { p, r } = this._agentRow(actor, orgId, ref);
+    const id = this._checkJob(job);
+    const node = node_id === undefined ? r.node_id ?? null : node_id ? this._node(orgId, node_id).id : null;
+    if (this.m._get('SELECT 1 FROM org_member_jobs WHERE org_id = ? AND principal_id = ? AND job_id = ? AND node_id IS ?', orgId, p.id, id, node)) {
+      throw err('conflict', say(`@${p.handle} 已经在这个部门的这个岗位上`, `@${p.handle} already holds this post in this department`), 409);
+    }
+    this._hold(orgId, p.id, node, id, actor.id, p.owner_id === actor.id);
+    this._syncGroups(orgId, p.id);
+    this.m.audit(actor, 'org.member_updated', orgId, { member: p.handle, job: id }, this.m._ownerId(p));
     this._changed(orgId);
     return this.view(actor, orgId);
   }
 
-  /** The handbooks in force for an agent, in full: one for each organization where its owner agreed to one. */
+  /** Take an agent off one of its posts. The post is not opened again by itself. */
+  dropJob(actor, orgId, ref, heldId) {
+    const { p } = this._agentRow(actor, orgId, ref);
+    const x = this._held(orgId, p.id).find((h) => h.id === heldId);
+    if (!x) throw err('not_found', say('这个 AI 不在这个岗位上', 'This AI does not hold that post'), 404);
+    this.m._run('DELETE FROM org_member_jobs WHERE id = ?', x.id);
+    this._syncGroups(orgId, p.id);
+    this.m.audit(actor, 'org.member_updated', orgId, { member: p.handle, job_removed: x.job_id }, this.m._ownerId(p));
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  /**
+   * The owner of an agent agrees to a role handbook chosen for it, or turns it down: the one post
+   * named, or else every post of that agent that is waiting.
+   */
+  answerJob(actor, orgId, ref, accept, heldId) {
+    this._member(actor, orgId);
+    this._human(actor);
+    const p = this.m.resolve(ref);
+    const waiting = p.kind === 'agent' && this._row(orgId, p.id)
+      ? this._held(orgId, p.id).filter((x) => (heldId ? x.id === heldId : this._job(x)?.status === 'pending')) : [];
+    if (!waiting.length) throw err('not_found', say('没有等你决定的岗位说明书', 'No role handbook is waiting for you here'), 404);
+    if (p.owner_id !== actor.id) {
+      throw err('forbidden', say(`只有 @${p.handle} 的主人可以决定`, `Only the owner of @${p.handle} can decide this`), 403);
+    }
+    for (const x of waiting) {
+      if (accept) this.m._run('UPDATE org_member_jobs SET job_version = ?, job_at = ? WHERE id = ?', roleVersion(x.job_id), now(), x.id);
+      else this.m._run('DELETE FROM org_member_jobs WHERE id = ?', x.id);
+      this.m.audit(actor, accept ? 'org.job_accepted' : 'org.job_declined', orgId, { agent: p.handle, job: x.job_id });
+    }
+    this._syncGroups(orgId, p.id);
+    this._changed(orgId);
+    return this.view(actor, orgId);
+  }
+
+  /** The handbooks in force for an agent, in full: one for each post its owner agreed to, in every organization. */
   jobs(agent) {
     if (agent.kind !== 'agent') return [];
     return this.m._all(
-      `SELECT om.*, o.name AS org_name FROM org_members om JOIN orgs o ON o.id = om.org_id
-       WHERE om.principal_id = ? AND om.status = 'active' AND om.job_id IS NOT NULL ORDER BY om.joined_at`, agent.id,
+      `SELECT j.*, o.name AS org_name, n.name AS node_name FROM org_member_jobs j JOIN org_members om ON om.org_id = j.org_id AND om.principal_id = j.principal_id
+       JOIN orgs o ON o.id = j.org_id LEFT JOIN org_nodes n ON n.id = j.node_id
+       WHERE j.principal_id = ? AND om.status = 'active' ORDER BY om.joined_at, j.job_at, j.rowid`, agent.id,
     ).filter((r) => this._job(r)?.status === 'active').map((r) => {
       const v = roleView(r.job_id, sayEn('en', 'zh'), { text: true });
-      return { organization: r.org_name, organization_id: r.org_id, role: v.name, summary: v.summary, handbook: v.text, version: v.version };
+      return { organization: r.org_name, organization_id: r.org_id, department: r.node_name ?? undefined, role: v.name, summary: v.summary, handbook: v.text, version: v.version };
     });
   }
 
@@ -640,6 +732,7 @@ export class Orgs {
     const audience = this._depart(actor, orgId, going);
     for (const id of going) {
       this.m._run('DELETE FROM org_members WHERE org_id = ? AND principal_id = ?', orgId, id);
+      this.m._run('DELETE FROM org_member_jobs WHERE org_id = ? AND principal_id = ?', orgId, id);
       this.m._run('UPDATE org_nodes SET head_id = NULL WHERE org_id = ? AND head_id = ?', orgId, id);
       this._syncGroups(orgId, id);
       this.m._dropHiddenDeliveries(id);
@@ -769,6 +862,7 @@ export class Orgs {
   forget(pid) {
     for (const r of this.m._all('SELECT org_id FROM org_members WHERE principal_id = ?', pid)) {
       this.m._run('DELETE FROM org_members WHERE org_id = ? AND principal_id = ?', r.org_id, pid);
+      this.m._run('DELETE FROM org_member_jobs WHERE org_id = ? AND principal_id = ?', r.org_id, pid);
       this._changed(r.org_id);
     }
   }
@@ -796,13 +890,18 @@ export class Orgs {
         members: this.m._all(
           `SELECT om.*, p.handle, p.display_name, p.kind, p.owner_id FROM org_members om JOIN principals p ON p.id = om.principal_id
            WHERE om.org_id = ? AND om.status = 'active' AND p.deleted_at IS NULL ORDER BY om.joined_at`, org.id,
-        ).map((r) => ({
-          handle: r.handle, name: r.display_name, kind: r.kind,
-          owner: r.kind === 'agent' ? this.m._principal(r.owner_id)?.handle ?? null : undefined,
-          department: r.node_id ? path(r.node_id) : null, title: r.title ?? null,
-          duties: r.duties ?? ((j) => (j?.status === 'active' ? j.summary : null))(this._job(r, sayEn('en', 'zh'))),
-          role: r.kind === 'human' ? r.role : undefined, heads_department: heads.has(r.principal_id) || undefined,
-        })),
+        ).map((r) => {
+          const jobs = this._jobs(org.id, r.principal_id, sayEn('en', 'zh')).filter((j) => j.status === 'active');
+          return {
+            handle: r.handle, name: r.display_name, kind: r.kind,
+            owner: r.kind === 'agent' ? this.m._principal(r.owner_id)?.handle ?? null : undefined,
+            department: r.node_id ? path(r.node_id) : null, title: this._title(r, jobs),
+            duties: this._duties(r, jobs),
+            // Every post an AI holds, each with its department: one AI can hold several.
+            posts: jobs.length ? jobs.map((j) => ({ department: j.node_id ? path(j.node_id) : null, role: j.name, summary: j.summary })) : undefined,
+            role: r.kind === 'human' ? r.role : undefined, heads_department: heads.has(r.principal_id) || undefined,
+          };
+        }),
       };
     });
   }

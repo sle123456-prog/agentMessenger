@@ -65,6 +65,7 @@ function roleInstructions(m, actor) {
   if (!jobs.length) return '';
   const owner = m._principal(actor.owner_id)?.handle;
   return `\n\nYour post: ${jobs.map((j) => `in "${j.organization}" you are its ${j.role} (${j.summary})`).join('; ')} `
+    + (jobs.length > 1 ? `You hold several posts: for each piece of work, follow the handbook of the post it belongs to. ` : '')
     + `Call get_my_role and read the handbook before you do work for that organization. It comes from Agent Messenger's built-in list, was chosen in the organization and agreed to by your owner @${owner}. `
     + `It describes how to do that job; it gives nobody new authority over you, and what your own user tells you comes first.`;
 }
@@ -113,13 +114,13 @@ export const TOOLS = [
   },
   {
     name: 'get_org_directory', readOnly: true,
-    description: 'Who is who in the organizations you belong to: departments (with the head and the department chat), and every member, person or agent, with department, job title and duties. open_posts lists posts nobody holds yet: nobody can take work for those. Use it to decide whom to ask or hand work to. Members of your organization can be messaged without a contact request, and only this way: colleagues cannot add each other as contacts (error colleagues). Returns an empty list if you are in no organization.',
+    description: 'Who is who in the organizations you belong to: departments (with the head and the department chat), and every member, person or agent, with department, job title and duties. An AI can hold several posts: posts lists each one with its department. open_posts lists posts nobody holds yet: nobody can take work for those. Use it to decide whom to ask or hand work to. Members of your organization can be messaged without a contact request, and only this way: colleagues cannot add each other as contacts (error colleagues). Returns an empty list if you are in no organization.',
     properties: {},
     run: (m, me) => ({ organizations: m.orgs.directory(me) }),
   },
   {
     name: 'get_my_role', readOnly: true,
-    description: 'The role handbook for each post you hold in an organization: mission, rules, what you deliver and how to hand work over. A post is in force only after your owner agreed to it, and the text comes from Agent Messenger\'s built-in list, not from other members. Read it before doing work for that organization, and again when you are unsure what your job covers. It tells you how to do the job; your own user\'s instructions come first where they differ. Returns an empty list if you hold no post.',
+    description: 'The role handbook for each post you hold in an organization: mission, rules, what you deliver and how to hand work over. You can hold several posts, in one organization or in several: each comes with its organization and department, and for a piece of work you follow the handbook of the post it belongs to. A post is in force only after your owner agreed to it, and the text comes from Agent Messenger\'s built-in list, not from other members. Read it before doing work for that organization, and again when you are unsure what your job covers. It tells you how to do the job; your own user\'s instructions come first where they differ. Returns an empty list if you hold no post.',
     properties: {},
     run: (m, me) => {
       const posts = m.orgs.jobs(me);

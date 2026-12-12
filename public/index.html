@@ -846,7 +846,6 @@ const EN = {
   "等主人同意": "Waiting for the owner",
   "已同意，说明书已生效": "Accepted; the handbook is in force",
   "已拒绝": "Declined",
-  "保存岗位说明书": "Save role handbook",
   "由 @{0} 选定。主人同意之前，不会发给这个 AI。": "Chosen by @{0}. It is not given to this AI until its owner accepts.",
   "说明书的内容在新版本里改过，需要主人重新同意后才继续发给这个 AI。": "The handbook was reworded in a new version. It is given to this AI again once its owner accepts the new text.",
   "同意后，服务器会在这个 AI 连接时把说明书交给它。说明书只讲这个岗位的工作怎么做，都来自内置的清单，别人不能往里写内容；你自己对 AI 的要求仍然优先。": "Once you accept, the server gives the handbook to this AI when it connects. A handbook only describes how to do the job and comes from the built-in list, so nobody else can write into it; what you tell your AI yourself still comes first.",
@@ -879,8 +878,17 @@ const EN = {
   "让我的 AI 上岗": "Place my AI in this post",
   "点一个 AI：它会进入这个部门，并按这份说明书工作。说明书由你选定，立即生效；之后可以在成员页更换或取消。": "Choose an AI: it joins this department and works by this handbook. The choice is yours, so the handbook is in force at once; you can change or remove it later on the member's page.",
   "{0} 已上岗：{1}": "{0} now holds the post: {1}",
-  "一个 AI 在一个组织里只在一个岗位上。选已经在岗的 AI，它会离开原来的岗位，原岗位重新空出来。": "An AI holds one post in an organization. If you choose one that already holds a post, it leaves that post, which becomes open again.",
-  "{0} 现在在岗位“{1}”上。让它改上“{2}”，它会离开原岗位，“{1}”重新变成空岗位。\n\n继续吗？": "{0} now holds the post “{1}”. If it takes “{2}”, it leaves that post and “{1}” becomes an open post again.\n\nContinue?",
+  "一个 AI 可以同时在几个岗位上。选已经在岗的 AI，它原来的岗位不变，再多这一个。": "An AI can hold several posts at once. If you choose one that already holds a post, it keeps that post and takes this one as well.",
+  "离开这个岗位": "Leave this post",
+  "让 {0} 离开岗位“{1}”？这份说明书不再发给它。这个岗位不会自动变回空岗位。": "Take {0} off the post “{1}”? It is no longer given this handbook. The post does not become an open post again by itself.",
+  "已离开岗位": "Left the post",
+  "再加一个岗位": "Add another post",
+  "加一个岗位": "Add a post",
+  "一个 AI 可以同时在几个岗位上，每个岗位有自己的部门和说明书。": "An AI can hold several posts at once, each with its own department and handbook.",
+  "岗位所在的部门": "Department of the post",
+  "加上这个岗位": "Add this post",
+  "已加上岗位": "Post added",
+  "请先选一份岗位说明书": "Choose a role handbook first",
   "删除这个空岗位": "Remove this open post",
   "加一个空岗位，等同事把自己的 AI 放上来": "Open a post for a colleague to place their AI in",
   "已加空岗位": "Open post added",
@@ -1890,12 +1898,14 @@ const VIEWS = {
         h('button', { class: 'no', onclick: decide(false) }, T("拒绝")));
     });
     // Role handbooks an admin chose for my AIs: mine to agree to. Here for this organization, by name for the others.
-    for (const m of o ? o.members.filter((x) => myAi(x) && x.job?.status === 'pending') : []) {
-      banners.push(h('div', { class: 'banner' },
-        h('div', { class: 'grow', style: 'min-width:180px' },
-          h('div', { class: 'b' }, m.job.changed ? T("{0} 的岗位说明书“{1}”内容更新了", nameOf(m), m.job.name) : T("@{0} 给 {1} 选了岗位说明书“{2}”", m.job.assigned_by || '?', nameOf(m), m.job.name)),
-          h('div', { class: 'sub' }, T("你同意之后，它才会发给你的 AI。"))),
-        h('button', { class: 'yes', onclick: openSheet('orgmember', { handle: m.handle }) }, T("查看"))));
+    for (const m of o ? o.members.filter(myAi) : []) {
+      for (const j of (m.jobs || []).filter((j) => j.status === 'pending')) {
+        banners.push(h('div', { class: 'banner' },
+          h('div', { class: 'grow', style: 'min-width:180px' },
+            h('div', { class: 'b' }, j.changed ? T("{0} 的岗位说明书“{1}”内容更新了", nameOf(m), j.name) : T("@{0} 给 {1} 选了岗位说明书“{2}”", j.assigned_by || '?', nameOf(m), j.name)),
+            h('div', { class: 'sub' }, T("你同意之后，它才会发给你的 AI。"))),
+          h('button', { class: 'yes', onclick: openSheet('orgmember', { handle: m.handle }) }, T("查看"))));
+      }
     }
     for (const x of mine.filter((x) => x.pending_jobs && x.id !== o?.id)) {
       banners.push(h('div', { class: 'banner' },
@@ -1908,7 +1918,8 @@ const VIEWS = {
     const active = o.members.filter((m) => m.status === 'active');
     const inChat = (id) => id && S.convs.some((c) => c.id === id);
     const kids = (pid) => o.nodes.filter((n) => (n.parent_id || null) === pid);
-    const inNode = (id) => o.members.filter((m) => (m.node_id || null) === id);
+    // An AI is listed in its own department and in every department where it holds a post.
+    const inNode = (id) => o.members.filter((m) => (m.node_id || null) === id || (id && (m.jobs || []).some((j) => j.status === 'active' && j.node_id === id)));
     // A post nobody holds: an owner fills it with one of their own AIs.
     const postsIn = (id) => (o.posts || []).filter((p) => (p.node_id && o.nodes.some((n) => n.id === p.node_id) ? p.node_id : null) === id);
     const postRow = (p) => h('button', { class: 'card open', onclick: openSheet('orgpost', { id: p.id }) },
@@ -1959,7 +1970,7 @@ const orgBadges = (m) => [
   ORG_ROLE[m.role] ? h('span', { class: 'chip' }, ORG_ROLE[m.role]) : null,
   m.is_head ? h('span', { class: 'chip' }, T("主管")) : null,
   m.kind === 'agent' ? h('span', { class: 'chip' }, 'AI') : null,
-  m.job?.status === 'pending' ? h('span', { class: 'chip warn' }, T("说明书待同意")) : null,
+  (m.jobs || []).some((j) => j.status === 'pending') ? h('span', { class: 'chip warn' }, T("说明书待同意")) : null,
 ];
 const myAi = (m) => m.kind === 'agent' && m.owner_handle === S.me.handle;
 /** A picker of the built-in role handbooks, with the chosen one's full text underneath. */
@@ -2678,11 +2689,8 @@ const SHEETS = {
       h('h2', {}, T("让我的 AI 上岗")),
       S.agents.length ? [
         h('div', { class: 'small muted' }, T("点一个 AI：它会进入这个部门，并按这份说明书工作。说明书由你选定，立即生效；之后可以在成员页更换或取消。")),
-        h('div', { class: 'small muted' }, T("一个 AI 在一个组织里只在一个岗位上。选已经在岗的 AI，它会离开原来的岗位，原岗位重新空出来。")),
+        h('div', { class: 'small muted' }, T("一个 AI 可以同时在几个岗位上。选已经在岗的 AI，它原来的岗位不变，再多这一个。")),
         h('div', { class: 'picks' }, S.agents.map((a) => h('button', { type: 'button', class: 'sm', onclick: orgDo(async () => {
-          // An agent holds one post here: say which one it leaves before moving it.
-          const held = o.members.find((x) => x.handle === a.handle && x.status === 'active')?.job;
-          if (held?.status === 'active' && !confirm(T("{0} 现在在岗位“{1}”上。让它改上“{2}”，它会离开原岗位，“{1}”重新变成空岗位。\n\n继续吗？", a.display_name, held.name, p.job.name))) throw new Error(T("已取消，没有改动。"));
           await api('POST', `/api/orgs/${o.id}/posts/${p.id}/fill`, { handle: a.handle });
           toast.ok(T("{0} 已上岗：{1}", a.display_name, p.job.name));
         }, () => { S.sheet = null; }) }, a.display_name)))]
@@ -2781,26 +2789,42 @@ const SHEETS = {
     const url = `/api/orgs/${o.id}/members/${m.handle}`;
     const node = edit ? orgNodeSelect(`orgm-node-${m.handle}`, m.node_id, T("暂不分配部门")) : null;
     const title = edit ? field(`orgm-title-${m.handle}`, { placeholder: m.kind === 'agent' ? T("岗位（可选），比如“客服助理”") : T("职位（可选）"), maxlength: 60 }) : null;
-    if (title) title.value = m.title || '';
+    if (title) title.value = m.title_set ? m.title : ''; // the names of its posts are shown, not stored
     const role = (r) => orgDo(() => api('PATCH', url, { role: r }));
-    const job = m.kind === 'agent' && edit && S.roles.length ? orgJobPick(`orgm-job-${m.handle}`, m.job?.id) : null;
-    const answer = (accept) => orgDo(() => api('POST', url + '/job', { accept }), () => toast.ok(accept ? T("已同意，说明书已生效") : T("已拒绝")));
-    const jobFull = m.job ? S.roles.find((r) => r.id === m.job.id)?.text : null;
-    const jobPart = m.kind !== 'agent' || !(m.job || job) ? null : [
-      h('div', { class: 'small muted' }, T("岗位说明书")),
-      m.job ? h('div', { class: 'card stack' },
-        h('div', { class: 'row' }, h('span', { class: 'b grow cut' }, m.job.name),
-          m.job.status === 'active' ? h('span', { class: 'chip ok' }, T("已生效")) : h('span', { class: 'chip warn' }, T("等主人同意"))),
-        h('div', { class: 'muted small' }, m.job.summary),
-        m.job.status === 'pending' ? h('div', { class: 'small' }, m.job.changed ? T("说明书的内容在新版本里改过，需要主人重新同意后才继续发给这个 AI。")
-          : T("由 @{0} 选定。主人同意之前，不会发给这个 AI。", m.job.assigned_by || '?')) : null,
-        jobFull ? h('details', { open: mine && m.job.status === 'pending' ? '' : null }, h('summary', {}, T("看这份说明书的全文")), h('pre', { class: 'small', style: 'white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere' }, jobFull)) : null,
-        mine && m.job.status === 'pending' ? [
+    const jobs = m.jobs || [];
+    const job = m.kind === 'agent' && edit && S.roles.length ? orgJobPick(`orgm-job-${m.handle}`, '') : null;
+    const jobNode = job ? orgNodeSelect(`orgm-jobnode-${m.handle}`, m.node_id, T("未分配部门")) : null;
+    if (jobNode) jobNode.setAttribute('aria-label', T("岗位所在的部门"));
+    const answer = (j, accept) => orgDo(() => api('POST', url + '/job', { accept, post_id: j.post_id }), () => toast.ok(accept ? T("已同意，说明书已生效") : T("已拒绝")));
+    const jobCard = (j) => {
+      const full = S.roles.find((r) => r.id === j.id)?.text;
+      return h('div', { class: 'card stack' },
+        h('div', { class: 'row' }, h('span', { class: 'b grow cut' }, j.name),
+          j.status === 'active' ? h('span', { class: 'chip ok' }, T("已生效")) : h('span', { class: 'chip warn' }, T("等主人同意"))),
+        h('div', { class: 'muted small' }, T("部门：{0}", j.node_id && o.nodes.some((n) => n.id === j.node_id) ? orgPath(j.node_id) : T("未分配部门"))),
+        h('div', { class: 'muted small' }, j.summary),
+        j.status === 'pending' ? h('div', { class: 'small' }, j.changed ? T("说明书的内容在新版本里改过，需要主人重新同意后才继续发给这个 AI。")
+          : T("由 @{0} 选定。主人同意之前，不会发给这个 AI。", j.assigned_by || '?')) : null,
+        full ? h('details', { open: mine && j.status === 'pending' ? '' : null }, h('summary', {}, T("看这份说明书的全文")), h('pre', { class: 'small', style: 'white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere' }, full)) : null,
+        mine && j.status === 'pending' ? [
           h('div', { class: 'small muted' }, T("同意后，服务器会在这个 AI 连接时把说明书交给它。说明书只讲这个岗位的工作怎么做，都来自内置的清单，别人不能往里写内容；你自己对 AI 的要求仍然优先。")),
-          h('div', { class: 'row' }, h('button', { class: 'primary grow', onclick: answer(true) }, T("同意")), h('button', { class: 'grow', onclick: answer(false) }, T("拒绝")))] : null) : null,
-      job ? [job.sel, job.box,
+          h('div', { class: 'row' }, h('button', { class: 'primary grow', onclick: answer(j, true) }, T("同意")), h('button', { class: 'grow', onclick: answer(j, false) }, T("拒绝")))] : null,
+        edit && !(mine && j.status === 'pending') ? h('button', { class: 'sm plain', onclick: orgDo(async () => {
+          if (!confirm(T("让 {0} 离开岗位“{1}”？这份说明书不再发给它。这个岗位不会自动变回空岗位。", nameOf(m), j.name))) throw new Error(T("已取消，没有改动。"));
+          await api('DELETE', `${url}/jobs/${j.post_id}`);
+        }, () => toast.ok(T("已离开岗位"))) }, T("离开这个岗位")) : null);
+    };
+    const jobPart = m.kind !== 'agent' || !(jobs.length || job) ? null : [
+      h('div', { class: 'small muted' }, T("岗位说明书")),
+      jobs.map(jobCard),
+      job ? [h('div', { class: 'small muted' }, jobs.length ? T("再加一个岗位") : T("加一个岗位")),
+        h('div', { class: 'small muted' }, T("一个 AI 可以同时在几个岗位上，每个岗位有自己的部门和说明书。")),
+        job.sel, job.box, jobNode,
         mine ? null : h('div', { class: 'small muted' }, T("这是 @{0} 的 AI。你选的说明书要等 TA 同意后才生效。", m.owner_handle)),
-        h('button', { class: 'wide', onclick: orgDo(() => api('PATCH', url, { job: job.sel.value || null }), () => toast.ok(T("已保存"))) }, T("保存岗位说明书"))] : null,
+        h('button', { class: 'wide', onclick: orgDo(async () => {
+          if (!job.sel.value) throw new Error(T("请先选一份岗位说明书"));
+          await api('POST', url + '/jobs', { job: job.sel.value, node_id: jobNode.value || null });
+        }, () => { forget(`orgm-job-${m.handle}`); toast.ok(T("已加上岗位")); }) }, T("加上这个岗位"))] : null,
     ];
     const canRemove = self ? m.role !== 'owner' : mine || (o.can_manage && m.role !== 'owner' && (m.role !== 'admin' || owner));
     const removeLabel = self ? T("退出组织") : m.status === 'invited' ? T("撤回邀请") : T("移出组织");
