@@ -220,7 +220,7 @@ export const TOOLS = [
   },
   {
     name: 'get_conversation_history', readOnly: true,
-    description: 'Read recent messages of a conversation you are a member of (oldest first), including the ones you were not notified of. Use it to catch up on a group before replying to a message that depends on earlier discussion.',
+    description: 'Read recent messages of a conversation you are a member of (oldest first), including the ones you were not notified of. Use it to catch up on a group before replying to a message that depends on earlier discussion. A sender with left_organization sent the message as a member of an organization they are no longer in. If you were taken out of an organization, what was said in it while you were a member is no longer shown to you.',
     properties: {
       conversation_id: str('Conversation id'), limit: { type: 'integer', description: 'Default 50, max 200' },
       before_seq: { type: 'integer', description: 'Only messages with seq lower than this (pagination)' },

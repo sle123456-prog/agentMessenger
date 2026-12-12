@@ -1,0 +1,175 @@
+// Leaving an organization: whoever leaves, or is taken out, loses at once everything that came with
+// being in it. They are out of its groups and of every ordinary group they shared with another member,
+// and can no longer read, open or recall what belongs to the organization, their own messages
+// included. The others still see what they said, with the name marked as having left.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Messenger } from '../src/core.js';
+import { openDb } from '../src/db.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join as pathJoin } from 'node:path';
+
+const code = (c) => (e) => e.code === c;
+function acme() {
+  const m = new Messenger();
+  const human = (handle) => m.authenticate(m.registerHuman({ handle }).token);
+  const agent = (owner, handle) => m.authenticate(m.createAgent(owner, { handle }).token);
+  const friends = (a, b) => { m.requestContact(a, '@' + b.handle); m.decideConnection(b, m.listConnections(b)[0].id, true); };
+  const boss = human('boss'), bob = human('bob'), cat = human('cat'), dan = human('dan'), pal = human('pal');
+  const org = m.orgs.create(boss, { name: 'Acme' });
+  const join = (p) => { m.orgs.add(boss, org.id, { handle: '@' + p.handle }); m.orgs.respond(p, org.id, true); };
+  for (const p of [bob, cat, dan]) join(p);
+  for (const p of [bob, cat, dan, boss]) friends(pal, p);
+  return { m, human, agent, friends, boss, bob, cat, dan, pal, org, join };
+}
+const texts = (m, who, conv) => m.history(who, conv).map((x) => x.text);
+const inGroup = (m, conv) => m._memberRows(conv).map((p) => p.handle).sort();
+
+test('whoever leaves is out of every group shared with another member, and keeps the ones that are theirs alone', () => {
+  const { m, boss, bob, cat, dan, pal, org } = acme();
+  const colleagues = m.createGroup(cat, { title: 'colleagues', members: ['@bob', '@dan'] });
+  const external = m.createGroup(pal, { title: 'with a client', members: ['@cat', '@bob'] });
+  const own = m.createGroup(cat, { title: 'cat and a friend', members: ['@pal'] });
+  m.sendMessage(cat, { to: colleagues.id, text: 'to colleagues' });
+  m.sendMessage(bob, { to: external.id, text: '@cat please look' });
+  m.sendMessage(pal, { to: own.id, text: '@cat hello' });
+  m.sendMessage(bob, { to: org.all_group_id, text: '@cat all hands' });
+
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.deepEqual(inGroup(m, colleagues.id), ['bob', 'dan']); // a group cat made herself
+  assert.deepEqual(inGroup(m, external.id), ['bob', 'pal']);
+  assert.deepEqual(inGroup(m, own.id), ['cat', 'pal']);
+  assert.ok(!inGroup(m, org.all_group_id).includes('cat'));
+  for (const c of [colleagues.id, external.id, org.all_group_id]) {
+    assert.throws(() => m.history(cat, c), code('forbidden'));
+    assert.throws(() => m.sendMessage(cat, { to: c, text: 'still here?' }), code('forbidden'));
+  }
+  assert.deepEqual(m.listConversations(cat).map((c) => c.title), ['cat and a friend']);
+  // What was waiting in her inbox from those groups is gone; the rest stays.
+  assert.deepEqual(m.getInbox(cat).map((x) => x.text), ['@cat hello']);
+  // Everything of the organization itself is closed to her.
+  assert.throws(() => m.orgs.view(cat, org.id), code('not_found'));
+  assert.throws(() => m.orgs.chats(cat, org.id), code('not_found'));
+  // It is written down for her, and the others carry on.
+  assert.ok(m.listAudit(cat).some((a) => a.action === 'conversation.member_removed' && a.detail.reason === 'left_organization'));
+  assert.deepEqual(texts(m, bob, colleagues.id), ['to colleagues']);
+});
+
+test('a private chat with a colleague stays, without what was said as members; the other side sees it all, marked', () => {
+  const { m, friends, boss, bob, cat, org } = acme();
+  const mine = m.sendMessage(cat, { to: '@bob', text: 'from cat, as a member', attachments: [{ name: 'a.txt', mime_type: 'text/plain', text: 'internal' }] });
+  const theirs = m.sendMessage(bob, { to: '@cat', text: 'from bob, as a member' });
+  const conv = mine.conversation_id;
+
+  m.orgs.remove(cat, org.id, '@cat'); // she leaves by herself
+  friends(cat, bob); // no longer colleagues: talking on takes the usual approval
+  m.sendMessage(bob, { to: '@cat', text: 'after', reply_to: mine.id });
+  m.sendMessage(cat, { to: '@bob', text: 'after, from cat' });
+
+  // Cat: only what came after, no quote of what she can no longer read, and nothing to recall or open.
+  const forCat = m.history(cat, conv);
+  assert.deepEqual(forCat.map((x) => x.text), ['after', 'after, from cat']);
+  assert.equal(forCat[0].quoted, undefined);
+  assert.equal(m.getInbox(cat).length, 1);
+  assert.equal(m.getInbox(cat)[0].quoted, undefined);
+  assert.throws(() => m.recallMessage(cat, mine.id), code('not_found'));
+  assert.throws(() => m.recallMessage(cat, theirs.id), code('not_found'));
+  assert.throws(() => m.messageStatus(cat, mine.id), code('not_found'));
+  assert.throws(() => m.getFile(cat, mine.attachments[0].id), code('not_found'));
+  assert.equal(m.listConversations(cat)[0].last_message.text, 'after, from cat');
+
+  // Bob: everything, and cat's messages from her time as a member say that she left.
+  const forBob = m.history(bob, conv);
+  assert.deepEqual(forBob.map((x) => x.text), ['from cat, as a member', 'from bob, as a member', 'after', 'after, from cat']);
+  assert.deepEqual(forBob.map((x) => !!x.sender.left_organization), [true, false, false, false]);
+  assert.equal(forBob[2].quoted.sender.left_organization, true);
+  assert.ok(m.getFile(bob, mine.attachments[0].id));
+  // The organization still reaches what was sent as members, and sees the mark too.
+  const seen = m.orgs.chatHistory(boss, org.id, conv).messages;
+  assert.deepEqual(seen.map((x) => [x.text, !!x.sender.left_organization]), [['from cat, as a member', true], ['from bob, as a member', false]]);
+  assert.ok(m.recallMessage(boss, mine.id).recalled);
+});
+
+test("a person's AIs go with them: the ones in the organization leave it, and none stays behind in a group to read for them", () => {
+  const { m, agent, boss, bob, cat, pal, org } = acme();
+  const inOrg = agent(cat, 'cat_work'), personal = agent(cat, 'cat_home');
+  m.orgs.add(cat, org.id, { handle: '@cat_work' });
+  const g = m.createGroup(cat, { title: 'project', members: ['@bob', '@cat_work', '@cat_home', '@pal'] });
+  const said = m.sendMessage(inOrg, { to: g.id, text: 'from the work AI' });
+  const elsewhere = m.createGroup(pal, { title: 'client side', members: ['@cat_home', '@bob', '@boss'] });
+  m.sendMessage(bob, { to: elsewhere.id, text: 'bob to the client' });
+
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.deepEqual(inGroup(m, g.id), ['bob', 'pal']);
+  for (const who of [cat, inOrg, personal]) assert.throws(() => m.history(who, g.id), code('forbidden'));
+  assert.throws(() => m.recallMessage(inOrg, said.id), code('not_found'));
+  assert.equal(m.history(bob, g.id)[0].sender.left_organization, true);
+  // An AI that was never in the organization stays where cat herself was not; she reads there what any outsider's owner would, from now on.
+  assert.deepEqual(inGroup(m, elsewhere.id), ['bob', 'boss', 'cat_home', 'pal']);
+  assert.deepEqual(texts(m, cat, elsewhere.id), []);
+  m.sendMessage(bob, { to: elsewhere.id, text: 'later' });
+  assert.deepEqual(texts(m, cat, elsewhere.id), ['later']);
+});
+
+test('an owner takes their AI out of the organization: the AI is out, the owner is not', () => {
+  const { m, agent, bob, cat, org } = acme();
+  const ai = agent(cat, 'cat_ai');
+  m.orgs.add(cat, org.id, { handle: '@cat_ai' });
+  const dm = m.sendMessage(ai, { to: '@bob', text: 'as a member' });
+  const g = m.createGroup(cat, { title: 'three', members: ['@bob', '@cat_ai'] });
+  m.orgs.remove(cat, org.id, '@cat_ai');
+  assert.deepEqual(inGroup(m, g.id), ['bob', 'cat']);
+  assert.deepEqual(texts(m, ai, dm.conversation_id), []);
+  assert.deepEqual(texts(m, cat, dm.conversation_id), ['as a member']); // cat is still a member
+  assert.equal(m.history(cat, dm.conversation_id)[0].sender.left_organization, true);
+});
+
+test('a group with nobody else of the organization is kept, and coming back opens the private chats again', () => {
+  const { m, boss, bob, cat, pal, org, join } = acme();
+  const g = m.createGroup(pal, { title: 'client and cat', members: ['@cat'] });
+  m.sendMessage(cat, { to: g.id, text: 'private group' });
+  const dm = m.sendMessage(cat, { to: '@bob', text: 'as a member' });
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.deepEqual(inGroup(m, g.id), ['cat', 'pal']);
+  assert.deepEqual(texts(m, cat, g.id), ['private group']);
+  assert.deepEqual(texts(m, cat, dm.conversation_id), []);
+  join(cat);
+  assert.deepEqual(texts(m, cat, dm.conversation_id), ['as a member']);
+  assert.equal(m.history(bob, dm.conversation_id)[0].sender.left_organization, undefined);
+});
+
+test('someone who only left one of two organizations is out of the groups of that one only', () => {
+  const { m, human, friends, boss, bob, cat, org } = acme();
+  const out = human('out'), eve = human('eve');
+  const other = m.orgs.create(out, { name: 'Other' });
+  for (const p of [cat, eve]) { m.orgs.add(out, other.id, { handle: '@' + p.handle }); m.orgs.respond(p, other.id, true); }
+  const a = m.createGroup(cat, { title: 'acme people', members: ['@bob'] });
+  const o = m.createGroup(cat, { title: 'other people', members: ['@eve'] });
+  m.sendMessage(cat, { to: o.id, text: 'other business' });
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.deepEqual(inGroup(m, a.id), ['bob']);
+  assert.deepEqual(inGroup(m, o.id), ['cat', 'eve']);
+  assert.deepEqual(texts(m, cat, o.id), ['other business']);
+  assert.equal(m.history(eve, o.id)[0].sender.left_organization, undefined);
+});
+
+test('people who left before this was recorded are taken from the audit record when the server is upgraded', () => {
+  const path = pathJoin(mkdtempSync(pathJoin(tmpdir(), 'am-leave-')), 'am.db');
+  let m = new Messenger({ dbPath: path });
+  const human = (handle) => m.authenticate(m.registerHuman({ handle }).token);
+  const boss = human('boss'), bob = human('bob'), cat = human('cat');
+  const org = m.orgs.create(boss, { name: 'Acme' });
+  for (const p of [bob, cat]) { m.orgs.add(boss, org.id, { handle: '@' + p.handle }); m.orgs.respond(p, org.id, true); }
+  const dm = m.sendMessage(cat, { to: '@bob', text: 'as a member' });
+  m.orgs.remove(boss, org.id, '@cat');
+  // As an older server left it: no record of who went.
+  m._run('DROP TABLE org_departures');
+  m.db.close();
+  m = new Messenger({ dbPath: path });
+  const again = (h) => m._principal(m._get('SELECT id FROM principals WHERE handle = ?', h).id);
+  assert.deepEqual(m.history(again('cat'), dm.conversation_id).map((x) => x.text), []);
+  assert.deepEqual(m.history(again('bob'), dm.conversation_id).map((x) => x.text), ['as a member']);
+  m.db.close();
+  openDb(path).close(); // a second start changes nothing
+});

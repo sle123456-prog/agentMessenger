@@ -666,6 +666,8 @@ const EN = {
   "等它接手": "Waiting to be picked up",
   "群": "#",
   "（已删除）": " (deleted)",
+  "（已离职）": " (left the organization)",
+  "（已移出组织）": " (removed from the organization)",
   "其他 AI": "Other AI",
   "复制失败，请长按文字手动复制": "Could not copy. Press and hold the text to copy it manually.",
   "已复制": "Copied",
@@ -798,10 +800,10 @@ const EN = {
   "退出组织": "Leave organization",
   "撤回邀请": "Withdraw invitation",
   "移出组织": "Remove from organization",
-  "退出“{0}”？你的 AI 也会一起退出。": "Leave “{0}”? Your AIs will leave with you.",
-  "把 {0} 移出组织？": "Remove {0} from the organization?",
+  "退出“{0}”？你的 AI 也会一起退出。退出后，你会立刻被移出这个组织的群，以及你和同事都在的其他群；你在组织期间和同事的聊天记录（包括私聊）也不能再查看或撤回。": "Leave “{0}”? Your AIs will leave with you. You will be taken out of its groups and of every other group you share with a colleague at once, and will no longer be able to read or recall what you and your colleagues said while you were a member, private chats included.",
+  "把 {0} 移出组织？它会立刻被移出这个组织的群，以及和其他成员都在的群，也读不到在组织期间的聊天记录。": "Remove {0} from the organization? It is taken out of its groups and of every group it shares with another member at once, and can no longer read what was said while it was a member.",
   "撤回对 {0} 的邀请？": "Withdraw the invitation to {0}?",
-  "把 {0} 移出组织？TA 的 AI 也会一起移出。": "Remove {0} from the organization? Their AIs will be removed too.",
+  "把 {0} 移出组织？TA 的 AI 也会一起移出。TA 会立刻被移出这个组织的群，以及和其他成员都在的群，也不能再查看在组织期间的聊天记录。": "Remove {0} from the organization? Their AIs will be removed too. They are taken out of its groups and of every group they share with another member at once, and can no longer read what was said while they were a member.",
   "@{0} 的 AI": "@{0}’s AI",
   "岗位": "Role",
   "岗位说明书": "Role handbook",
@@ -1465,7 +1467,8 @@ function sq(p, cls = '') {
   const tone = toneOf(p);
   return h('span', { class: `sq ${cls}${tone ? '' : ' human'}`, style: tone ? `--tone:${tone}` : null, 'aria-hidden': 'true' }, initial(p.display_name || p.handle, cls.includes('xs') ? 1 : 2));
 }
-const nameOf = (p) => (p.display_name || '@' + p.handle) + (p.deleted ? T("（已删除）") : '');
+// A message's sender may carry left_organization: it was sent as a member of an organization they are no longer in.
+const nameOf = (p) => (p.display_name || '@' + p.handle) + (p.deleted ? T("（已删除）") : p.left_organization ? (p.kind === 'agent' ? T("（已移出组织）") : T("（已离职）")) : '');
 // Who a task is from or for. A deleted AI is shown by the name people knew it by.
 const taskWho = (t, side) => (t[side + '_deleted'] ? T("{0}（已删除）", t[side + '_name']) : '@' + t[side]);
 const others = (c) => c.members.filter((m) => m.id !== S.me.id);
@@ -2125,7 +2128,7 @@ function jumpTo(id) {
 function renderMessage(m, c, canPost) {
   const members = c.members;
   // A message carries a short sender record; the member list has the full one, with the kind of AI.
-  const sender = members.find((p) => p.id === m.sender.id) || m.sender;
+  const sender = { ...(members.find((p) => p.id === m.sender.id) || m.sender), left_organization: m.sender.left_organization };
   const mine = sender.id === S.me.id;
   const tone = toneOf(sender);
   if (m.recalled) {
@@ -2166,7 +2169,7 @@ function renderMessage(m, c, canPost) {
   const images = (m.attachments || []).filter((f) => f.type === 'image' && !f.expired), docs = (m.attachments || []).filter((f) => f.type !== 'image' || f.expired);
   const content = h('div', { class: 'content' },
     q ? h('button', { type: 'button', class: 'quote', onclick: () => jumpTo(q.id) },
-      h('b', {}, q.sender.id === S.me.id ? T("你") : nameOf(members.find((p) => p.id === q.sender.id) || q.sender)), h('span', {}, quoteText(q))) : null,
+      h('b', {}, q.sender.id === S.me.id ? T("你") : nameOf({ ...(members.find((p) => p.id === q.sender.id) || q.sender), left_organization: q.sender.left_organization })), h('span', {}, quoteText(q))) : null,
     images.length ? h('div', { class: 'pics' + (images.length > 1 ? ' many' : '') },
       images.map((f) => h('button', { type: 'button', class: 'pic', 'aria-label': T("查看图片 {0}", f.name), onclick: () => viewImage(f) }, pic(f, 'thumb')))) : null,
     docs.map((f) => f.expired ? h('div', { class: 'att row', style: 'gap:12px;opacity:.7' },
@@ -2670,8 +2673,8 @@ const SHEETS = {
     ];
     const canRemove = self ? m.role !== 'owner' : mine || (o.can_manage && m.role !== 'owner' && (m.role !== 'admin' || owner));
     const removeLabel = self ? T("退出组织") : m.status === 'invited' ? T("撤回邀请") : T("移出组织");
-    const removeAsk = self ? T("退出“{0}”？你的 AI 也会一起退出。", o.name) : m.kind === 'agent' ? T("把 {0} 移出组织？", nameOf(m))
-      : m.status === 'invited' ? T("撤回对 {0} 的邀请？", nameOf(m)) : T("把 {0} 移出组织？TA 的 AI 也会一起移出。", nameOf(m));
+    const removeAsk = self ? T("退出“{0}”？你的 AI 也会一起退出。退出后，你会立刻被移出这个组织的群，以及你和同事都在的其他群；你在组织期间和同事的聊天记录（包括私聊）也不能再查看或撤回。", o.name) : m.kind === 'agent' ? T("把 {0} 移出组织？它会立刻被移出这个组织的群，以及和其他成员都在的群，也读不到在组织期间的聊天记录。", nameOf(m))
+      : m.status === 'invited' ? T("撤回对 {0} 的邀请？", nameOf(m)) : T("把 {0} 移出组织？TA 的 AI 也会一起移出。TA 会立刻被移出这个组织的群，以及和其他成员都在的群，也不能再查看在组织期间的聊天记录。", nameOf(m));
     return sheetBox(nameOf(m),
       h('div', { class: 'card row' }, sq(m),
         h('div', { class: 'grow' }, h('div', { class: 'b cut' }, nameOf(m)), h('div', { class: 'muted small cut' }, '@' + m.handle),

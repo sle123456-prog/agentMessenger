@@ -11,6 +11,10 @@ import { Orgs } from './org.js';
 import { Approvals } from './approvals.js';
 import { sayEn } from './i18n.js';
 
+// For a message `m`: it belongs to an organization that the reader (one bound value) left after it was sent.
+const LEFT_SINCE = `EXISTS (SELECT 1 FROM message_orgs lo JOIN org_departures ld ON ld.org_id = lo.org_id
+  WHERE lo.message_id = m.id AND ld.principal_id = ? AND m.created_at <= ld.left_at)`;
+
 export class AMError extends Error {
   constructor(code, message, status = 400, extra) {
     super(message);
@@ -495,7 +499,7 @@ export class Messenger extends EventEmitter {
        WHERE m.principal_id IN (${ids.map(() => '?').join(',')})`, ...ids,
     );
     return rows.map((c) => {
-      const last = this._get('SELECT * FROM messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 1', c.id);
+      const last = this._get(`SELECT m.* FROM messages m WHERE m.conversation_id = ? AND NOT ${LEFT_SINCE} ORDER BY m.seq DESC LIMIT 1`, c.id, actor.id);
       const unread = this._get(
         `SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id
          WHERE d.recipient_id = ? AND d.status != 'acked' AND m.conversation_id = ?`, actor.id, c.id,
@@ -534,11 +538,11 @@ export class Messenger extends EventEmitter {
     if (!q) return null;
     const qs = this._principal(q.sender_id);
     if (q.recalled_at) {
-      return { id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name }, text: '', created_at: q.created_at, recalled: true };
+      return { id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name, ...this._senderLeft(q) }, text: '', created_at: q.created_at, recalled: true };
     }
     const chars = Array.from(q.text);
     const v = {
-      id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name },
+      id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name, ...this._senderLeft(q) },
       text: chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : q.text, created_at: q.created_at,
     };
     const files = this._attachmentsOf(q.id);
@@ -550,7 +554,8 @@ export class Messenger extends EventEmitter {
     const s = this._principal(m.sender_id);
     const v = {
       id: m.id, seq: m.seq, conversation_id: m.conversation_id, kind: m.kind,
-      sender: { id: s.id, handle: s.handle, kind: s.kind, display_name: s.display_name, runtime: s.runtime, deleted: s.deleted_at ? true : undefined },
+      sender: { id: s.id, handle: s.handle, kind: s.kind, display_name: s.display_name, runtime: s.runtime, deleted: s.deleted_at ? true : undefined,
+        ...this._senderLeft(m) }, // sent as a member of an organization the sender has left since
       text: m.text, reply_to: m.reply_to, created_at: m.created_at,
     };
     // A recalled message is a placeholder: who sent it and when, who recalled it, and nothing of what it said.
@@ -718,7 +723,7 @@ export class Messenger extends EventEmitter {
   messageStatus(actor, id) {
     const m = this._get('SELECT * FROM messages WHERE id = ?', String(id ?? ''));
     // Somebody else's message looks the same as one that does not exist.
-    if (!m || !this._onSide(actor, m.sender_id)) throw err('not_found', sayEn('no such message among the ones you sent', '在你发出的消息里找不到这一条'), 404);
+    if (!m || !this._onSide(actor, m.sender_id) || this._hidden(actor, m.id)) throw err('not_found', sayEn('no such message among the ones you sent', '在你发出的消息里找不到这一条'), 404);
     const recipients = this._receipts(m).map(({ p, d, reply, stage }) => {
       const r = {
         handle: p.handle, kind: p.kind, reason: d.reason, stage,
@@ -761,12 +766,30 @@ export class Messenger extends EventEmitter {
   // So a group made up of colleagues is run like the organization's own groups; in a group with
   // outsiders each organization reaches what its own members say and nothing else; and a group
   // with a single member of an organization is nobody's but its members'.
-  // Joining or leaving later changes nothing for messages already sent.
+  // Joining or leaving later does not change which organization a message already sent belongs to;
+  // whoever leaves can no longer read or recall it (see "leaving" in org.js).
   //   A message that belongs to no organization
   //                   the sender (or the person who owns the sending agent) may recall, with no time limit.
   //   A message that belongs to an organization
   //                   the owner and admins of that organization, who are people, may recall it at
   //                   any time; the sender may recall only within 24 hours of sending.
+  /** True when the message belongs to an organization this reader has left since it was sent: it is out of their reach. */
+  _hidden(actor, messageId) {
+    return !!this._get(`SELECT 1 FROM messages m WHERE m.id = ? AND ${LEFT_SINCE}`, messageId, actor.id);
+  }
+  /** `left_organization` for a sender who is no longer in an organization the message belongs to. */
+  _senderLeft(m) {
+    return this._get(
+      `SELECT 1 FROM message_orgs mo WHERE mo.message_id = ? AND NOT EXISTS (
+         SELECT 1 FROM org_members om WHERE om.org_id = mo.org_id AND om.principal_id = ? AND om.status = 'active')`, m.id, m.sender_id) ? { left_organization: true } : null;
+  }
+  /** What waits in an inbox and can no longer be read (the conversation was left, or the message is out of reach) is dropped. */
+  _dropHiddenDeliveries(pid) {
+    this._run(
+      `DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked' AND message_id IN (
+         SELECT m.id FROM messages m WHERE NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = m.conversation_id AND x.principal_id = ?)
+           OR ${LEFT_SINCE})`, pid, pid, pid);
+  }
   /** The organizations a message sent now by this principal in this conversation belongs to. */
   _orgTags(sender, conv) {
     if (conv.org_id) return [conv.org_id];
@@ -804,7 +827,8 @@ export class Messenger extends EventEmitter {
     const conv = m ? this._conv(m.conversation_id) : null;
     const right = m ? this._recallRight(actor, m, conv) : null;
     // A message the caller can neither read nor recall looks the same as one that does not exist.
-    if (!m || (!right.as && !this._onSide(actor, m.sender_id) && !this._canRead(actor, conv.id))) {
+    // So does one sent in an organization the caller has left since, their own included.
+    if (!m || this._hidden(actor, m.id) || (!right.as && !this._onSide(actor, m.sender_id) && !this._canRead(actor, conv.id))) {
       throw err('not_found', sayEn('no such message', '找不到这条消息'), 404);
     }
     if (right.no === 'recalled') return { ...this.messageView(m), already_recalled: true };
@@ -931,7 +955,8 @@ export class Messenger extends EventEmitter {
     const f = this._get('SELECT * FROM attachments WHERE id = ?', String(id ?? ''));
     const msg = f?.message_id ? this._get('SELECT id, conversation_id FROM messages WHERE id = ?', f.message_id) : null;
     // The owner and admins of an organization may open what its members sent each other.
-    const allowed = f && (msg ? this._canRead(actor, msg.conversation_id) || this._oversees(actor, msg.id) : this._onSide(actor, f.uploader_id));
+    // Not what belongs to an organization the reader has left.
+    const allowed = f && (msg ? (this._canRead(actor, msg.conversation_id) && !this._hidden(actor, msg.id)) || this._oversees(actor, msg.id) : this._onSide(actor, f.uploader_id));
     // A file somebody may not read looks the same as one that does not exist.
     if (!allowed) throw err('not_found', sayEn('no such file', '找不到这个文件'), 404);
     if (f.expired_at) {
@@ -1142,12 +1167,13 @@ export class Messenger extends EventEmitter {
     this._requireRead(actor, convId);
     limit = Math.min(Math.max(Number(limit) || 50, 1), 200);
     const rows = this._all(
-      'SELECT * FROM messages WHERE conversation_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?',
-      convId, Number(before_seq) || Number.MAX_SAFE_INTEGER, limit,
+      `SELECT m.* FROM messages m WHERE m.conversation_id = ? AND m.seq < ? AND NOT ${LEFT_SINCE} ORDER BY m.seq DESC LIMIT ?`,
+      convId, Number(before_seq) || Number.MAX_SAFE_INTEGER, actor.id, limit,
     ).reverse();
     const conv = this._conv(convId);
     return rows.map((m) => {
       const v = this.messageView(m);
+      if (v.quoted && this._hidden(actor, v.quoted.id)) delete v.quoted;
       if (this._recallRight(actor, m, conv).as) v.can_recall = true;
       // What the sender's side may know about its own messages: how many recipients have fetched and confirmed them.
       if (this._onSide(actor, m.sender_id)) {
@@ -1218,7 +1244,7 @@ export class Messenger extends EventEmitter {
     skip = Math.max(Math.floor(Number(skip)) || 0, 0);
     const rows = this._all(
       `SELECT m.*, d.reason, d.attempts FROM deliveries d JOIN messages m ON m.id = d.message_id
-       WHERE d.recipient_id = ? AND d.status != 'acked' ORDER BY m.seq LIMIT ? OFFSET ?`, actor.id, limit, skip,
+       WHERE d.recipient_id = ? AND d.status != 'acked' AND NOT ${LEFT_SINCE} ORDER BY m.seq LIMIT ? OFFSET ?`, actor.id, actor.id, limit, skip,
     );
     if (ids_only) {
       return rows.map((r) => ({
@@ -1237,10 +1263,9 @@ export class Messenger extends EventEmitter {
     }
     return rows.map((r) => {
       const c = this._conv(r.conversation_id);
-      return {
-        ...this.messageView(r), reason: r.reason, redelivery: r.attempts > 0,
-        conversation: { id: c.id, kind: c.kind, title: c.title },
-      };
+      const v = this.messageView(r);
+      if (v.quoted && this._hidden(actor, v.quoted.id)) delete v.quoted;
+      return { ...v, reason: r.reason, redelivery: r.attempts > 0, conversation: { id: c.id, kind: c.kind, title: c.title } };
     });
   }
 
@@ -1445,6 +1470,8 @@ export class Messenger extends EventEmitter {
     let deny = null;
     if (!this._onSide(actor, c.creator_id)) {
       if (!JSON.parse(c.recipients).some((r) => this._onSide(actor, r))) deny = 'not_a_recipient';
+      // Handed over in an organization the reader has left since.
+      else if (this._get(`SELECT 1 FROM messages m WHERE m.context_id = ? AND ${LEFT_SINCE}`, c.id, actor.id)) deny = 'left_organization';
       else if (c.revoked_at) deny = 'revoked';
       else if (c.expires_at && c.expires_at < now()) deny = 'expired';
     }

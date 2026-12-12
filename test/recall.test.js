@@ -291,7 +291,8 @@ test('what counts is who was a member when the message was sent', () => {
   for (const x of [fromCat, group]) age(m, x.id, 25);
   m.orgs.remove(boss, org.id, '@cat');
   m.orgs.remove(boss, org.id, '@dan');
-  for (const [who, x] of [[cat, fromCat], [cat, group], [dan, during]]) assert.throws(() => m.recallMessage(who, x.id), code('recall_too_late'));
+  // The people who left cannot reach it at all any more (see org-leave.test.js).
+  for (const [who, x] of [[cat, fromCat], [cat, group], [dan, during]]) assert.throws(() => m.recallMessage(who, x.id), code('not_found'));
   assert.equal(m.recallMessage(adm, fromCat.id).recalled.by.handle, 'adm');
   assert.equal(m.recallMessage(boss, group.id).recalled.by.handle, 'boss');
   assert.equal(m.recallMessage(adm, during.id).recalled.by.handle, 'adm');

@@ -79,6 +79,9 @@ CREATE INDEX IF NOT EXISTS att_up ON attachments(uploader_id, created_at);
 CREATE TABLE IF NOT EXISTS message_orgs(
   message_id TEXT NOT NULL, org_id TEXT NOT NULL, conversation_id TEXT NOT NULL, PRIMARY KEY(message_id, org_id));
 CREATE INDEX IF NOT EXISTS message_orgs_org ON message_orgs(org_id, conversation_id);
+CREATE TABLE IF NOT EXISTS org_departures(
+  org_id TEXT NOT NULL, principal_id TEXT NOT NULL, left_at TEXT NOT NULL, PRIMARY KEY(org_id, principal_id));
+CREATE INDEX IF NOT EXISTS org_departures_who ON org_departures(principal_id);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
@@ -88,6 +91,7 @@ CREATE TABLE IF NOT EXISTS audit(
 export function openDb(path = ':memory:') {
   const db = new DatabaseSync(path);
   const tagged = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_orgs'`).get();
+  const departures = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'org_departures'`).get();
   db.exec(SCHEMA);
   // Columns added after the first release; ALTER keeps existing databases working.
   const cols = new Set(db.prepare('PRAGMA table_info(principals)').all().map((c) => c.name));
@@ -143,6 +147,15 @@ export function openDb(path = ':memory:') {
       WHERE EXISTS (SELECT 1 FROM members x JOIN org_members y ON y.principal_id = x.principal_id
         AND y.org_id = s.org_id AND y.status = 'active' AND y.joined_at <= m.created_at
         WHERE x.conversation_id = c.id AND x.principal_id <> m.sender_id)`);
+  }
+  // Who left which organization, and when: from then on they cannot read what belongs to it. People who
+  // left before this was recorded are taken from the audit record, which names them.
+  if (!departures) {
+    db.exec(`INSERT OR REPLACE INTO org_departures(org_id, principal_id, left_at)
+      SELECT a.target, p.id, MAX(a.ts) FROM audit a JOIN principals p ON p.handle = json_extract(a.detail, '$.member')
+      WHERE a.action IN ('org.left', 'org.member_removed') AND a.target IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = a.target AND om.principal_id = p.id)
+      GROUP BY a.target, p.id`);
   }
   db.exec('CREATE INDEX IF NOT EXISTS att_sched ON attachments(scheduled_id) WHERE scheduled_id IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
