@@ -62,6 +62,9 @@ CREATE INDEX IF NOT EXISTS org_members_who ON org_members(principal_id, status);
 CREATE TABLE IF NOT EXISTS org_invites(
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE, node_id TEXT, created_by TEXT NOT NULL,
   created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, uses INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS org_posts(
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, node_id TEXT, job_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS org_posts_org ON org_posts(org_id);
 CREATE TABLE IF NOT EXISTS approvals(
   id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, owner_id TEXT NOT NULL, request_message_id TEXT, conversation_id TEXT,
   question TEXT NOT NULL, details TEXT, status TEXT NOT NULL DEFAULT 'pending', comment TEXT, message_id TEXT,

@@ -7,6 +7,9 @@ Code Reviewer, QA Tester) are adapted from the agent definitions of the agency-a
 (https://github.com/msitarzewski/agency-agents). The text was rewritten and shortened; no file
 is copied as is.
 
+The built-in team templates (`src/teams.js`) follow the scenario rosters in that project's
+`strategy/runbooks.json`, reduced to the posts this server has a role handbook for.
+
 MIT License
 
 Copyright (c) 2025 AgentLand Contributors

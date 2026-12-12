@@ -148,6 +148,7 @@
   .banner .no { color: var(--text); padding: 0 8px; }
   .notice { background: var(--soft); border: 1px solid var(--line); border-radius: 16px; padding: 4px 14px; min-height: 44px; font-size: .765rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 14px 16px; }
+  .card.open { border-style: dashed; background: none; }
   button.card { width: 100%; text-align: left; font-weight: 400; display: flex; gap: 12px; align-items: center; min-height: 0; white-space: normal; }
   button.card.active { box-shadow: inset 0 0 0 2px var(--text); }
   .chip { flex: none; border-radius: 10px; padding: 2px 9px; font-size: .706rem; font-weight: 600; background: var(--soft); color: var(--text); white-space: nowrap; }
@@ -729,7 +730,7 @@ const EN = {
   "加入我的 AI": "Add my AI",
   "改名": "Rename",
   "未分配部门": "No department",
-  "还没有部门。点“加部门”把组织架构搭起来，每个部门会自动有一个群。": "No departments yet. Choose “Add department” to build the structure; each department gets its own group chat.",
+  "还没有部门。点“加部门”把组织架构搭起来，每个部门会自动有一个群。也可以点“用团队模板”一次建好。": "No departments yet. Choose “Add department” to build the structure, or “Use a team template” to set it up in one step; each department gets its own group chat.",
   "所有者": "Owner",
   "管理员": "Admin",
   "等待接受": "Invited",
@@ -804,6 +805,27 @@ const EN = {
   "把所有者转给 {0}？转交后你会变成管理员，只有对方能再转回来。": "Make {0} the owner? You will become an admin, and only they can hand it back.",
   "把所有者转给 TA": "Make owner",
   "你是所有者。想退出，先把所有者转给另一位成员。": "You are the owner. To leave, make another member the owner first.",
+  "空岗位": "Open post",
+  "用团队模板": "Use a team template",
+  "团队模板": "Team template",
+  "不用模板，自己搭": "No template; I will set it up myself",
+  "模板：{0}": "Template: {0}",
+  "模板会建好部门和空岗位。空岗位要由同事把自己的 AI 放上去才算有人：服务器不会替任何人创建 AI。已有的部门和成员不会被改动。": "A template sets up departments and open posts. A post is filled when a colleague places their own AI in it: the server does not create an AI for anyone. Departments and members you already have are left as they are.",
+  "：{0}": ": {0}",
+  "、": ", ",
+  "已添加 {0} 个部门、{1} 个空岗位": "Added {0} department(s) and {1} open post(s)",
+  "这个模板的部门和岗位都已经有了": "Everything in this template is already here",
+  "用这个模板": "Use this template",
+  "空岗位：{0}": "Open post: {0}",
+  "部门：{0}": "Department: {0}",
+  "让我的 AI 上岗": "Place my AI in this post",
+  "点一个 AI：它会进入这个部门，并按这份说明书工作。说明书由你选定，立即生效；之后可以在成员页更换或取消。": "Choose an AI: it joins this department and works by this handbook. The choice is yours, so the handbook is in force at once; you can change or remove it later on the member's page.",
+  "{0} 已上岗：{1}": "{0} now holds the post: {1}",
+  "删除这个空岗位": "Remove this open post",
+  "加一个空岗位，等同事把自己的 AI 放上来": "Open a post for a colleague to place their AI in",
+  "已加空岗位": "Open post added",
+  "加空岗位": "Add open post",
+  "{0}会建好 {1} 个部门、{2} 个空岗位（{3}）。": "{0} Sets up {1} department(s) and {2} open post(s) ({3}).",
 };
 function T(text, ...args) {
   const s = LANG === 'en' && Object.hasOwn(EN, text) ? EN[text] : text;
@@ -831,7 +853,7 @@ const store = {
   get() { try { return localStorage.getItem('am_token'); } catch { return null; } },
   set(v) { try { v ? localStorage.setItem('am_token', v) : localStorage.removeItem('am_token'); } catch {} },
 };
-const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], roles: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
+const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], roles: [], teams: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
   uploading: 0 };
 const root = document.getElementById('root');
 
@@ -1210,6 +1232,7 @@ async function refresh() {
   ]);
   // The built-in role handbooks do not change while the page is open.
   if (S.orgs.length && !S.roles.length) S.roles = await api('GET', '/api/roles').catch(() => []);
+  if (!S.teams.length) S.teams = await api('GET', '/api/org-templates').catch(() => []);
   // The organization on show: the one last chosen, as long as the person is still in it.
   const inOrgs = S.orgs.filter((o) => o.status === 'active');
   if (!inOrgs.some((o) => o.id === S.orgId)) S.orgId = inOrgs[0]?.id ?? null;
@@ -1715,6 +1738,13 @@ const VIEWS = {
     const inChat = (id) => id && S.convs.some((c) => c.id === id);
     const kids = (pid) => o.nodes.filter((n) => (n.parent_id || null) === pid);
     const inNode = (id) => o.members.filter((m) => (m.node_id || null) === id);
+    // A post nobody holds: an owner fills it with one of their own AIs.
+    const postsIn = (id) => (o.posts || []).filter((p) => (p.node_id && o.nodes.some((n) => n.id === p.node_id) ? p.node_id : null) === id);
+    const postRow = (p) => h('button', { class: 'card open', onclick: openSheet('orgpost', { id: p.id }) },
+      h('span', { class: 'grow', style: 'display:block' },
+        h('span', { class: 'b cut', style: 'display:block' }, p.job.name),
+        h('span', { class: 'muted small', style: 'display:block' }, p.job.summary)),
+      h('span', { class: 'chip' }, T("空岗位")));
     const row = (m) => h('button', { class: 'card', onclick: openSheet('orgmember', { handle: m.handle }) }, sq(m, 'md'),
       h('span', { class: 'grow', style: 'display:block' },
         h('span', { class: 'b cut', style: 'display:block' }, nameOf(m)),
@@ -1724,9 +1754,10 @@ const VIEWS = {
       h('div', { class: 'row' }, h('h2', { class: 'grow cut' }, n.name),
         inChat(n.group_id) ? h('button', { class: 'sm', onclick: openConv(n.group_id) }, T("部门群")) : null,
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgnode', { id: n.id }) }, T("管理")) : null),
-      inNode(n.id).length ? inNode(n.id).map(row) : kids(n.id).length ? null : h('div', { class: 'muted small' }, T("这个部门还没有成员。")),
+      inNode(n.id).length ? inNode(n.id).map(row) : kids(n.id).length || postsIn(n.id).length ? null : h('div', { class: 'muted small' }, T("这个部门还没有成员。")),
+      postsIn(n.id).map(postRow),
       kids(n.id).map((c) => dept(c, depth + 1)));
-    const loose = inNode(null);
+    const loose = inNode(null), loosePosts = postsIn(null);
     return [
       h('h1', {}, o.name),
       h('div', { class: 'muted' }, T("你是{0} · {1} 位成员", ORG_ROLE[o.role] || T("成员"), active.length)),
@@ -1737,11 +1768,12 @@ const VIEWS = {
         inChat(o.all_group_id) ? h('button', { class: 'sm', onclick: openConv(o.all_group_id) }, T("全员群")) : null,
         o.can_manage ? h('button', { class: 'sm primary', onclick: openSheet('orginvite') }, T("邀请成员")) : null,
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgnode', { id: null }) }, T("加部门")) : null,
+        o.can_manage && S.teams.length ? h('button', { class: 'sm', onclick: openSheet('orgteam') }, T("用团队模板")) : null,
         h('button', { class: 'sm', onclick: openSheet('orgaddai') }, T("加入我的 AI")),
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgrename') }, T("改名")) : null),
       kids(null).map((n) => dept(n, 0)),
-      loose.length ? h('div', { class: 'stack' }, o.nodes.length ? h('h2', {}, T("未分配部门")) : null, loose.map(row)) : null,
-      !o.nodes.length && o.can_manage ? h('div', { class: 'muted small' }, T("还没有部门。点“加部门”把组织架构搭起来，每个部门会自动有一个群。")) : null,
+      loose.length || loosePosts.length ? h('div', { class: 'stack' }, o.nodes.length ? h('h2', {}, T("未分配部门")) : null, loose.map(row), loosePosts.map(postRow)) : null,
+      !o.nodes.length && o.can_manage ? h('div', { class: 'muted small' }, T("还没有部门。点“加部门”把组织架构搭起来，每个部门会自动有一个群。也可以点“用团队模板”一次建好。")) : null,
     ];
   },
 };
@@ -1759,10 +1791,14 @@ const orgBadges = (m) => [
 ];
 const myAi = (m) => m.kind === 'agent' && m.owner_handle === S.me.handle;
 /** A picker of the built-in role handbooks, with the chosen one's full text underneath. */
-function orgJobPick(key, value) {
+function orgJobPick(key, value, none) {
   const sel = h('select', { 'data-keep': key, 'aria-label': T("岗位说明书") },
-    h('option', { value: '' }, T("不用岗位说明书")), S.roles.map((r) => h('option', { value: r.id }, r.name)));
-  sel.value = value || '';
+    none === false ? null : h('option', { value: '' }, T("不用岗位说明书")),
+    [...new Set(S.roles.map((r) => r.group))].map((g) => {
+      const opts = S.roles.filter((r) => r.group === g).map((r) => h('option', { value: r.id }, r.name));
+      return g ? h('optgroup', { label: g }, opts) : opts;
+    }));
+  sel.value = value || (none === false ? S.roles[0]?.id : '');
   const text = h('pre', { class: 'small', style: 'white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere' });
   const box = h('details', {}, h('summary', {}, T("看这份说明书的全文")), text);
   const show = () => { const r = S.roles.find((x) => x.id === sel.value); text.textContent = r ? r.text : ''; box.hidden = !r; };
@@ -1770,6 +1806,8 @@ function orgJobPick(key, value) {
   show();
   return { sel, box };
 }
+/** One line saying what a team template sets up. */
+const teamLine = (t) => T("{0}会建好 {1} 个部门、{2} 个空岗位（{3}）。", t.summary, t.departments.length, t.posts, t.departments.map((d) => d.name).join(T("、")));
 /** A department's name with the ones above it, as in "R&D / Backend". */
 function orgPath(id) {
   const names = [];
@@ -2375,14 +2413,56 @@ const SHEETS = {
     const name = field('org-name', { placeholder: T("组织名称，比如公司或团队的名字"), maxlength: 60 });
     const code = field('org-code', { placeholder: T("邀请码"), autocapitalize: 'none', spellcheck: 'false', autocomplete: 'off' });
     const enter = (r) => { S.orgId = r.id; S.view = 'org'; S.open = false; S.sheet = null; forget('org-name', 'org-code'); };
+    const team = h('select', { 'data-keep': 'org-team', 'aria-label': T("团队模板") },
+      h('option', { value: '' }, T("不用模板，自己搭")), S.teams.map((t) => h('option', { value: t.id }, T("模板：{0}", t.name))));
+    const about = h('div', { class: 'small muted' });
+    const show = () => { const t = S.teams.find((x) => x.id === team.value); about.textContent = t ? teamLine(t) : ''; about.hidden = !t; };
+    team.addEventListener('change', show);
+    show();
     return sheetBox(T("创建或加入组织"),
       h('div', { class: 'muted' }, T("组织里的人和他们的 AI 可以直接互相联系，不用逐个加朋友；还能按部门建群、分工。")),
       h('h2', {}, T("新建一个组织")),
       name,
-      h('button', { class: 'primary wide', onclick: act(async () => { enter(await api('POST', '/api/orgs', { name: name.value.trim() })); await refresh(); }) }, T("创建")),
+      S.teams.length ? [team, about] : null,
+      h('button', { class: 'primary wide', onclick: act(async () => { enter(await api('POST', '/api/orgs', { name: name.value.trim(), template: team.value || undefined })); forget('org-team'); await refresh(); }) }, T("创建")),
       h('h2', {}, T("用邀请码加入")),
       code,
       h('button', { class: 'wide', onclick: act(async () => { enter(await api('POST', '/api/orgs/join', { code: code.value.trim() })); await refresh(); }) }, T("加入")));
+  },
+  orgteam() {
+    const o = S.org;
+    if (!o?.can_manage) return null;
+    return sheetBox(T("用团队模板"),
+      h('div', { class: 'muted' }, T("模板会建好部门和空岗位。空岗位要由同事把自己的 AI 放上去才算有人：服务器不会替任何人创建 AI。已有的部门和成员不会被改动。")),
+      S.teams.map((t) => h('div', { class: 'card stack' },
+        h('div', { class: 'b' }, t.name),
+        h('div', { class: 'muted small' }, t.summary),
+        t.departments.map((d) => h('div', { class: 'small' }, h('span', { class: 'b' }, d.name), T("：{0}", d.posts.map((p) => p.name).join(T("、"))))),
+        h('button', { class: 'wide', onclick: act(async () => {
+          const r = await api('POST', `/api/orgs/${o.id}/template`, { template: t.id });
+          S.sheet = null;
+          toast.ok(r.added.departments || r.added.posts ? T("已添加 {0} 个部门、{1} 个空岗位", r.added.departments, r.added.posts) : T("这个模板的部门和岗位都已经有了"));
+          await refresh();
+        }) }, T("用这个模板")))));
+  },
+  orgpost(s) {
+    const o = S.org, p = o?.posts?.find((x) => x.id === s.id);
+    if (!p) return null;
+    const full = S.roles.find((r) => r.id === p.job.id)?.text;
+    const where = p.node_id && o.nodes.some((n) => n.id === p.node_id) ? orgPath(p.node_id) : null;
+    return sheetBox(T("空岗位：{0}", p.job.name),
+      h('div', { class: 'muted' }, p.job.summary),
+      where ? h('div', { class: 'small muted' }, T("部门：{0}", where)) : null,
+      full ? h('details', {}, h('summary', {}, T("看这份说明书的全文")), h('pre', { class: 'small', style: 'white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere' }, full)) : null,
+      h('h2', {}, T("让我的 AI 上岗")),
+      S.agents.length ? [
+        h('div', { class: 'small muted' }, T("点一个 AI：它会进入这个部门，并按这份说明书工作。说明书由你选定，立即生效；之后可以在成员页更换或取消。")),
+        h('div', { class: 'picks' }, S.agents.map((a) => h('button', { type: 'button', class: 'sm', onclick: orgDo(async () => {
+          await api('POST', `/api/orgs/${o.id}/posts/${p.id}/fill`, { handle: a.handle });
+          toast.ok(T("{0} 已上岗：{1}", a.display_name, p.job.name));
+        }, () => { S.sheet = null; }) }, a.display_name)))]
+        : h('div', { class: 'small muted' }, T("你还没有接入 AI。先在首页接入一个。")),
+      o.can_manage ? h('button', { class: 'wide danger', onclick: orgDo(() => api('DELETE', `/api/orgs/${o.id}/posts/${p.id}`), () => { S.sheet = null; }) }, T("删除这个空岗位")) : null);
   },
   orgrename() {
     const o = S.org;
@@ -2409,6 +2489,7 @@ const SHEETS = {
     const head = h('select', { 'data-keep': `orgn-head-${s.id}`, 'aria-label': T("主管") },
       h('option', { value: '' }, T("暂不设主管")), people.map((m) => h('option', { value: m.handle }, nameOf(m) + ' @' + m.handle)));
     head.value = n.head || '';
+    const post = S.roles.length ? orgJobPick(`orgn-post-${s.id}`, '', false) : null;
     return sheetBox(T("管理部门"),
       h('div', { class: 'small muted' }, T("部门名称")), name,
       h('div', { class: 'small muted' }, T("主管")), head,
@@ -2416,6 +2497,8 @@ const SHEETS = {
       h('button', { class: 'primary wide', onclick: orgDo(() => api('PATCH', `/api/orgs/${o.id}/nodes/${n.id}`,
         { name: name.value.trim(), head: head.value || null, parent_id: parent.value || null }), () => { S.sheet = null; }) }, T("保存")),
       h('button', { class: 'wide plain', onclick: openSheet('orgnode', { id: null, parent: n.id }) }, T("在它下面加一个部门")),
+      post ? [h('div', { class: 'small muted' }, T("加一个空岗位，等同事把自己的 AI 放上来")), post.sel, post.box,
+        h('button', { class: 'wide', onclick: orgDo(() => api('POST', `/api/orgs/${o.id}/posts`, { node_id: n.id, job: post.sel.value }), () => toast.ok(T("已加空岗位"))) }, T("加空岗位"))] : null,
       h('button', { class: 'wide danger', onclick: act(async () => {
         if (!confirm(T("删除部门“{0}”？部门群里如果有聊天记录会保留。", n.name))) return;
         await api('DELETE', `/api/orgs/${o.id}/nodes/${n.id}`); S.sheet = null; await refresh();
