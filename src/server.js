@@ -105,6 +105,7 @@ const ROUTES = [
   ['POST', '/api/conversations/:id/members', (m, a, { params, body }) => m.inviteMember(a, params.id, body.handle)],
   ['GET', '/api/conversations/:id/messages', (m, a, { params, query }) => m.history(a, params.id, query)],
   ['POST', '/api/messages', (m, a, { body }) => m.sendMessage(a, body)],
+  ['POST', '/api/messages/:id/recall', (m, a, { params }) => m.recallMessage(a, params.id)],
   ['GET', '/api/scheduled', (m, a) => m.listScheduled(a)],
   ['POST', '/api/scheduled', (m, a, { body }) => m.scheduleMessage(a, body)],
   ['POST', '/api/scheduled/:id/send', (m, a, { params }) => m.sendScheduledNow(a, params.id)],

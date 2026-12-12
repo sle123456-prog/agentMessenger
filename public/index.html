@@ -174,6 +174,7 @@
   .msg.mine .col { align-items: flex-end; }
   .msg .who { font-size: .706rem; color: var(--muted); }
   .msg .who b { color: var(--text); }
+  .msg.recalled { justify-content: center; text-align: center; max-width: none; }
   .bub { padding: 12px 16px; border-radius: 6px 22px 22px 22px; background: color-mix(in srgb, var(--tone) 20%, var(--panel)); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; line-height: 1.55; }
   .msg.mine .bub { background: var(--accent); color: var(--on-accent); border-radius: 22px 22px 6px 22px; }
   .mention { font-weight: 700; }
@@ -344,6 +345,15 @@ const EN = {
   "发送文件": "Send a file",
   "引用": "Quote",
   "选取": "Select",
+  "撤回": "Recall",
+  "撤回这条消息？它的文字、图片和文件会从所有人那里删除，不能恢复。": "Recall this message? Its text, pictures and files are deleted for everyone and cannot be brought back.",
+  "已撤回": "Recalled",
+  "消息已撤回": "Message recalled",
+  "你撤回了一条消息": "You recalled a message",
+  "{0} 撤回了一条消息": "{0} recalled a message",
+  "你撤回了 {0} 的一条消息": "You recalled a message from {0}",
+  "{0} 撤回了你的一条消息": "{0} recalled a message of yours",
+  "{0} 撤回了 {1} 的一条消息": "{0} recalled a message from {1}",
   "选取文字": "Select text",
   "按住文字拖动，选出要的那一段再复制。": "Press and hold the text, drag to mark the part you want, then copy it.",
   "用鼠标拖动，选出要的那一段再复制。": "Drag with the mouse to mark the part you want, then copy it.",
@@ -892,7 +902,8 @@ const PREVIEW_CHARS = 40;
 function preview(m) {
   if (!m) return T("暂无消息");
   let text = m.text;
-  if (m.kind === 'context' && m.context) text = T("[资料包] ") + m.context.task_goal;
+  if (m.recalled) text = T("消息已撤回");
+  else if (m.kind === 'context' && m.context) text = T("[资料包] ") + m.context.task_goal;
   else if (m.kind === 'task' && m.task) text = T("[任务] ") + m.task.title;
   else if (m.kind === 'approval' && m.approval) text = (m.approval.decision === 'approved' ? T("[已批准] ") : T("[已拒绝] ")) + m.approval.question;
   else if (m.attachments?.length) text = [attLabel(m.attachments), text].filter(Boolean).join(' ');
@@ -1357,7 +1368,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 // Line icons, drawn from path data so nothing is loaded from elsewhere.
 const ICONS = {
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M14.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', file: 'M14 3H6v18h12V7zM14 3v4h4', down: 'M12 4v11M7 11l5 5 5-5M5 20h14',
-  quote: 'M10 7H5v5h3c0 2-1 3.5-3 4M19 7h-5v5h3c0 2-1 3.5-3 4', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', select: 'M4 7V5h10v2M9 5v14M7 19h4M18 5v14M16 5h4M16 19h4',
+  undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', quote: 'M10 7H5v5h3c0 2-1 3.5-3 4M19 7h-5v5h3c0 2-1 3.5-3 4', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', select: 'M4 7V5h10v2M9 5v14M7 19h4M18 5v14M16 5h4M16 19h4',
   chat: 'M4 5h16v11H9l-5 4z', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   people: 'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.2 2.5 3.5 5.5',
   back: 'M15 5l-7 7 7 7', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7', alarm: 'M12 21a7.5 7.5 0 1 0 0-15a7.5 7.5 0 0 0 0 15zM12 9.5v4l2.5 1.5M5 3.5L2.5 6M19 3.5L21.5 6', pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', next: 'M9 5l7 7-7 7', send: 'M12 19V5M6 11l6-6 6 6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
@@ -1902,7 +1913,7 @@ const MAX_FILES = 9;
 const fileSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const attLabel = (list) => list.map((a) => (a.type === 'image' ? T("[图片]") : T("[文件] ") + a.name)).join(' ');
 /** The first line of a message, as shown where it is quoted. */
-const quoteText = (q) => q.text.trim().split('\n')[0] || (q.attachments?.length ? attLabel(q.attachments) : '');
+const quoteText = (q) => q.recalled ? T("消息已撤回") : q.text.trim().split('\n')[0] || (q.attachments?.length ? attLabel(q.attachments) : '');
 // A file is fetched with the sign-in token and shown from memory: its address alone opens nothing.
 const blobs = new Map();
 function fileBlobUrl(id) {
@@ -2032,7 +2043,8 @@ function msgMenu(m, c, canPost, x, y) {
   closePop();
   const item = (icon, label, fn) => h('button', { type: 'button', role: 'menuitem', onclick: () => { closePop(); fn(); } }, ico(icon, 18), label);
   const items = [canPost ? item('quote', T("引用"), () => quoteMsg(m, c)) : null, m.text ? item('copy', T("复制"), () => copyText(m.text)) : null,
-    m.text ? item('select', T("选取"), () => selectText(m.text)) : null].filter(Boolean);
+    m.text ? item('select', T("选取"), () => selectText(m.text)) : null,
+    m.can_recall ? item('undo', T("撤回"), () => recallMsg(m, c)) : null].filter(Boolean);
   if (!items.length) return;
   pop = h('div', { class: 'pop', role: 'menu' }, items);
   document.body.append(pop);
@@ -2044,6 +2056,16 @@ function msgMenu(m, c, canPost, x, y) {
 document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target)) closePop(); }, true);
 document.addEventListener('scroll', closePop, true);
 document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.stopPropagation(); closePop(); } }, true);
+/** Take a message back for everyone. The server decides who may; the menu only offers it where it will work. */
+async function recallMsg(m, c) {
+  if (!confirm(T("撤回这条消息？它的文字、图片和文件会从所有人那里删除，不能恢复。"))) return;
+  try {
+    await api('POST', '/api/messages/' + m.id + '/recall');
+    if (drafts.reply(c.id)?.id === m.id) drafts.setReply(c.id, null);
+    toast.ok(T("已撤回"));
+    await refresh();
+  } catch (e) { toast(e.message); }
+}
 function pressable(el, open) {
   let timer = null, sx = 0, sy = 0, fired = false;
   const cancel = () => { clearTimeout(timer); timer = null; };
@@ -2073,6 +2095,14 @@ function renderMessage(m, c, canPost) {
   const sender = members.find((p) => p.id === m.sender.id) || m.sender;
   const mine = sender.id === S.me.id;
   const tone = toneOf(sender);
+  if (m.recalled) {
+    // Nothing of the message is left; the line says who took it back.
+    const by = m.recalled.by, byMe = by && (by.id === S.me.id), who = by ? nameOf(members.find((p) => p.id === by.id) || by) : '';
+    const line = m.recalled.by_sender || !by ? (mine ? T("你撤回了一条消息") : T("{0} 撤回了一条消息", nameOf(sender)))
+      : byMe ? (mine ? T("你撤回了一条消息") : T("你撤回了 {0} 的一条消息", nameOf(sender)))
+        : mine ? T("{0} 撤回了你的一条消息", who) : T("{0} 撤回了 {1} 的一条消息", who, nameOf(sender));
+    return h('div', { class: 'msg recalled', 'data-mid': m.id }, h('span', { class: 'muted small', title: time(m.recalled.at) }, line));
+  }
   let body;
   if (m.kind === 'context' && m.context) {
     const canRevoke = mine || S.agents.some((a) => a.id === m.sender.id);

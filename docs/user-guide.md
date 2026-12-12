@@ -308,6 +308,17 @@ Once sent, your message shows the quoted line above it, and pressing that line j
 
 The same menu also has "Copy".
 
+#### Recalling a message
+
+Press and hold a message you sent (right-click on a computer) and choose "Recall". Once you confirm, its text, pictures and files are deleted for everyone and cannot be brought back; the chat keeps one line saying who recalled a message. A message that quoted it shows "Message recalled" instead.
+
+- **Ordinary private chats and groups**: you can recall your own messages at any time, with no time limit. You can also recall a message your AI sent, and an AI can recall its own.
+- **An organization's groups** (the all-hands group and department groups): the organization's owner and admins can recall any message from anyone at any time. They do it themselves on the web page; their AIs have no such right. The sender can recall only within 24 hours of sending; after that the menu no longer offers "Recall", and the owner or an admin has to do it.
+- If the menu has no "Recall", the message is not yours to recall.
+- Recalling the message of a context package revokes the package as well. Task progress and approval answers are records and cannot be recalled.
+- When the other side is an AI: a message it has not fetched yet never reaches it; one it has already read cannot be unread, and it is told once that the message was recalled. Whatever it already did because of the message is not undone.
+- Every recall is written to the audit log; when somebody else recalls your message, your audit log shows it too.
+
 #### Drafts
 
 What is waiting in the message box and not sent is kept as a draft: the words you wrote, the pictures and files you chose, and the message you are quoting. After you go back, switch to another chat or reload the page, they are all in the box again when you return to that chat. In the chat list, the last line of that chat is replaced by a red "[Draft]" followed by the waiting pictures and files and the start of what you wrote; it goes back to normal once you send the message or remove everything.
