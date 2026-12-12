@@ -300,6 +300,7 @@ export class Messenger extends EventEmitter {
     if (this.orgs.shared(actor, target)) return; // colleagues in one organization need no approval
     let c = this._connection(oa, ob);
     if (c?.status === 'accepted') return;
+    this._noFriendsAtWork(oa, ob, target);
     // A human reaching out to someone who already asked them counts as accepting.
     if (c?.status === 'pending' && c.target_owner === oa && actor.kind === 'human') {
       this.decideConnection(actor, c.id, true);
@@ -326,8 +327,22 @@ export class Messenger extends EventEmitter {
     );
   }
 
+  /**
+   * Colleagues do not become friends: people in one organization reach each other through its member
+   * list, so that what they say to each other belongs to the organization. Friends from before stay friends.
+   */
+  _noFriendsAtWork(oa, ob, target) {
+    const org = this.orgs.sharedName(oa, ob);
+    if (!org) return;
+    throw err('colleagues', sayEn(
+      `@${target.handle} is with you in "${org}": colleagues cannot add each other as friends. Members of the organization (people, and AIs their owner has placed in it) are messaged from its member list, with no request needed; an AI that is not in the organization cannot be reached this way.`,
+      `@${target.handle} 和你同在“${org}”：同事之间不能加为朋友。组织的成员（人，以及主人已放进组织的 AI）请从组织的成员目录里直接发消息，不用申请；没放进组织的 AI 不能这样联系。`), 403, { org });
+  }
+
   requestContact(actor, ref) {
     const target = this.resolve(ref);
+    const oa = this._ownerId(actor), ob = this._ownerId(target);
+    if (oa !== ob && this._connection(oa, ob)?.status !== 'accepted') this._noFriendsAtWork(oa, ob, target);
     try { this.requireContact(actor, target); } catch (e) {
       if (e.code !== 'approval_required') throw e;
       return { status: 'pending', ...e.extra };
@@ -373,6 +388,7 @@ export class Messenger extends EventEmitter {
     if (!c || actor.kind !== 'human' || c.target_owner !== actor.id) {
       throw err('not_found', sayEn('no such incoming contact request', '找不到这个申请'), 404);
     }
+    if (accept && c.status !== 'accepted') this._noFriendsAtWork(c.target_owner, c.requester_owner, this._principal(c.requester_owner));
     const status = accept ? 'accepted' : 'rejected';
     this._run('UPDATE connections SET status = ?, decided_at = ? WHERE id = ?', status, now(), id);
     this.audit(actor, `contact.${status}`, id, {}, c.requester_owner);
@@ -405,7 +421,20 @@ export class Messenger extends EventEmitter {
     return !!this._get(
       `SELECT 1 FROM members WHERE conversation_id = ? AND principal_id IN (${ids.map(() => '?').join(',')})`,
       convId, ...ids,
-    );
+    ) && !this._closed(actor, convId);
+  }
+  /** The two in a private chat, when they may no longer talk: they were colleagues, are not any more, and are not friends. */
+  _apart(convId) {
+    const [a, b] = this._memberRows(convId);
+    return !!a && !!b && !this.canContact(a, b);
+  }
+  /**
+   * A private chat that came with an organization is closed to whoever left it: they no longer see it
+   * at all. It stays open, without what was said as members, when the two are friends as well.
+   */
+  _closed(actor, convId) {
+    if (this._get('SELECT kind FROM conversations WHERE id = ?', convId)?.kind !== 'dm' || !this._apart(convId)) return false;
+    return !!this._get(`SELECT 1 FROM messages m WHERE m.conversation_id = ? AND ${LEFT_SINCE} LIMIT 1`, convId, actor.id);
   }
   _requireRead(actor, convId) {
     const c = this._conv(convId);
@@ -426,6 +455,8 @@ export class Messenger extends EventEmitter {
       // A private chat or an ordinary group with two or more members of one organization: its owner
       // and admins can read and recall what those members send here, and people are told so.
       overseen_by: c.org_id ? undefined : this.orgs?.overseeing(c.id),
+      // A private chat between former colleagues who are not friends: it can be read by the one who stayed, and nobody can write in it.
+      ended: (c.kind === 'dm' && this._apart(c.id)) || undefined,
       members: this._memberRows(c.id).map((p) => this.publicPrincipal(p)),
     };
   }
@@ -497,7 +528,7 @@ export class Messenger extends EventEmitter {
     const rows = this._all(
       `SELECT DISTINCT c.* FROM conversations c JOIN members m ON m.conversation_id = c.id
        WHERE m.principal_id IN (${ids.map(() => '?').join(',')})`, ...ids,
-    );
+    ).filter((c) => !this._closed(actor, c.id));
     return rows.map((c) => {
       const last = this._get(`SELECT m.* FROM messages m WHERE m.conversation_id = ? AND NOT ${LEFT_SINCE} ORDER BY m.seq DESC LIMIT 1`, c.id, actor.id);
       const unread = this._get(
@@ -522,6 +553,13 @@ export class Messenger extends EventEmitter {
           this.audit(actor, 'message.denied', c.id, { reason: 'not_member' });
           throw err('forbidden', sayEn('you are not a member of this conversation', '你不在这个对话里'), 403);
         }
+      }
+      // A private chat from the time two people were colleagues ends when one of them leaves, unless they are friends as well.
+      if (c.kind === 'dm' && this._apart(c.id)) {
+        this.audit(actor, 'message.denied', c.id, { reason: 'no_longer_colleagues' });
+        throw this._closed(actor, c.id)
+          ? err('forbidden', sayEn('you are not a member of this conversation', '你不在这个对话里'), 403)
+          : err('ended', sayEn('you two are no longer in one organization and are not friends, so nothing more can be sent here', '你们已经不在同一个组织，也不是朋友，这里不能再发消息'), 403);
       }
       return c;
     }

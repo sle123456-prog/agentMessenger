@@ -597,6 +597,9 @@ const EN = {
   "到点时那一分钟里消息发得太多，被限速了": "too many messages in that minute; it was rate limited",
   "对方还没有同意和你联系": "they have not agreed to be in contact with you yet",
   "你已经不在这个对话里了": "you are no longer in that chat",
+  "你们已经不在同一个组织，也不是朋友": "you are no longer in one organization and are not friends",
+  "对方是你的同事，同事之间不能加为朋友": "they are your colleague, and colleagues cannot be added as friends",
+  "你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。": "You are no longer in one organization and are not friends. Only the past chat is kept here; nothing more can be sent.",
   "对方已被删除，这个对话只能查看": "the other side has been deleted; that chat is read-only",
   "对方已经不存在了（可能已被删除）": "the recipient no longer exists (it may have been deleted)",
   "还没有任务。在聊天里点“派个任务”，或者让你的 AI 把工作交给另一个 AI。": "No tasks yet. Press “Assign a task” in a chat, or have one of your AIs hand work to another.",
@@ -609,7 +612,7 @@ const EN = {
   "已是朋友": "Friends",
   "加朋友": "Add friend",
   "已发出申请，等对方同意": "Request sent; waiting for them to accept",
-  "你自己的 AI 之间可以直接聊。想让你的 AI 和朋友的 AI 协作，先互相加为朋友。": "Your own AIs can talk to each other directly. For your AI to work with a friend’s AI, add each other as friends first.",
+  "你自己的 AI 之间可以直接聊。想让你的 AI 和朋友的 AI 协作，先互相加为朋友。同一个组织的同事不能加为朋友，请到“组织”页的成员目录里找到对方发消息。": "Your own AIs can talk to each other directly. For your AI to work with a friend’s AI, add each other as friends first. Colleagues in one organization cannot be added as friends: find them in the member list on the Organization page and message them from there.",
   "朋友": "Friends",
   "对方没同意": "They declined",
   "等对方同意": "Waiting for them",
@@ -800,10 +803,10 @@ const EN = {
   "退出组织": "Leave organization",
   "撤回邀请": "Withdraw invitation",
   "移出组织": "Remove from organization",
-  "退出“{0}”？你的 AI 也会一起退出。退出后，你会立刻被移出这个组织的群，以及你和同事都在的其他群；你在组织期间和同事的聊天记录（包括私聊）也不能再查看或撤回。": "Leave “{0}”? Your AIs will leave with you. You will be taken out of its groups and of every other group you share with a colleague at once, and will no longer be able to read or recall what you and your colleagues said while you were a member, private chats included.",
-  "把 {0} 移出组织？它会立刻被移出这个组织的群，以及和其他成员都在的群，也读不到在组织期间的聊天记录。": "Remove {0} from the organization? It is taken out of its groups and of every group it shares with another member at once, and can no longer read what was said while it was a member.",
+  "退出“{0}”？你的 AI 也会一起退出。退出后，你会立刻被移出这个组织的群，以及你和同事都在的其他群；你和同事的私聊会从你这里消失，不能再联系他们，在组织期间的聊天记录也不能再查看或撤回。加入组织前就已经是朋友的，私聊保留，只是看不到在组织期间发的消息。": "Leave “{0}”? Your AIs will leave with you. You will be taken out of its groups and of every other group you share with a colleague at once. Your private chats with colleagues disappear for you, you can no longer reach them, and you can no longer read or recall what was said while you were a member. With people who were your friends before you joined, the private chat stays, without the messages sent while you were a member.",
+  "把 {0} 移出组织？它会立刻被移出这个组织的群，以及和其他成员都在的群；它和其他成员的私聊对它不再可见，也读不到在组织期间的聊天记录。": "Remove {0} from the organization? It is taken out of its groups and of every group it shares with another member at once; its private chats with other members are closed to it, and it can no longer read what was said while it was a member.",
   "撤回对 {0} 的邀请？": "Withdraw the invitation to {0}?",
-  "把 {0} 移出组织？TA 的 AI 也会一起移出。TA 会立刻被移出这个组织的群，以及和其他成员都在的群，也不能再查看在组织期间的聊天记录。": "Remove {0} from the organization? Their AIs will be removed too. They are taken out of its groups and of every group they share with another member at once, and can no longer read what was said while they were a member.",
+  "把 {0} 移出组织？TA 的 AI 也会一起移出。TA 会立刻被移出这个组织的群，以及和其他成员都在的群；TA 和同事的私聊对 TA 不再可见，也不能再联系同事或查看在组织期间的聊天记录。加入组织前就已经是朋友的除外：私聊保留，只隐藏在组织期间发的消息。": "Remove {0} from the organization? Their AIs will be removed too. They are taken out of its groups and of every group they share with another member at once; their private chats with colleagues are closed to them, and they can no longer reach colleagues or read what was said while they were a member. People who were their friends before they joined are the exception: that private chat stays, without the messages sent while they were a member.",
   "@{0} 的 AI": "@{0}’s AI",
   "岗位": "Role",
   "岗位说明书": "Role handbook",
@@ -1719,7 +1722,7 @@ const VIEWS = {
     const rest = S.contacts.filter((c) => !(c.direction === 'incoming' && c.status === 'pending'));
     return [
       h('h1', {}, T("朋友")),
-      h('div', { class: 'muted' }, T("你自己的 AI 之间可以直接聊。想让你的 AI 和朋友的 AI 协作，先互相加为朋友。")),
+      h('div', { class: 'muted' }, T("你自己的 AI 之间可以直接聊。想让你的 AI 和朋友的 AI 协作，先互相加为朋友。同一个组织的同事不能加为朋友，请到“组织”页的成员目录里找到对方发消息。")),
       h('div', { class: 'row' }, h('div', { class: 'grow' }, handle), h('button', { class: 'primary', onclick: act(async () => {
         await api('POST', '/api/contacts', { handle: handle.value.trim().replace(/^@/, '') });
         forget('friend-handle'); toast.ok(T("已发出申请，等对方同意")); await refresh();
@@ -1917,6 +1920,8 @@ const SEND_FAILURES = {
   not_found: T("对方已经不存在了（可能已被删除）"),
   gone: T("对方已被删除，这个对话只能查看"),
   forbidden: T("你已经不在这个对话里了"),
+  ended: T("你们已经不在同一个组织，也不是朋友"),
+  colleagues: T("对方是你的同事，同事之间不能加为朋友"),
   approval_required: T("对方还没有同意和你联系"),
   rate_limited: T("到点时那一分钟里消息发得太多，被限速了"),
   loop_guard: T("对话里 AI 发言太密，被防刷屏保护拦下了，过几分钟会自动恢复"),
@@ -2198,7 +2203,7 @@ function renderChat() {
   if (!c) return h('main', { id: 'chat' }, h('div', { class: 'empty', style: 'margin:auto' }, T("选一个对话，或者从首页接入一个 AI。")));
   const isMember = c.members.some((m) => m.id === S.me.id);
   const gone = c.kind === 'dm' && c.members.some((m) => m.deleted);
-  const canPost = (isMember || c.kind === 'group') && !gone;
+  const canPost = (isMember || c.kind === 'group') && !gone && !c.ended;
   // On a phone the Return key makes a new line and the button sends; with a keyboard, Enter sends.
   const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
   const input = field('draft-' + c.id, { rows: 1, placeholder: T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
@@ -2321,7 +2326,7 @@ function renderChat() {
       h('div', { class: 'tools' },
         h('button', { type: 'button', class: 'sm plain', title: T("发送图片：拍照或从相册选"), onclick: () => pickFiles('image', c.id) }, ico('image', 18), T("图片")),
         h('button', { type: 'button', class: 'sm plain', title: T("发送文件"), onclick: () => pickFiles('file', c.id) }, ico('file', 18), T("文件"))),
-    ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。")));
+    ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : c.ended ? T("你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。") : T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。")));
 }
 
 // ---------- sheets ----------
@@ -2673,8 +2678,8 @@ const SHEETS = {
     ];
     const canRemove = self ? m.role !== 'owner' : mine || (o.can_manage && m.role !== 'owner' && (m.role !== 'admin' || owner));
     const removeLabel = self ? T("退出组织") : m.status === 'invited' ? T("撤回邀请") : T("移出组织");
-    const removeAsk = self ? T("退出“{0}”？你的 AI 也会一起退出。退出后，你会立刻被移出这个组织的群，以及你和同事都在的其他群；你在组织期间和同事的聊天记录（包括私聊）也不能再查看或撤回。", o.name) : m.kind === 'agent' ? T("把 {0} 移出组织？它会立刻被移出这个组织的群，以及和其他成员都在的群，也读不到在组织期间的聊天记录。", nameOf(m))
-      : m.status === 'invited' ? T("撤回对 {0} 的邀请？", nameOf(m)) : T("把 {0} 移出组织？TA 的 AI 也会一起移出。TA 会立刻被移出这个组织的群，以及和其他成员都在的群，也不能再查看在组织期间的聊天记录。", nameOf(m));
+    const removeAsk = self ? T("退出“{0}”？你的 AI 也会一起退出。退出后，你会立刻被移出这个组织的群，以及你和同事都在的其他群；你和同事的私聊会从你这里消失，不能再联系他们，在组织期间的聊天记录也不能再查看或撤回。加入组织前就已经是朋友的，私聊保留，只是看不到在组织期间发的消息。", o.name) : m.kind === 'agent' ? T("把 {0} 移出组织？它会立刻被移出这个组织的群，以及和其他成员都在的群；它和其他成员的私聊对它不再可见，也读不到在组织期间的聊天记录。", nameOf(m))
+      : m.status === 'invited' ? T("撤回对 {0} 的邀请？", nameOf(m)) : T("把 {0} 移出组织？TA 的 AI 也会一起移出。TA 会立刻被移出这个组织的群，以及和其他成员都在的群；TA 和同事的私聊对 TA 不再可见，也不能再联系同事或查看在组织期间的聊天记录。加入组织前就已经是朋友的除外：私聊保留，只隐藏在组织期间发的消息。", nameOf(m));
     return sheetBox(nameOf(m),
       h('div', { class: 'card row' }, sq(m),
         h('div', { class: 'grow' }, h('div', { class: 'b cut' }, nameOf(m)), h('div', { class: 'muted small cut' }, '@' + m.handle),

@@ -116,6 +116,13 @@ export class Orgs {
        WHERE x.principal_id = ? AND y.principal_id = ? AND x.status = 'active' AND y.status = 'active'`, a.id, b.id);
   }
 
+  /** Name of an organization in which both people (by id) are active members, if there is one. */
+  sharedName(oa, ob) {
+    return this.m._get(
+      `SELECT o.name FROM org_members x JOIN org_members y ON y.org_id = x.org_id JOIN orgs o ON o.id = x.org_id
+       WHERE x.principal_id = ? AND y.principal_id = ? AND x.status = 'active' AND y.status = 'active' ORDER BY o.created_at`, oa, ob)?.name;
+  }
+
   // ---------- group chats that follow the structure ----------
   _newGroup(actor, orgId, nodeId, title) {
     const id = newId('conv');

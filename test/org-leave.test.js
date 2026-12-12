@@ -56,23 +56,28 @@ test('whoever leaves is out of every group shared with another member, and keeps
   assert.deepEqual(texts(m, bob, colleagues.id), ['to colleagues']);
 });
 
-test('a private chat with a colleague stays, without what was said as members; the other side sees it all, marked', () => {
-  const { m, friends, boss, bob, cat, org } = acme();
+test('friends from before they were colleagues keep their private chat, without what was said as members; the other side sees it all, marked', () => {
+  const { m, human, friends, boss, bob, org, join } = acme();
+  const cat = human('kit'); // not in Acme yet
+  friends(cat, bob);
+  const before = m.sendMessage(cat, { to: '@bob', text: 'before, as friends' });
+  join(cat);
   const mine = m.sendMessage(cat, { to: '@bob', text: 'from cat, as a member', attachments: [{ name: 'a.txt', mime_type: 'text/plain', text: 'internal' }] });
-  const theirs = m.sendMessage(bob, { to: '@cat', text: 'from bob, as a member' });
+  const theirs = m.sendMessage(bob, { to: '@kit', text: 'from bob, as a member' });
   const conv = mine.conversation_id;
 
-  m.orgs.remove(cat, org.id, '@cat'); // she leaves by herself
-  friends(cat, bob); // no longer colleagues: talking on takes the usual approval
-  m.sendMessage(bob, { to: '@cat', text: 'after', reply_to: mine.id });
+  m.orgs.remove(cat, org.id, '@kit'); // she leaves by herself
+  assert.equal(m.listConversations(cat)[0].ended, undefined);
+  m.sendMessage(bob, { to: '@kit', text: 'after', reply_to: mine.id });
   m.sendMessage(cat, { to: '@bob', text: 'after, from cat' });
 
   // Cat: only what came after, no quote of what she can no longer read, and nothing to recall or open.
   const forCat = m.history(cat, conv);
-  assert.deepEqual(forCat.map((x) => x.text), ['after', 'after, from cat']);
-  assert.equal(forCat[0].quoted, undefined);
+  assert.deepEqual(forCat.map((x) => x.text), ['before, as friends', 'after', 'after, from cat']);
+  assert.equal(forCat[1].quoted, undefined);
   assert.equal(m.getInbox(cat).length, 1);
   assert.equal(m.getInbox(cat)[0].quoted, undefined);
+  assert.equal(before.conversation_id, conv);
   assert.throws(() => m.recallMessage(cat, mine.id), code('not_found'));
   assert.throws(() => m.recallMessage(cat, theirs.id), code('not_found'));
   assert.throws(() => m.messageStatus(cat, mine.id), code('not_found'));
@@ -81,9 +86,9 @@ test('a private chat with a colleague stays, without what was said as members; t
 
   // Bob: everything, and cat's messages from her time as a member say that she left.
   const forBob = m.history(bob, conv);
-  assert.deepEqual(forBob.map((x) => x.text), ['from cat, as a member', 'from bob, as a member', 'after', 'after, from cat']);
-  assert.deepEqual(forBob.map((x) => !!x.sender.left_organization), [true, false, false, false]);
-  assert.equal(forBob[2].quoted.sender.left_organization, true);
+  assert.deepEqual(forBob.map((x) => x.text), ['before, as friends', 'from cat, as a member', 'from bob, as a member', 'after', 'after, from cat']);
+  assert.deepEqual(forBob.map((x) => !!x.sender.left_organization), [false, true, false, false, false]);
+  assert.equal(forBob[3].quoted.sender.left_organization, true);
   assert.ok(m.getFile(bob, mine.attachments[0].id));
   // The organization still reaches what was sent as members, and sees the mark too.
   const seen = m.orgs.chatHistory(boss, org.id, conv).messages;
@@ -120,7 +125,9 @@ test('an owner takes their AI out of the organization: the AI is out, the owner 
   const g = m.createGroup(cat, { title: 'three', members: ['@bob', '@cat_ai'] });
   m.orgs.remove(cat, org.id, '@cat_ai');
   assert.deepEqual(inGroup(m, g.id), ['bob', 'cat']);
-  assert.deepEqual(texts(m, ai, dm.conversation_id), []);
+  assert.throws(() => m.history(ai, dm.conversation_id), code('forbidden')); // the chat came with the organization
+  assert.deepEqual(m.listConversations(ai).map((c) => c.id), []);
+  assert.throws(() => m.sendMessage(ai, { to: '@bob', text: 'again' }), code('colleagues'));
   assert.deepEqual(texts(m, cat, dm.conversation_id), ['as a member']); // cat is still a member
   assert.equal(m.history(cat, dm.conversation_id)[0].sender.left_organization, true);
 });
@@ -133,7 +140,7 @@ test('a group with nobody else of the organization is kept, and coming back open
   m.orgs.remove(boss, org.id, '@cat');
   assert.deepEqual(inGroup(m, g.id), ['cat', 'pal']);
   assert.deepEqual(texts(m, cat, g.id), ['private group']);
-  assert.deepEqual(texts(m, cat, dm.conversation_id), []);
+  assert.throws(() => m.history(cat, dm.conversation_id), code('forbidden'));
   join(cat);
   assert.deepEqual(texts(m, cat, dm.conversation_id), ['as a member']);
   assert.equal(m.history(bob, dm.conversation_id)[0].sender.left_organization, undefined);
@@ -168,8 +175,76 @@ test('people who left before this was recorded are taken from the audit record w
   m.db.close();
   m = new Messenger({ dbPath: path });
   const again = (h) => m._principal(m._get('SELECT id FROM principals WHERE handle = ?', h).id);
-  assert.deepEqual(m.history(again('cat'), dm.conversation_id).map((x) => x.text), []);
+  assert.throws(() => m.history(again('cat'), dm.conversation_id), code('forbidden'));
+  assert.deepEqual(m.listConversations(again('cat')), []);
   assert.deepEqual(m.history(again('bob'), dm.conversation_id).map((x) => x.text), ['as a member']);
   m.db.close();
   openDb(path).close(); // a second start changes nothing
+});
+
+test('a private chat that came with the organization is gone for whoever leaves, and the two cannot write to each other any more', () => {
+  const { m, agent, boss, bob, cat, org } = acme();
+  const bot = agent(bob, 'bob_work');
+  m.orgs.add(bob, org.id, { handle: '@bob_work' });
+  const mine = m.sendMessage(cat, { to: '@bob', text: 'from cat', attachments: [{ name: 'a.txt', mime_type: 'text/plain', text: 'internal' }] });
+  m.sendMessage(bob, { to: '@cat', text: 'from bob' });
+  const withBot = m.sendMessage(bot, { to: '@cat', text: 'from the AI' });
+  const task = m.delegateTask(bob, { to: '@cat', title: 'a job' });
+  const conv = mine.conversation_id;
+  assert.equal(m.listConversations(cat).filter((c) => c.kind === 'dm').length, 2);
+
+  m.orgs.remove(boss, org.id, '@cat');
+  // Cat: the chats are not in her list, cannot be read or written in, and nothing of them waits for her.
+  assert.deepEqual(m.listConversations(cat).filter((c) => c.kind === 'dm'), []);
+  for (const c of [conv, withBot.conversation_id]) {
+    assert.throws(() => m.history(cat, c), code('forbidden'));
+    assert.throws(() => m.sendMessage(cat, { to: c, text: 'still here?' }), code('forbidden'));
+  }
+  assert.deepEqual(m.getInbox(cat), []);
+  assert.throws(() => m.getFile(cat, mine.attachments[0].id), code('not_found'));
+  assert.throws(() => m.getTask(cat, task.task.task_id), code('forbidden'));
+  // Bob keeps the chat, to read: cat is marked, and he cannot write in it either.
+  const forBob = m.listConversations(bob).find((c) => c.id === conv);
+  assert.equal(forBob.ended, true);
+  assert.deepEqual(m.history(bob, conv).map((x) => [x.text, !!x.sender.left_organization]).slice(0, 2), [['from cat', true], ['from bob', false]]);
+  assert.throws(() => m.sendMessage(bob, { to: conv, text: 'are you there?' }), code('ended'));
+  assert.equal(m.listConnections(cat).length, 1); // refusing made no request (the one is pal's, from the setup)
+  // The organization still reaches it.
+  assert.equal(m.orgs.chatHistory(boss, org.id, conv).messages.length, 3);
+
+  // What is left is the ordinary way: a request the other may accept. Then the chat opens again, without the past.
+  assert.throws(() => m.sendMessage(cat, { to: '@bob', text: 'hello again' }), code('approval_required'));
+  m.decideConnection(bob, m.listConnections(bob).find((c) => c.status === 'pending').id, true);
+  m.sendMessage(cat, { to: '@bob', text: 'hello again' });
+  assert.deepEqual(texts(m, cat, conv), ['hello again']);
+  assert.equal(m.listConversations(bob).find((c) => c.id === conv).ended, undefined);
+  assert.throws(() => m.getFile(cat, mine.attachments[0].id), code('not_found'));
+  assert.deepEqual(texts(m, cat, withBot.conversation_id), []); // bob's AI is on bob's side: friends with him, friends with it
+});
+
+test('colleagues cannot add each other as friends; friends from before stay friends', () => {
+  const { m, human, agent, boss, bob, cat, dan, org, join } = acme();
+  const home = agent(cat, 'cat_home');
+  assert.throws(() => m.requestContact(cat, '@bob'), code('colleagues'));
+  assert.throws(() => m.requestContact(home, '@bob'), code('colleagues'));
+  assert.throws(() => m.sendMessage(home, { to: '@bob', text: 'hi' }), code('colleagues'));
+  assert.throws(() => m.createGroup(bob, { title: 'g', members: ['@cat_home'] }), code('colleagues'));
+  assert.equal(m.listConnections(cat).filter((c) => c.requester !== 'pal').length, 0);
+  m.sendMessage(cat, { to: '@bob', text: 'through the organization' }); // members need no request
+
+  // A request made before they were colleagues cannot be accepted while they are.
+  const eve = human('eve'), fay = human('fay');
+  m.requestContact(eve, '@dan');
+  m.requestContact(fay, '@dan');
+  m.decideConnection(dan, m.listConnections(dan).find((c) => c.requester === 'fay').id, true);
+  join(eve); join(fay);
+  const waiting = m.listConnections(dan).find((c) => c.requester === 'eve');
+  assert.throws(() => m.decideConnection(dan, waiting.id, true), code('colleagues'));
+  assert.equal(m.decideConnection(dan, waiting.id, false).status, 'rejected');
+  // Friends from before: still friends, also for the AIs that are not in the organization.
+  assert.deepEqual(m.requestContact(fay, '@dan'), { status: 'accepted' });
+  m.sendMessage(agent(fay, 'fay_home'), { to: '@dan', text: 'as before' });
+  // Out of the organization, the ordinary rule is back.
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.equal(m.requestContact(cat, '@bob').status, 'pending');
 });
