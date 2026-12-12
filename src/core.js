@@ -50,6 +50,7 @@ const DEFAULT_LIMITS = {
   maxAgentTurns: 50, // messages one agent may send in a row, unanswered, per window
   maxAgentBurst: 200, // agent messages per conversation per window, whoever sends them
   agentTurnWindowMs: 10 * 60 * 1000,
+  orgRecallWindowMs: 24 * 3600_000, // how long the sender may recall a message sent in an organization's group
   webhookRetryDelaysMs: [0, 1000, 5000],
 };
 
@@ -511,6 +512,9 @@ export class Messenger extends EventEmitter {
     const q = this._get('SELECT * FROM messages WHERE id = ?', id);
     if (!q) return null;
     const qs = this._principal(q.sender_id);
+    if (q.recalled_at) {
+      return { id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name }, text: '', created_at: q.created_at, recalled: true };
+    }
     const chars = Array.from(q.text);
     const v = {
       id: q.id, sender: { id: qs.id, handle: qs.handle, kind: qs.kind, display_name: qs.display_name },
@@ -528,6 +532,12 @@ export class Messenger extends EventEmitter {
       sender: { id: s.id, handle: s.handle, kind: s.kind, display_name: s.display_name, runtime: s.runtime, deleted: s.deleted_at ? true : undefined },
       text: m.text, reply_to: m.reply_to, created_at: m.created_at,
     };
+    // A recalled message is a placeholder: who sent it and when, who recalled it, and nothing of what it said.
+    if (m.recalled_at) {
+      const by = this._principal(m.recalled_by);
+      v.recalled = { at: m.recalled_at, by: by ? { id: by.id, handle: by.handle, kind: by.kind, display_name: by.display_name } : null, by_sender: m.recalled_by === m.sender_id };
+      return v;
+    }
     // The message this one answers, in short, so a reader sees what is being replied to without looking it up.
     if (m.reply_to) {
       const quoted = this._quotedView(m.reply_to);
@@ -698,6 +708,7 @@ export class Messenger extends EventEmitter {
       return r;
     });
     const out = { message_id: m.id, conversation_id: m.conversation_id, kind: m.kind, sent_at: m.created_at, recipients };
+    if (m.recalled_at) out.recalled_at = m.recalled_at;
     if (m.task_id) out.task_status = this._get('SELECT status FROM tasks WHERE id = ?', m.task_id)?.status;
     out.stages = 'queued: in their inbox, not fetched yet. delivered: they fetched it with get_inbox. acked: they confirmed it as handled (for a person: they opened the chat). replied: they sent a message with reply_to pointing at this one; a reply sent without reply_to shows as acked, so look at the conversation too.';
     if (!recipients.length) out.notice = 'This message was put in nobody\'s inbox (a group message with no @mention). Members see it only if they read the conversation history.';
@@ -715,6 +726,68 @@ export class Messenger extends EventEmitter {
   sendMessage(actor, { to, text, reply_to, idempotency_key, attachments } = {}, { scheduledId = null } = {}) {
     const conv = this._resolveTarget(actor, to);
     return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key, attachments: attachments ?? [], scheduledId });
+  }
+
+  // ---------- recalling a message ----------
+  // Recalling takes back what a message said: its text is erased and its pictures and files are
+  // deleted, for everyone. The message keeps its place in the conversation as "recalled".
+  //   Anywhere        the sender (or the person who owns the sending agent) may recall, with no time limit.
+  //   In an organization's group
+  //                   the organization's owner and admins, who are people, may recall any message at
+  //                   any time; the sender may recall only within 24 hours of sending.
+  /** 'sender' or 'admin' when the actor may recall this message now; otherwise the reason they may not. */
+  _recallRight(actor, m, conv) {
+    if (m.recalled_at) return { no: 'recalled' };
+    // A task update or an owner's decision is the record of something that happened, not something said.
+    if (!['text', 'context'].includes(m.kind)) return { no: 'kind' };
+    if (conv.org_id && actor.kind === 'human') {
+      const r = this.orgs._row(conv.org_id, actor.id);
+      if (r?.status === 'active' && ['owner', 'admin'].includes(r.role)) return { as: 'admin' };
+    }
+    if (!this._onSide(actor, m.sender_id)) return { no: 'not_yours' };
+    if (conv.org_id && Date.now() - Date.parse(m.created_at) > this.limits.orgRecallWindowMs) return { no: 'too_late' };
+    return { as: 'sender' };
+  }
+
+  recallMessage(actor, id) {
+    const m = this._get('SELECT * FROM messages WHERE id = ?', String(id ?? ''));
+    const conv = m ? this._conv(m.conversation_id) : null;
+    const right = m ? this._recallRight(actor, m, conv) : null;
+    // A message the caller can neither read nor recall looks the same as one that does not exist.
+    if (!m || (!right.as && !this._onSide(actor, m.sender_id) && !this._canRead(actor, conv.id))) {
+      throw err('not_found', sayEn('no such message', '找不到这条消息'), 404);
+    }
+    if (right.no === 'recalled') return { ...this.messageView(m), already_recalled: true };
+    if (right.no === 'kind') throw err('invalid', sayEn('task updates and approval answers are records and cannot be recalled; cancel the task instead', '任务和审批记录不能撤回'));
+    if (right.no === 'too_late') {
+      const hours = Math.round(this.limits.orgRecallWindowMs / 3600_000);
+      this.audit(actor, 'message.recall_denied', m.id, { reason: 'too_late' });
+      throw err('recall_too_late', sayEn(`in an organization's group the sender can recall a message only within ${hours} hours of sending it; after that, ask the organization's owner or an admin to recall it`,
+        `组织群里的消息发出超过 ${hours} 小时后，发送人不能再撤回，请联系组织的所有者或管理员`), 403);
+    }
+    if (right.no) {
+      this.audit(actor, 'message.recall_denied', m.id, { reason: 'not_yours' });
+      throw err('forbidden', sayEn(conv.org_id ? 'only the sender, or the organization\'s owner or an admin, can recall this message' : 'only the sender can recall this message',
+        conv.org_id ? '只有发送人、组织的所有者或管理员可以撤回这条消息' : '只有发送人可以撤回这条消息'), 403);
+    }
+    const t = now();
+    const files = Number(this._run('DELETE FROM attachments WHERE message_id = ?', m.id).changes);
+    this._run(`UPDATE messages SET text = '', recalled_at = ?, recalled_by = ? WHERE id = ?`, t, actor.id, m.id);
+    // What the message handed over goes with it.
+    if (m.kind === 'context' && m.context_id) this._run('UPDATE contexts SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?', t, m.context_id);
+    // Whoever has not fetched it yet never will. Whoever fetched it and has not confirmed it gets it
+    // once more, as recalled, so an agent learns that what it read was taken back.
+    const waiting = this._all(`SELECT recipient_id FROM deliveries WHERE message_id = ? AND status = 'pending'`, m.id);
+    this._run(`DELETE FROM deliveries WHERE message_id = ? AND status = 'pending'`, m.id);
+    const sender = this._principal(m.sender_id);
+    this.audit(actor, 'message.recalled', m.id, { conversation_id: conv.id, as: right.as, sender: sender.handle, files },
+      this._onSide(actor, m.sender_id) ? null : this._ownerId(sender));
+    const audience = this._audience(conv.id);
+    audience.add(this._ownerId(actor)).add(this._ownerId(sender));
+    for (const w of waiting) audience.add(this._ownerId(this._principal(w.recipient_id)));
+    this.emit('activity', { audience, conversation_id: conv.id });
+    for (const d of this._all(`SELECT recipient_id FROM deliveries WHERE message_id = ? AND status = 'delivered'`, m.id)) this.emit(`inbox:${d.recipient_id}`);
+    return this.messageView(this._get('SELECT * FROM messages WHERE id = ?', m.id));
   }
 
   // ---------- attachments: images and files ----------
@@ -1021,8 +1094,10 @@ export class Messenger extends EventEmitter {
       'SELECT * FROM messages WHERE conversation_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?',
       convId, Number(before_seq) || Number.MAX_SAFE_INTEGER, limit,
     ).reverse();
+    const conv = this._conv(convId);
     return rows.map((m) => {
       const v = this.messageView(m);
+      if (this._recallRight(actor, m, conv).as) v.can_recall = true;
       // What the sender's side may know about its own messages: how many recipients have fetched and confirmed them.
       if (this._onSide(actor, m.sender_id)) {
         const stages = this._receipts(m).map((r) => r.stage);
