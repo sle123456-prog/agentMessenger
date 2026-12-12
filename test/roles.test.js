@@ -130,7 +130,7 @@ test('only built-in handbooks can be chosen, only for agents, and not by other m
 test('a handbook reworded by a later release waits for the owner again', async () => {
   const { m, bob, bot, org, member } = setup();
   m.orgs.add(bob, org.id, { handle: '@bob_bot', job: 'data-analyst' });
-  m._run(`UPDATE org_members SET job_version = 'an-older-version' WHERE principal_id = ?`, bot.id);
+  m._run(`UPDATE org_member_jobs SET job_version = 'an-older-version' WHERE principal_id = ?`, bot.id);
   assert.deepEqual([member(bob).job.status, member(bob).job.changed], ['pending', true]);
   assert.deepEqual((await call(m, bot, 'get_my_role')).posts, []);
   m.orgs.answerJob(bob, org.id, '@bob_bot', true);
@@ -165,7 +165,15 @@ test('the page gets the handbooks in its language and answers over HTTP', async 
   await api('PATCH', `/api/orgs/${org.id}/members/bob_bot`, ann.token, { job: 'qa-tester' });
   assert.equal((await api('POST', `/api/orgs/${org.id}/members/bob_bot/job`, ann.token, { accept: true })).error, 'forbidden');
   const view = await api('POST', `/api/orgs/${org.id}/members/bob_bot/job`, bob.token, { accept: true }, 'en');
-  assert.deepEqual(view.members.find((x) => x.handle === 'bob_bot').job, { id: 'qa-tester', name: 'QA Tester', summary: en.find((r) => r.id === 'qa-tester').summary, status: 'active', assigned_by: 'ann' });
+  const { post_id, ...job } = view.members.find((x) => x.handle === 'bob_bot').job;
+  assert.deepEqual(job, { id: 'qa-tester', name: 'QA Tester', summary: en.find((r) => r.id === 'qa-tester').summary, status: 'active', assigned_by: 'ann', node_id: null });
+  // A second post beside the first, and off again, by its own id.
+  const two = await api('POST', `/api/orgs/${org.id}/members/bob_bot/jobs`, bob.token, { job: 'code-reviewer' }, 'en');
+  assert.deepEqual(two.members.find((x) => x.handle === 'bob_bot').jobs.map((j) => [j.id, j.status]), [['qa-tester', 'active'], ['code-reviewer', 'active']]);
+  assert.equal((await api('POST', `/api/orgs/${org.id}/members/bob_bot/jobs`, bob.token, { job: 'code-reviewer' })).error, 'conflict');
+  const one = await api('DELETE', `/api/orgs/${org.id}/members/bob_bot/jobs/${post_id}`, bob.token);
+  assert.deepEqual(one.members.find((x) => x.handle === 'bob_bot').jobs.map((j) => j.id), ['code-reviewer']);
+  await api('PATCH', `/api/orgs/${org.id}/members/bob_bot`, bob.token, { job: 'qa-tester' });
   assert.ok(TOOLS.some((x) => x.name === 'get_my_role'));
   assert.equal(withLang('zh', () => m.orgs.jobs(m.resolve('@bob_bot'))[0].role), '测试工程师');
 });

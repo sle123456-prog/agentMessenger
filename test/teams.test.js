@@ -96,46 +96,97 @@ test('an owner fills a post with their own agent, and the handbook is in force a
   assert.equal((await call(m, bot, 'get_my_role')).posts[0].handbook, roleText('backend-engineer'));
   assert.ok(m.listConversations(bot).some((c) => c.id === view().nodes.find((n) => n.id === p.node_id).group_id), 'in the department chat');
   assert.throws(() => m.orgs.fillPost(bob, org.id, p.id, { handle: '@bob_bot' }), code('not_found'));
-  // An agent already in the organization moves to the new post; a handbook an admin proposed needs no second step.
-  m.orgs.updateMember(ann, org.id, '@bob_bot', { job: 'qa-tester' });
-  assert.equal(view(bob).members.find((x) => x.handle === 'bob_bot').job.status, 'pending');
+  // An agent already in the organization takes a second post and keeps the first; the same
+  // handbook an admin had proposed needs no second step.
+  m.orgs.addJob(ann, org.id, '@bob_bot', { job: 'qa-tester' });
+  assert.deepEqual(view(bob).members.find((x) => x.handle === 'bob_bot').jobs.map((j) => j.status), ['active', 'pending']);
   const qa = post('qa-tester');
   m.orgs.fillPost(bob, org.id, qa.id, { handle: '@bob_bot' });
-  const moved = view(bob).members.find((x) => x.handle === 'bob_bot');
-  assert.deepEqual([moved.node_id, moved.job.id, moved.job.status], [qa.node_id, 'qa-tester', 'active']);
+  const both = view(bob).members.find((x) => x.handle === 'bob_bot');
+  assert.equal(both.node_id, p.node_id, 'its own department stays');
+  assert.deepEqual(both.jobs.map((j) => [j.id, j.status, j.node_id]), [['backend-engineer', 'active', p.node_id], ['qa-tester', 'active', qa.node_id]]);
+  assert.equal(m.orgs.list(bob)[0].pending_jobs, 0);
 });
 
-test('an agent that takes a second post leaves the first one open again', () => {
-  const { m, ann, bob, agent, org, view, post } = setup();
+test('one agent holds several posts at once, each with its department and handbook', async () => {
+  const { m, human, ann, bob, bot, org, view, post } = setup();
   const mine = () => view(bob).members.find((x) => x.handle === 'bob_bot');
-  const be = post('backend-engineer');
+  const chat = (node) => m.listConversations(bot).some((c) => c.id === view().nodes.find((n) => n.id === node).group_id);
+  const be = post('backend-engineer'), qa = post('qa-tester');
   m.orgs.fillPost(bob, org.id, be.id, { handle: '@bob_bot' });
-  assert.equal(view().posts.length, 11);
-  // Another department: the first post is open again where it was, and the title follows the new handbook.
-  const qa = post('qa-tester');
   m.orgs.fillPost(bob, org.id, qa.id, { handle: '@bob_bot' });
-  assert.deepEqual([mine().node_id, mine().job.id, mine().title], [qa.node_id, 'qa-tester', '测试工程师']);
-  assert.equal(post('backend-engineer').node_id, be.node_id);
-  assert.equal(post('qa-tester'), undefined);
-  assert.equal(view().posts.length, 11, 'one post held, eleven open');
+  // Both posts are held: neither is open, neither is lost, and the template does not add them again.
+  assert.deepEqual(mine().jobs.map((j) => [j.id, j.node_id]), [['backend-engineer', be.node_id], ['qa-tester', qa.node_id]]);
+  assert.deepEqual([post('backend-engineer'), post('qa-tester'), view().posts.length], [undefined, undefined, 10]);
   assert.deepEqual(m.orgs.applyTeam(ann, org.id, { template: 'startup-mvp' }).added, { departments: 0, posts: 0 });
-  // The same department works the same way, and each of two agents keeps its own post.
-  m.orgs.fillPost(bob, org.id, post('backend-engineer').id, { handle: '@bob_bot' });
-  agent(bob, 'bob_bot2');
-  m.orgs.fillPost(bob, org.id, post('frontend-engineer').id, { handle: '@bob_bot2' });
-  assert.equal(post('qa-tester').node_id, qa.node_id);
-  assert.equal(view().posts.length, 10);
-  assert.equal(mine().job.id, 'backend-engineer');
-  // A title the owner wrote stays; a handbook still waiting for the owner is not a post held.
+  assert.equal(mine().title, '后端工程师 / 测试工程师');
+  assert.ok(chat(be.node_id) && chat(qa.node_id), 'in the chat of each department it works in');
+  // The agent is given every handbook, and colleagues see every post.
+  const { posts } = await call(m, bot, 'get_my_role');
+  assert.deepEqual(posts.map((x) => [x.department, x.role, x.handbook]), [['研发', 'Backend Engineer', roleText('backend-engineer')], ['质量', 'QA Tester', roleText('qa-tester')]]);
+  const hello = (await handleMcp(m, bot, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })).result.instructions;
+  assert.match(hello, /you are its Backend Engineer .*you are its QA Tester .*You hold several posts/s);
+  const listed = m.orgs.directory(ann)[0].members.find((x) => x.handle === 'bob_bot');
+  assert.deepEqual(listed.posts.map((x) => [x.department, x.role]), [['研发', 'Backend Engineer'], ['质量', 'QA Tester']]);
+  assert.equal(listed.title, 'Backend Engineer / QA Tester');
+  // The same post is not held twice: the open one stays open.
+  m.orgs.addPost(ann, org.id, { node_id: be.node_id, job: 'backend-engineer' });
+  assert.throws(() => m.orgs.fillPost(bob, org.id, post('backend-engineer').id, { handle: '@bob_bot' }), code('conflict'));
+  assert.equal(post('backend-engineer').node_id, be.node_id);
+  assert.throws(() => m.orgs.addJob(bob, org.id, '@bob_bot', { job: 'qa-tester', node_id: qa.node_id }), code('conflict'));
+  m.orgs.deletePost(ann, org.id, post('backend-engineer').id);
+  // A title somebody wrote stays, and the names of the posts sent back by the page are not one.
+  m.orgs.updateMember(bob, org.id, '@bob_bot', { title: '后端工程师 / 测试工程师' });
+  assert.equal(mine().title_set, undefined);
   m.orgs.updateMember(bob, org.id, '@bob_bot', { title: '主程' });
-  m.orgs.updateMember(ann, org.id, '@bob_bot', { job: 'recruiter' });
   m.orgs.fillPost(bob, org.id, post('devops-engineer').id, { handle: '@bob_bot' });
-  assert.deepEqual([mine().job.id, mine().title], ['devops-engineer', '主程']);
-  assert.equal(post('recruiter'), undefined);
-  assert.equal(view().posts.length, 9);
-  // Changing the handbook on the member's page also renames a title that was only the handbook's name.
-  m.orgs.updateMember(bob, org.id, '@bob_bot2', { job: 'code-reviewer' });
-  assert.equal(view(bob).members.find((x) => x.handle === 'bob_bot2').title, '代码评审');
+  assert.deepEqual([mine().title, mine().jobs.length], ['主程', 3]);
+  // An admin adds a post beside the others: it waits for the owner, who answers that one alone.
+  const cat = human('cat');
+  m.orgs.add(ann, org.id, { handle: '@cat' });
+  m.orgs.respond(cat, org.id, true);
+  assert.throws(() => m.orgs.addJob(cat, org.id, '@bob_bot', { job: 'recruiter' }), code('forbidden'));
+  assert.throws(() => m.orgs.addJob(ann, org.id, '@bob', { job: 'recruiter' }), code('invalid'));
+  m.orgs.addJob(ann, org.id, '@bob_bot', { job: 'recruiter', node_id: null });
+  m.orgs.addJob(ann, org.id, '@bob_bot', { job: 'data-analyst' });
+  assert.equal(m.orgs.list(bob)[0].pending_jobs, 2);
+  const waiting = (id) => mine().jobs.find((j) => j.id === id);
+  assert.deepEqual([waiting('data-analyst').node_id, waiting('data-analyst').status], [be.node_id, 'pending']);
+  m.orgs.answerJob(bob, org.id, '@bob_bot', false, waiting('recruiter').post_id);
+  m.orgs.answerJob(bob, org.id, '@bob_bot', true, waiting('data-analyst').post_id);
+  assert.deepEqual(mine().jobs.map((j) => [j.id, j.status]), [['backend-engineer', 'active'], ['qa-tester', 'active'], ['devops-engineer', 'active'], ['data-analyst', 'active']]);
+  assert.equal((await call(m, bot, 'get_my_role')).posts.length, 4);
+  // Off one post: the others stay, it leaves that department's chat, and the template can open the post again.
+  assert.throws(() => m.orgs.dropJob(cat, org.id, '@bob_bot', waiting('qa-tester').post_id), code('forbidden'));
+  m.orgs.dropJob(bob, org.id, '@bob_bot', waiting('qa-tester').post_id);
+  assert.deepEqual([mine().jobs.length, chat(qa.node_id), chat(be.node_id)], [3, false, true]);
+  assert.deepEqual(m.orgs.applyTeam(ann, org.id, { template: 'startup-mvp' }).added, { departments: 0, posts: 1 });
+  assert.equal(post('qa-tester').node_id, qa.node_id);
+  // A department where it holds a post cannot be deleted; moving the agent takes along the posts of the department it leaves.
+  m.orgs.fillPost(bob, org.id, post('qa-tester').id, { handle: '@bob_bot' });
+  for (const x of view().posts.filter((x) => x.node_id === qa.node_id)) m.orgs.deletePost(ann, org.id, x.id);
+  assert.throws(() => m.orgs.deleteNode(ann, org.id, qa.node_id), code('not_empty'));
+  const growth = view().nodes.find((n) => n.name === '增长').id;
+  m.orgs.updateMember(bob, org.id, '@bob_bot', { node_id: growth });
+  assert.deepEqual(mine().jobs.map((j) => j.node_id), [growth, growth, growth, qa.node_id]);
+  assert.deepEqual([chat(growth), chat(be.node_id), chat(qa.node_id)], [true, false, true]);
+  // Leaving the organization gives every post up.
+  m.orgs.remove(bob, org.id, '@bob_bot');
+  assert.deepEqual([m.orgs.jobs(bot), m._all('SELECT 1 FROM org_member_jobs')], [[], []]);
+});
+
+test('a handbook kept the old way, one for each agent, becomes a post it holds', () => {
+  const { m, bob, org, view } = setup();
+  m.orgs.add(bob, org.id, { handle: '@bob_bot', title: '测试工程师' });
+  const node = view().nodes[0].id;
+  m._run(`UPDATE org_members SET node_id = ?, job_id = 'qa-tester', job_by = ?, job_version = ?, job_at = ? WHERE role = 'agent'`,
+    node, bob.id, roleView('qa-tester').version, new Date().toISOString());
+  new m.orgs.constructor(m);
+  const me = view(bob).members.find((x) => x.handle === 'bob_bot');
+  assert.deepEqual(me.jobs.map((j) => [j.id, j.status, j.node_id, j.assigned_by]), [['qa-tester', 'active', node, 'bob']]);
+  assert.deepEqual([me.title, me.title_set], ['测试工程师', undefined]);
+  new m.orgs.constructor(m);
+  assert.equal(view(bob).members.find((x) => x.handle === 'bob_bot').jobs.length, 1, 'moved once');
 });
 
 test('admins open and close posts; agents see open posts in the directory', async () => {
