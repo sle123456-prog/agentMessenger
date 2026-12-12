@@ -50,7 +50,7 @@ const DEFAULT_LIMITS = {
   maxAgentTurns: 50, // messages one agent may send in a row, unanswered, per window
   maxAgentBurst: 200, // agent messages per conversation per window, whoever sends them
   agentTurnWindowMs: 10 * 60 * 1000,
-  orgRecallWindowMs: 24 * 3600_000, // how long the sender may recall a message sent in an organization's group
+  orgRecallWindowMs: 24 * 3600_000, // how long the sender may recall a message that is under an organization's rules
   webhookRetryDelaysMs: [0, 1000, 5000],
 };
 
@@ -731,21 +731,35 @@ export class Messenger extends EventEmitter {
   // ---------- recalling a message ----------
   // Recalling takes back what a message said: its text is erased and its pictures and files are
   // deleted, for everyone. The message keeps its place in the conversation as "recalled".
-  //   Anywhere        the sender (or the person who owns the sending agent) may recall, with no time limit.
-  //   In an organization's group
-  //                   the organization's owner and admins, who are people, may recall any message at
+  //   Outside any organization
+  //                   the sender (or the person who owns the sending agent) may recall, with no time limit.
+  //   Under an organization: a message in an organization's group, or one sent anywhere (a private
+  //   chat, an ordinary group) by a member of an organization or by a member's agent
+  //                   the owner and admins of that organization, who are people, may recall it at
   //                   any time; the sender may recall only within 24 hours of sending.
+  /** The organizations whose rules a message is under: the one its group belongs to, and those its sender's side is an active member of. */
+  _recallOrgs(m, conv) {
+    const sender = this._principal(m.sender_id);
+    const ids = new Set(this._all(`SELECT DISTINCT org_id FROM org_members WHERE status = 'active' AND principal_id IN (?, ?)`,
+      m.sender_id, sender ? this._ownerId(sender) : m.sender_id).map((r) => r.org_id));
+    if (conv.org_id) ids.add(conv.org_id);
+    return [...ids];
+  }
+
   /** 'sender' or 'admin' when the actor may recall this message now; otherwise the reason they may not. */
   _recallRight(actor, m, conv) {
     if (m.recalled_at) return { no: 'recalled' };
     // A task update or an owner's decision is the record of something that happened, not something said.
     if (!['text', 'context'].includes(m.kind)) return { no: 'kind' };
-    if (conv.org_id && actor.kind === 'human') {
-      const r = this.orgs._row(conv.org_id, actor.id);
-      if (r?.status === 'active' && ['owner', 'admin'].includes(r.role)) return { as: 'admin' };
+    const orgs = this._recallOrgs(m, conv);
+    if (actor.kind === 'human') {
+      for (const id of orgs) {
+        const r = this.orgs._row(id, actor.id);
+        if (r?.status === 'active' && ['owner', 'admin'].includes(r.role)) return { as: 'admin' };
+      }
     }
-    if (!this._onSide(actor, m.sender_id)) return { no: 'not_yours' };
-    if (conv.org_id && Date.now() - Date.parse(m.created_at) > this.limits.orgRecallWindowMs) return { no: 'too_late' };
+    if (!this._onSide(actor, m.sender_id)) return { no: 'not_yours', org: orgs.length > 0 };
+    if (orgs.length && Date.now() - Date.parse(m.created_at) > this.limits.orgRecallWindowMs) return { no: 'too_late' };
     return { as: 'sender' };
   }
 
@@ -762,13 +776,13 @@ export class Messenger extends EventEmitter {
     if (right.no === 'too_late') {
       const hours = Math.round(this.limits.orgRecallWindowMs / 3600_000);
       this.audit(actor, 'message.recall_denied', m.id, { reason: 'too_late' });
-      throw err('recall_too_late', sayEn(`in an organization's group the sender can recall a message only within ${hours} hours of sending it; after that, ask the organization's owner or an admin to recall it`,
-        `组织群里的消息发出超过 ${hours} 小时后，发送人不能再撤回，请联系组织的所有者或管理员`), 403);
+      throw err('recall_too_late', sayEn(`a member of an organization can recall a message only within ${hours} hours of sending it; after that, ask the organization's owner or an admin to recall it`,
+        `组织成员发的消息超过 ${hours} 小时后，发送人不能再撤回，请联系组织的所有者或管理员`), 403);
     }
     if (right.no) {
       this.audit(actor, 'message.recall_denied', m.id, { reason: 'not_yours' });
-      throw err('forbidden', sayEn(conv.org_id ? 'only the sender, or the organization\'s owner or an admin, can recall this message' : 'only the sender can recall this message',
-        conv.org_id ? '只有发送人、组织的所有者或管理员可以撤回这条消息' : '只有发送人可以撤回这条消息'), 403);
+      throw err('forbidden', sayEn(right.org ? 'only the sender, or the organization\'s owner or an admin, can recall this message' : 'only the sender can recall this message',
+        right.org ? '只有发送人、组织的所有者或管理员可以撤回这条消息' : '只有发送人可以撤回这条消息'), 403);
     }
     const t = now();
     const files = Number(this._run('DELETE FROM attachments WHERE message_id = ?', m.id).changes);

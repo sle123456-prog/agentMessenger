@@ -1,7 +1,7 @@
 // Recalling a message: its text and files are gone for everyone and the conversation shows that
-// something was recalled. Outside an organization the sender may recall at any time. In an
-// organization's group the owner and admins (people) may recall anything, and the sender only
-// within 24 hours.
+// something was recalled. Outside an organization the sender may recall at any time. A message in
+// an organization's group, or sent anywhere by a member of an organization, is under that
+// organization's rules: its owner and admins (people) may recall it, and the sender only within 24 hours.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Messenger } from '../src/core.js';
@@ -123,12 +123,60 @@ test("in an organization's group the owner and admins recall anything; the sende
   assert.throws(() => m.recallMessage(bot, fromBot.id), code('recall_too_late'));
   assert.throws(() => m.recallMessage(bob, fromBot.id), code('recall_too_late'));
   m.recallMessage(adm, fromBot.id);
+});
 
-  // Outside the organization's groups the 24 hours do not apply, colleagues or not, and admins have no say.
+test("a message from a member of an organization is under its rules wherever it was sent", () => {
+  const { m, human, agent } = setup();
+  const boss = human('boss'), adm = human('adm'), bob = human('bob'), cat = human('cat'), pal = human('pal'), out = human('out');
+  const org = m.orgs.create(boss, { name: 'Acme' });
+  for (const p of [adm, bob, cat]) { m.orgs.add(boss, org.id, { handle: '@' + p.handle }); m.orgs.respond(p, org.id, true); }
+  m.orgs.updateMember(boss, org.id, '@adm', { role: 'admin' });
+  friends(m, bob, pal);
+  const other = m.orgs.create(out, { name: 'Other' });
+  assert.ok(other.id);
+
+  // A private chat between colleagues: 24 hours for the sender, and the owner and admins may recall it.
   const dm = m.sendMessage(bob, { to: '@cat', text: 'private' });
-  age(m, dm.id, 100);
-  assert.throws(() => m.recallMessage(boss, dm.id), code('not_found'));
-  assert.ok(m.recallMessage(bob, dm.id).recalled);
+  const dmOld = m.sendMessage(bob, { to: '@cat', text: 'private, old' });
+  age(m, dmOld.id, 25);
+  const seen = m.history(bob, dm.conversation_id);
+  assert.deepEqual(seen.map((x) => !!x.can_recall), [true, false]);
+  assert.throws(() => m.recallMessage(bob, dmOld.id), code('recall_too_late'));
+  assert.throws(() => m.recallMessage(cat, dm.id), code('forbidden'));
+  assert.throws(() => m.recallMessage(out, dm.id), code('not_found')); // an admin of another organization
+  assert.ok(m.recallMessage(bob, dm.id).recalled.by_sender);
+  assert.equal(m.recallMessage(adm, dmOld.id).recalled.by.handle, 'adm');
+  assert.ok(m.listAudit(bob).some((a) => a.action === 'message.recalled' && a.target === dmOld.id && a.actor === 'adm'));
+
+  // A chat with somebody outside: the member's messages are under the rules, the outsider's are not.
+  const toPal = m.sendMessage(bob, { to: '@pal', text: 'to an outsider' });
+  const fromPal = m.sendMessage(pal, { to: '@bob', text: 'from an outsider' });
+  for (const x of [toPal, fromPal]) age(m, x.id, 25);
+  assert.throws(() => m.recallMessage(bob, toPal.id), code('recall_too_late'));
+  assert.throws(() => m.recallMessage(boss, fromPal.id), code('not_found'));
+  assert.ok(m.recallMessage(pal, fromPal.id).recalled);
+  assert.equal(m.recallMessage(boss, toPal.id).recalled.by.handle, 'boss');
+
+  // A member's agent counts as the member, in the organization or not; an admin's agent still has no say.
+  const bot = agent(bob, 'bot'), admBot = agent(adm, 'admbot');
+  const fromBot = m.sendMessage(bot, { to: '@bob', text: 'from the bot' });
+  age(m, fromBot.id, 25);
+  assert.throws(() => m.recallMessage(bot, fromBot.id), code('recall_too_late'));
+  assert.throws(() => m.recallMessage(admBot, fromBot.id), code('not_found'));
+  m.recallMessage(adm, fromBot.id);
+
+  // The owner's own old message: theirs to recall, as owner.
+  const own = m.sendMessage(boss, { to: '@bob', text: 'mine' });
+  age(m, own.id, 25);
+  assert.ok(m.recallMessage(boss, own.id).recalled);
+
+  // Once somebody has left the organization, its rules no longer apply to their messages.
+  const last = m.sendMessage(cat, { to: '@bob', text: 'before leaving' });
+  age(m, last.id, 25);
+  assert.throws(() => m.recallMessage(cat, last.id), code('recall_too_late'));
+  m.orgs.remove(boss, org.id, '@cat');
+  assert.throws(() => m.recallMessage(boss, last.id), code('not_found'));
+  assert.ok(m.recallMessage(cat, last.id).recalled);
 });
 
 test('over HTTP: the page recalls with POST /api/messages/:id/recall and an agent with recall_message', async (t) => {
