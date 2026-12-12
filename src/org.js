@@ -622,6 +622,60 @@ export class Orgs {
     return p.id === actor.id ? { id: orgId, left: true } : this.view(actor, orgId);
   }
 
+  // ---------- what members say to each other in private ----------
+  // The owner and admins of an organization, as people, may read the private chats between two of
+  // its members: only the messages sent while both were members, and nothing else of the chat.
+  // Each look is written to the audit record of the people whose chat it is.
+  /** Names of the organizations whose owner and admins can read what is sent in this private chat now. */
+  overseeing(convId) {
+    const names = this.m._all(
+      `SELECT o.name FROM orgs o WHERE (SELECT COUNT(*) FROM members x WHERE x.conversation_id = ?) > 1
+         AND NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = ? AND NOT EXISTS (
+           SELECT 1 FROM org_members y WHERE y.org_id = o.id AND y.principal_id = x.principal_id AND y.status = 'active'))
+       ORDER BY o.created_at`, convId, convId).map((r) => r.name);
+    return names.length ? names : undefined;
+  }
+  /** Private chats that hold messages of this organization, latest first; the admin's own chats are left out. */
+  chats(actor, orgId) {
+    this._admin(actor, orgId);
+    return this.m._all(
+      `SELECT mo.conversation_id AS id, COUNT(*) AS n, MAX(m.created_at) AS last_at
+       FROM message_orgs mo JOIN conversations c ON c.id = mo.conversation_id AND c.kind = 'dm'
+       JOIN messages m ON m.id = mo.message_id
+       WHERE mo.org_id = ? GROUP BY mo.conversation_id ORDER BY last_at DESC`, orgId)
+      .filter((r) => !this.m._canRead(actor, r.id))
+      .map((r) => ({ id: r.id, messages: r.n, last_at: r.last_at, members: this.m._memberRows(r.id).map((p) => this.m.publicPrincipal(p)) }));
+  }
+  chatHistory(actor, orgId, convId, { limit = 100, before_seq } = {}) {
+    this._admin(actor, orgId);
+    const conv = this.m._get(`SELECT * FROM conversations WHERE id = ? AND kind = 'dm'`, String(convId ?? ''));
+    if (!conv || !this.m._get('SELECT 1 FROM message_orgs WHERE org_id = ? AND conversation_id = ?', orgId, conv.id)) {
+      throw err('not_found', say('找不到这个对话', 'No such conversation'), 404);
+    }
+    limit = Math.min(Math.max(Number(limit) || 100, 1), 200);
+    const mine = (id) => !!this.m._get('SELECT 1 FROM message_orgs WHERE message_id = ? AND org_id = ?', id, orgId);
+    const messages = this.m._all(
+      `SELECT m.* FROM messages m JOIN message_orgs mo ON mo.message_id = m.id AND mo.org_id = ?
+       WHERE m.conversation_id = ? AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`,
+      orgId, conv.id, Number(before_seq) || Number.MAX_SAFE_INTEGER, limit).reverse().map((row) => {
+      const v = this.m.messageView(row);
+      // A quote of something said outside the organization's part of the chat is not shown.
+      if (v.quoted && !mine(v.quoted.id)) delete v.quoted;
+      if (this.m._recallRight(actor, row, conv).as) v.can_recall = true;
+      return v;
+    });
+    const people = this.m._memberRows(conv.id);
+    // One entry an hour for each admin and chat, however often the page reloads.
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    if (!this.m._get(`SELECT 1 FROM audit WHERE actor_id = ? AND action = 'org.chat_viewed' AND target = ? AND ts > ?`, actor.id, conv.id, since)) {
+      const detail = { org: this._org(orgId).name, between: people.map((p) => p.handle) };
+      const owners = new Set(people.map((p) => this.m._ownerId(p)));
+      owners.delete(actor.id);
+      for (const owner of owners) this.m.audit(actor, 'org.chat_viewed', conv.id, detail, owner);
+    }
+    return { id: conv.id, members: people.map((p) => this.m.publicPrincipal(p)), messages };
+  }
+
   /** When an agent is deleted it leaves every organization. */
   forget(pid) {
     for (const r of this.m._all('SELECT org_id FROM org_members WHERE principal_id = ?', pid)) {

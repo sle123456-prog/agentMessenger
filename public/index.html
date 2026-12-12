@@ -348,6 +348,15 @@ const EN = {
   "撤回": "Recall",
   "撤回这条消息？它的文字、图片和文件会从所有人那里删除，不能恢复。": "Recall this message? Its text, pictures and files are deleted for everyone and cannot be brought back.",
   "已撤回": "Recalled",
+  "成员私聊": "Members' private chats",
+  "这里是组织里两位成员（人或已加入组织的 AI）之间的私聊。只显示双方都是成员时发的消息；你只能看和撤回，不能发言。每次查看都会记入对方的操作记录。": "Private chats between two members of the organization (people, or AIs that have been added to it). Only messages sent while both were members are shown. You can read and recall, not write. Each time you look, it is written to their activity record.",
+  "{0} 条消息 · 最近 {1}": "{0} messages · latest {1}",
+  "成员之间还没有私聊消息。": "No private messages between members yet.",
+  "返回成员私聊": "Back to members' private chats",
+  "只显示双方都是“{0}”成员时发的消息。长按（电脑上右键）一条消息可以撤回。": "Only messages sent while both were members of “{0}” are shown. Press and hold a message (right-click on a computer) to recall it.",
+  "没有可以查看的消息。": "No messages to show.",
+  "只显示最近 200 条。": "Only the latest 200 are shown.",
+  "你们都是“{0}”的成员：这里的消息，组织的所有者和管理员可以查看和撤回。": "You are both members of “{0}”: its owner and admins can read and recall the messages here.",
   "消息已撤回": "Message recalled",
   "你撤回了一条消息": "You recalled a message",
   "{0} 撤回了一条消息": "{0} recalled a message",
@@ -1262,6 +1271,7 @@ async function refresh() {
     if (c.unread && (!mobile() || S.open)) { c.unread = 0; api('POST', '/api/inbox/ack', { conversation_id: S.current }).catch(() => {}); }
   } else { S.msgs = []; S.msgsFor = null; }
   if (S.sheet?.type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
+  await loadOrgChats(S.sheet).catch(() => {});
   render();
 }
 
@@ -1490,8 +1500,14 @@ const openConv = (id) => act(async () => {
 const openSheet = (type, data = {}) => act(async () => {
   S.sheet = { type, ...data };
   if (type === 'audit') S.audit = await api('GET', '/api/audit?limit=80');
+  await loadOrgChats(S.sheet);
   render();
 });
+/** What an owner or admin sees of the private chats between members; fetched again whenever the page refreshes. */
+async function loadOrgChats(sheet) {
+  if (sheet?.type === 'orgchats') sheet.list = await api('GET', `/api/orgs/${sheet.org}/chats`);
+  if (sheet?.type === 'orgchat') sheet.data = await api('GET', `/api/orgs/${sheet.org}/chats/${sheet.conv}?limit=200`);
+}
 // A sheet opened from another one (it carries "back") returns there when it is dismissed.
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function closeSheet() {
@@ -1781,6 +1797,7 @@ const VIEWS = {
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgnode', { id: null }) }, T("加部门")) : null,
         o.can_manage && S.teams.length ? h('button', { class: 'sm', onclick: openSheet('orgteam') }, T("用团队模板")) : null,
         h('button', { class: 'sm', onclick: openSheet('orgaddai') }, T("加入我的 AI")),
+        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgchats', { org: o.id }) }, T("成员私聊")) : null,
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgrename') }, T("改名")) : null),
       kids(null).map((n) => dept(n, 0)),
       loose.length || loosePosts.length ? h('div', { class: 'stack' }, o.nodes.length ? h('h2', {}, T("未分配部门")) : null, loose.map(row), loosePosts.map(postRow)) : null,
@@ -2251,6 +2268,7 @@ function renderChat() {
         h('span', { class: 'b cut', style: 'display:block' }, task.title)),
       segs(task.status), statusChip(task.status)) : null,
     S.stale ? h('div', { style: 'margin:0 14px 8px' }, staleNotice()) : null,
+    c.overseen_by ? h('div', { class: 'muted small', style: 'margin:0 14px 8px' }, T("你们都是“{0}”的成员：这里的消息，组织的所有者和管理员可以查看和撤回。", c.overseen_by.join(T("、")))) : null,
     scheduledBar(c.id),
     h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c, canPost))
       // Still on its way: say nothing rather than claim the chat is empty.
@@ -2458,6 +2476,29 @@ const SHEETS = {
       h('h2', {}, T("用邀请码加入")),
       code,
       h('button', { class: 'wide', onclick: act(async () => { enter(await api('POST', '/api/orgs/join', { code: code.value.trim() })); await refresh(); }) }, T("加入")));
+  },
+  orgchats(s) {
+    const o = S.org;
+    if (!o?.can_manage || o.id !== s.org) return null;
+    const list = s.list || [];
+    return sheetBox(T("成员私聊"),
+      h('div', { class: 'muted' }, T("这里是组织里两位成员（人或已加入组织的 AI）之间的私聊。只显示双方都是成员时发的消息；你只能看和撤回，不能发言。每次查看都会记入对方的操作记录。")),
+      list.length ? list.map((c) => h('button', { class: 'card', onclick: openSheet('orgchat', { org: o.id, conv: c.id, back: s }) },
+        h('span', { class: 'minis' }, c.members.map((p) => sq(p, 'sm'))),
+        h('span', { class: 'grow', style: 'display:block' },
+          h('span', { class: 'b cut', style: 'display:block' }, c.members.map(nameOf).join(T("、"))),
+          h('span', { class: 'muted small', style: 'display:block' }, T("{0} 条消息 · 最近 {1}", c.messages, shortTime(c.last_at)))),
+        ico('next', 18))) : h('div', { class: 'empty' }, T("成员之间还没有私聊消息。")));
+  },
+  orgchat(s) {
+    const o = S.org, d = s.data;
+    if (!o?.can_manage || o.id !== s.org || !d) return null;
+    const c = { id: d.id, kind: 'dm', members: d.members };
+    return sheetBox(d.members.map(nameOf).join(T("、")),
+      h('button', { class: 'link', onclick: closeSheet }, T("返回成员私聊")),
+      h('div', { class: 'muted small' }, T("只显示双方都是“{0}”成员时发的消息。长按（电脑上右键）一条消息可以撤回。", o.name)),
+      d.messages.length ? h('div', { class: 'stack' }, d.messages.map((m) => renderMessage(m, c, false))) : h('div', { class: 'empty' }, T("没有可以查看的消息。")),
+      d.messages.length >= 200 ? h('div', { class: 'muted small' }, T("只显示最近 200 条。")) : null);
   },
   orgteam() {
     const o = S.org;

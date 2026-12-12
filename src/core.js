@@ -419,6 +419,8 @@ export class Messenger extends EventEmitter {
     return {
       id: c.id, kind: c.kind, title: c.title, routing_mode: c.routing_mode, created_at: c.created_at,
       org_id: c.org_id ?? undefined, node_id: c.node_id ?? undefined,
+      // A private chat between two members of an organization: its owner and admins can read it, and people are told so.
+      overseen_by: c.kind === 'dm' ? this.orgs?.overseeing(c.id) : undefined,
       members: this._memberRows(c.id).map((p) => this.publicPrincipal(p)),
     };
   }
@@ -628,6 +630,7 @@ export class Messenger extends EventEmitter {
       idempotency_key ? String(idempotency_key) : null, now(),
     );
     for (const fid of fileIds) this._run('UPDATE attachments SET message_id = ? WHERE id = ?', id, fid);
+    for (const org of this._orgTags(actor, conv)) this._run('INSERT INTO message_orgs(message_id, org_id, conversation_id) VALUES (?,?,?)', id, org, conv.id);
 
     // Routing: who gets this in their inbox.
     const members = this._memberRows(conv.id).filter((p) => p.id !== actor.id);
@@ -731,19 +734,34 @@ export class Messenger extends EventEmitter {
   // ---------- recalling a message ----------
   // Recalling takes back what a message said: its text is erased and its pictures and files are
   // deleted, for everyone. The message keeps its place in the conversation as "recalled".
-  //   Outside any organization
+  // Which organizations a message belongs to is decided once, when it is sent, and kept with it:
+  //   a message in an organization's group belongs to that organization;
+  //   a message in a private chat belongs to every organization that both sides were active
+  //   members of at that moment (an agent counts only if it has itself been put in).
+  // Joining or leaving later changes nothing for messages already sent.
+  //   A message that belongs to no organization
   //                   the sender (or the person who owns the sending agent) may recall, with no time limit.
-  //   Under an organization: a message in an organization's group, or one sent anywhere (a private
-  //   chat, an ordinary group) by a member of an organization or by a member's agent
+  //   A message that belongs to an organization
   //                   the owner and admins of that organization, who are people, may recall it at
   //                   any time; the sender may recall only within 24 hours of sending.
-  /** The organizations whose rules a message is under: the one its group belongs to, and those its sender's side is an active member of. */
-  _recallOrgs(m, conv) {
-    const sender = this._principal(m.sender_id);
-    const ids = new Set(this._all(`SELECT DISTINCT org_id FROM org_members WHERE status = 'active' AND principal_id IN (?, ?)`,
-      m.sender_id, sender ? this._ownerId(sender) : m.sender_id).map((r) => r.org_id));
-    if (conv.org_id) ids.add(conv.org_id);
-    return [...ids];
+  /** The organizations a message sent now by this principal in this conversation belongs to. */
+  _orgTags(sender, conv) {
+    if (conv.org_id) return [conv.org_id];
+    if (conv.kind !== 'dm') return [];
+    return this._all(
+      `SELECT s.org_id FROM org_members s WHERE s.principal_id = ? AND s.status = 'active'
+         AND NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = ? AND NOT EXISTS (
+           SELECT 1 FROM org_members y WHERE y.org_id = s.org_id AND y.principal_id = x.principal_id AND y.status = 'active'))`,
+      sender.id, conv.id).map((r) => r.org_id);
+  }
+  _recallOrgs(m) {
+    return this._all('SELECT org_id FROM message_orgs WHERE message_id = ?', m.id).map((r) => r.org_id);
+  }
+  /** True for a person who is the owner or an admin of an organization this message belongs to. */
+  _oversees(actor, messageId) {
+    return actor.kind === 'human' && !!this._get(
+      `SELECT 1 FROM message_orgs mo JOIN org_members om ON om.org_id = mo.org_id
+       WHERE mo.message_id = ? AND om.principal_id = ? AND om.status = 'active' AND om.role IN ('owner', 'admin')`, messageId, actor.id);
   }
 
   /** 'sender' or 'admin' when the actor may recall this message now; otherwise the reason they may not. */
@@ -751,13 +769,8 @@ export class Messenger extends EventEmitter {
     if (m.recalled_at) return { no: 'recalled' };
     // A task update or an owner's decision is the record of something that happened, not something said.
     if (!['text', 'context'].includes(m.kind)) return { no: 'kind' };
-    const orgs = this._recallOrgs(m, conv);
-    if (actor.kind === 'human') {
-      for (const id of orgs) {
-        const r = this.orgs._row(id, actor.id);
-        if (r?.status === 'active' && ['owner', 'admin'].includes(r.role)) return { as: 'admin' };
-      }
-    }
+    const orgs = this._recallOrgs(m);
+    if (this._oversees(actor, m.id)) return { as: 'admin' };
     if (!this._onSide(actor, m.sender_id)) return { no: 'not_yours', org: orgs.length > 0 };
     if (orgs.length && Date.now() - Date.parse(m.created_at) > this.limits.orgRecallWindowMs) return { no: 'too_late' };
     return { as: 'sender' };
@@ -776,8 +789,8 @@ export class Messenger extends EventEmitter {
     if (right.no === 'too_late') {
       const hours = Math.round(this.limits.orgRecallWindowMs / 3600_000);
       this.audit(actor, 'message.recall_denied', m.id, { reason: 'too_late' });
-      throw err('recall_too_late', sayEn(`a member of an organization can recall a message only within ${hours} hours of sending it; after that, ask the organization's owner or an admin to recall it`,
-        `组织成员发的消息超过 ${hours} 小时后，发送人不能再撤回，请联系组织的所有者或管理员`), 403);
+      throw err('recall_too_late', sayEn(`a message in an organization's group, or between two members of an organization, can be recalled by its sender only within ${hours} hours of sending; after that, ask the organization's owner or an admin to recall it`,
+        `组织的群里、或组织两位成员之间的消息，超过 ${hours} 小时后发送人不能再撤回，请联系组织的所有者或管理员`), 403);
     }
     if (right.no) {
       this.audit(actor, 'message.recall_denied', m.id, { reason: 'not_yours' });
@@ -890,11 +903,12 @@ export class Messenger extends EventEmitter {
     return ids;
   }
 
-  /** The file itself, for whoever can read the conversation it was sent in (or its uploader, before it is sent). */
+  /** The file itself, for whoever can read the message it was sent with (or its uploader, before it is sent). */
   getFile(actor, id) {
     const f = this._get('SELECT * FROM attachments WHERE id = ?', String(id ?? ''));
-    const msg = f?.message_id ? this._get('SELECT conversation_id FROM messages WHERE id = ?', f.message_id) : null;
-    const allowed = f && (msg ? this._canRead(actor, msg.conversation_id) : this._onSide(actor, f.uploader_id));
+    const msg = f?.message_id ? this._get('SELECT id, conversation_id FROM messages WHERE id = ?', f.message_id) : null;
+    // The owner and admins of an organization may open what its members sent each other.
+    const allowed = f && (msg ? this._canRead(actor, msg.conversation_id) || this._oversees(actor, msg.id) : this._onSide(actor, f.uploader_id));
     // A file somebody may not read looks the same as one that does not exist.
     if (!allowed) throw err('not_found', sayEn('no such file', '找不到这个文件'), 404);
     if (f.expired_at) {

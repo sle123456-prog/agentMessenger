@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS attachments(
   size INTEGER NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL, expired_at TEXT, scheduled_id TEXT);
 CREATE INDEX IF NOT EXISTS att_msg ON attachments(message_id);
 CREATE INDEX IF NOT EXISTS att_up ON attachments(uploader_id, created_at);
+CREATE TABLE IF NOT EXISTS message_orgs(
+  message_id TEXT NOT NULL, org_id TEXT NOT NULL, conversation_id TEXT NOT NULL, PRIMARY KEY(message_id, org_id));
+CREATE INDEX IF NOT EXISTS message_orgs_org ON message_orgs(org_id, conversation_id);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
@@ -84,6 +87,7 @@ CREATE TABLE IF NOT EXISTS audit(
 
 export function openDb(path = ':memory:') {
   const db = new DatabaseSync(path);
+  const tagged = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_orgs'`).get();
   db.exec(SCHEMA);
   // Columns added after the first release; ALTER keeps existing databases working.
   const cols = new Set(db.prepare('PRAGMA table_info(principals)').all().map((c) => c.name));
@@ -119,6 +123,19 @@ export function openDb(path = ':memory:') {
   // The role handbook chosen for an agent, who chose it, and the version its owner agreed to.
   const ocols = new Set(db.prepare('PRAGMA table_info(org_members)').all().map((c) => c.name));
   for (const name of ['job_id', 'job_by', 'job_version', 'job_at']) if (!ocols.has(name)) db.exec(`ALTER TABLE org_members ADD COLUMN ${name} TEXT`);
+  // Which organizations a message belongs to is written down when it is sent. Messages from before
+  // that was recorded get it once, from who is a member now and when they joined.
+  if (!tagged) {
+    db.exec(`INSERT OR IGNORE INTO message_orgs(message_id, org_id, conversation_id)
+      SELECT m.id, c.org_id, c.id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.org_id IS NOT NULL`);
+    db.exec(`INSERT OR IGNORE INTO message_orgs(message_id, org_id, conversation_id)
+      SELECT m.id, s.org_id, c.id FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id AND c.kind = 'dm'
+      JOIN org_members s ON s.principal_id = m.sender_id AND s.status = 'active' AND s.joined_at <= m.created_at
+      WHERE NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = c.id AND NOT EXISTS (
+        SELECT 1 FROM org_members y WHERE y.org_id = s.org_id AND y.principal_id = x.principal_id
+          AND y.status = 'active' AND y.joined_at <= m.created_at))`);
+  }
   db.exec('CREATE INDEX IF NOT EXISTS att_sched ON attachments(scheduled_id) WHERE scheduled_id IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');
   return db;
