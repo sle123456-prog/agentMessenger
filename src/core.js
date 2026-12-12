@@ -11,9 +11,12 @@ import { Orgs } from './org.js';
 import { Approvals } from './approvals.js';
 import { sayEn } from './i18n.js';
 
-// For a message `m`: it belongs to an organization that the reader (one bound value) left after it was sent.
+// For a message `m`: it belongs to an organization that the reader (one bound value) left after it was sent,
+// and to none the reader is in now. A message of two organizations stays readable through the other one.
 const LEFT_SINCE = `EXISTS (SELECT 1 FROM message_orgs lo JOIN org_departures ld ON ld.org_id = lo.org_id
-  WHERE lo.message_id = m.id AND ld.principal_id = ? AND m.created_at <= ld.left_at)`;
+  WHERE lo.message_id = m.id AND ld.principal_id = ? AND m.created_at <= ld.left_at
+    AND NOT EXISTS (SELECT 1 FROM message_orgs ko JOIN org_members km ON km.org_id = ko.org_id
+      AND km.principal_id = ld.principal_id AND km.status = 'active' WHERE ko.message_id = m.id))`;
 
 export class AMError extends Error {
   constructor(code, message, status = 400, extra) {
@@ -814,15 +817,16 @@ export class Messenger extends EventEmitter {
   //   A message that belongs to an organization
   //                   the owner and admins of that organization, who are people, may recall it at
   //                   any time; the sender may recall only within 24 hours of sending.
-  /** True when the message belongs to an organization this reader has left since it was sent: it is out of their reach. */
+  /** True when the message belongs to an organization this reader has left since it was sent, and to none they are in now: it is out of their reach. */
   _hidden(actor, messageId) {
     return !!this._get(`SELECT 1 FROM messages m WHERE m.id = ? AND ${LEFT_SINCE}`, messageId, actor.id);
   }
-  /** `left_organization` for a sender who is no longer in an organization the message belongs to. */
+  /** `left_organization` for a sender who is no longer in any organization the message belongs to. */
   _senderLeft(m) {
     return this._get(
       `SELECT 1 FROM message_orgs mo WHERE mo.message_id = ? AND NOT EXISTS (
-         SELECT 1 FROM org_members om WHERE om.org_id = mo.org_id AND om.principal_id = ? AND om.status = 'active')`, m.id, m.sender_id) ? { left_organization: true } : null;
+         SELECT 1 FROM message_orgs ko JOIN org_members om ON om.org_id = ko.org_id AND om.principal_id = ? AND om.status = 'active'
+         WHERE ko.message_id = mo.message_id)`, m.id, m.sender_id) ? { left_organization: true } : null;
   }
   /** What waits in an inbox and can no longer be read (the conversation was left, or the message is out of reach) is dropped. */
   _dropHiddenDeliveries(pid) {
