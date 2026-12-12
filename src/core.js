@@ -419,8 +419,9 @@ export class Messenger extends EventEmitter {
     return {
       id: c.id, kind: c.kind, title: c.title, routing_mode: c.routing_mode, created_at: c.created_at,
       org_id: c.org_id ?? undefined, node_id: c.node_id ?? undefined,
-      // A private chat between two members of an organization: its owner and admins can read it, and people are told so.
-      overseen_by: c.kind === 'dm' ? this.orgs?.overseeing(c.id) : undefined,
+      // A private chat or an ordinary group with two or more members of one organization: its owner
+      // and admins can read and recall what those members send here, and people are told so.
+      overseen_by: c.org_id ? undefined : this.orgs?.overseeing(c.id),
       members: this._memberRows(c.id).map((p) => this.publicPrincipal(p)),
     };
   }
@@ -440,10 +441,24 @@ export class Messenger extends EventEmitter {
     return c;
   }
 
-  createGroup(actor, { title, members = [], routing_mode = 'mention' } = {}) {
+  /**
+   * Bringing a second member of an organization into a group puts what its members say there under
+   * that organization. A person doing so on the page is told first and has to say yes.
+   */
+  _confirmOversight(ids, before, acknowledged) {
+    const had = new Set(before);
+    const names = (this.orgs?.overseeingAmong(ids) ?? []).filter((n) => !had.has(n));
+    if (!names.length || acknowledged) return;
+    throw err('oversight_notice', sayEn(
+      `this puts two or more members of ${names.map((n) => `"${n}"`).join(', ')} in the group: from then on its owner and admins can read and recall what its members send here, and those members can recall their own messages only within 24 hours`,
+      `这样群里就有两位或更多“${names.join('”、“')}”的成员：之后该组织的所有者和管理员可以查看和撤回本组织成员在这个群里发的消息，这些成员自己只能撤回 24 小时内发的`), 409, { orgs: names });
+  }
+
+  createGroup(actor, { title, members = [], routing_mode = 'mention', acknowledged } = {}, { ask = false } = {}) {
     if (!['mention', 'all'].includes(routing_mode)) throw err('invalid', 'routing_mode must be mention or all');
     const invitees = [...new Set(members)].map((m) => this.resolve(m)).filter((p) => p.id !== actor.id);
     for (const p of invitees) this.requireContact(actor, p);
+    if (ask) this._confirmOversight([actor.id, ...invitees.map((p) => p.id)], [], acknowledged);
     const id = newId('conv');
     this._run('INSERT INTO conversations(id, kind, title, routing_mode, created_by, created_at) VALUES (?,?,?,?,?,?)',
       id, 'group', String(title || 'Untitled group').slice(0, 120), routing_mode, actor.id, now());
@@ -457,12 +472,16 @@ export class Messenger extends EventEmitter {
     return this.conversationView(this._conv(id));
   }
 
-  inviteMember(actor, convId, ref) {
+  inviteMember(actor, convId, ref, { ask = false, acknowledged } = {}) {
     const c = this._conv(convId);
     if (c.kind !== 'group') throw err('invalid', sayEn('cannot invite into a DM', '私聊不能邀请成员'));
     if (!this._isMember(convId, actor.id)) throw err('forbidden', sayEn('only members can invite', '只有成员才能邀请'), 403);
     const p = this.resolve(ref);
     this.requireContact(actor, p);
+    if (ask && !c.org_id && !this._isMember(convId, p.id)) {
+      const ids = this._memberRows(convId).map((x) => x.id);
+      this._confirmOversight([...ids, p.id], this.orgs?.overseeingAmong(ids) ?? [], acknowledged);
+    }
     this._addMember(convId, p.id);
     this.audit(actor, 'conversation.member_added', convId, { member: p.handle }, this._ownerId(p));
     this.emit('activity', { audience: this._audience(convId) });
@@ -736,8 +755,12 @@ export class Messenger extends EventEmitter {
   // deleted, for everyone. The message keeps its place in the conversation as "recalled".
   // Which organizations a message belongs to is decided once, when it is sent, and kept with it:
   //   a message in an organization's group belongs to that organization;
-  //   a message in a private chat belongs to every organization that both sides were active
-  //   members of at that moment (an agent counts only if it has itself been put in).
+  //   a message in a private chat or an ordinary group belongs to every organization that the
+  //   sender and at least one other member of the conversation were active members of at that
+  //   moment (an agent counts only if it has itself been put in).
+  // So a group made up of colleagues is run like the organization's own groups; in a group with
+  // outsiders each organization reaches what its own members say and nothing else; and a group
+  // with a single member of an organization is nobody's but its members'.
   // Joining or leaving later changes nothing for messages already sent.
   //   A message that belongs to no organization
   //                   the sender (or the person who owns the sending agent) may recall, with no time limit.
@@ -747,11 +770,11 @@ export class Messenger extends EventEmitter {
   /** The organizations a message sent now by this principal in this conversation belongs to. */
   _orgTags(sender, conv) {
     if (conv.org_id) return [conv.org_id];
-    if (conv.kind !== 'dm') return [];
     return this._all(
       `SELECT s.org_id FROM org_members s WHERE s.principal_id = ? AND s.status = 'active'
-         AND NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = ? AND NOT EXISTS (
-           SELECT 1 FROM org_members y WHERE y.org_id = s.org_id AND y.principal_id = x.principal_id AND y.status = 'active'))`,
+         AND EXISTS (SELECT 1 FROM members x JOIN org_members y ON y.principal_id = x.principal_id
+           AND y.org_id = s.org_id AND y.status = 'active'
+           WHERE x.conversation_id = ? AND x.principal_id <> s.principal_id)`,
       sender.id, conv.id).map((r) => r.org_id);
   }
   _recallOrgs(m) {
@@ -789,8 +812,8 @@ export class Messenger extends EventEmitter {
     if (right.no === 'too_late') {
       const hours = Math.round(this.limits.orgRecallWindowMs / 3600_000);
       this.audit(actor, 'message.recall_denied', m.id, { reason: 'too_late' });
-      throw err('recall_too_late', sayEn(`a message in an organization's group, or between two members of an organization, can be recalled by its sender only within ${hours} hours of sending; after that, ask the organization's owner or an admin to recall it`,
-        `组织的群里、或组织两位成员之间的消息，超过 ${hours} 小时后发送人不能再撤回，请联系组织的所有者或管理员`), 403);
+      throw err('recall_too_late', sayEn(`a message in an organization's group, or sent where another member of the sender's organization is in the conversation, can be recalled by its sender only within ${hours} hours of sending; after that, ask the organization's owner or an admin to recall it`,
+        `组织的群里的消息，以及和同组织成员在同一个私聊或群里发的消息，超过 ${hours} 小时后发送人不能再撤回，请联系组织的所有者或管理员`), 403);
     }
     if (right.no) {
       this.audit(actor, 'message.recall_denied', m.id, { reason: 'not_yours' });

@@ -348,11 +348,16 @@ const EN = {
   "撤回": "Recall",
   "撤回这条消息？它的文字、图片和文件会从所有人那里删除，不能恢复。": "Recall this message? Its text, pictures and files are deleted for everyone and cannot be brought back.",
   "已撤回": "Recalled",
-  "成员私聊": "Members' private chats",
-  "这里是组织里两位成员（人或已加入组织的 AI）之间的私聊。只显示双方都是成员时发的消息；你只能看和撤回，不能发言。每次查看都会记入对方的操作记录。": "Private chats between two members of the organization (people, or AIs that have been added to it). Only messages sent while both were members are shown. You can read and recall, not write. Each time you look, it is written to their activity record.",
+  "成员的私聊和群": "Members' chats and groups",
+  "这里是组织成员（人或已加入组织的 AI）之间的私聊，以及有两位或更多成员在里面的普通群。只显示属于本组织的消息：私聊里双方都是成员时发的，群里本组织成员在有其他成员在场时发的。你只能看和撤回，不能发言。每次查看都会记入发消息的人的操作记录。": "Private chats between members of the organization (people, or AIs that have been added to it), and ordinary groups with two or more members in them. Only the organization's messages are shown: in a private chat, those sent while both were members; in a group, those its members sent while another member was in it. You can read and recall, not write. Each time you look, it is written to the senders' activity record.",
+  "群 · {0}": "Group · {0}",
+  "只显示“{0}”的成员在这个群里发的、属于本组织的消息；其他人发的看不到。长按（电脑上右键）一条消息可以撤回。": "Only messages that members of “{0}” sent in this group as part of the organization are shown; what others sent is not. Press and hold a message (right-click on a computer) to recall it.",
+  "这个群里有多位“{0}”的成员：该组织成员在这里发的消息，组织的所有者和管理员可以查看和撤回。": "Several members of “{0}” are in this group: what that organization's members send here can be read and recalled by its owner and admins.",
+  "{0}。\n\n继续吗？": "{0}.\n\nContinue?",
+  "已取消，没有改动。": "Cancelled; nothing was changed.",
   "{0} 条消息 · 最近 {1}": "{0} messages · latest {1}",
-  "成员之间还没有私聊消息。": "No private messages between members yet.",
-  "返回成员私聊": "Back to members' private chats",
+  "成员之间还没有这样的消息。": "No such messages between members yet.",
+  "返回成员的私聊和群": "Back to members' chats and groups",
   "只显示双方都是“{0}”成员时发的消息。长按（电脑上右键）一条消息可以撤回。": "Only messages sent while both were members of “{0}” are shown. Press and hold a message (right-click on a computer) to recall it.",
   "没有可以查看的消息。": "No messages to show.",
   "只显示最近 200 条。": "Only the latest 200 are shown.",
@@ -890,6 +895,17 @@ async function api(method, path, body) {
   const json = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(json.message || json.error || res.statusText); e.code = json.error; e.data = json; throw e; }
   return json;
+}
+/**
+ * Putting a second member of an organization into a group places it under that organization.
+ * The server says so first; the person reads it and decides, and only then is the request sent again.
+ */
+async function overseenOk(send) {
+  try { return await send(); } catch (e) {
+    if (e.code !== 'oversight_notice') throw e;
+    if (!confirm(T("{0}。\n\n继续吗？", e.message))) throw new Error(T("已取消，没有改动。"));
+    return send(true);
+  }
 }
 toast.ok = (msg) => toast(msg, true);
 /** Say what went wrong where the person is looking: inside the open sheet if there is one. */
@@ -1797,7 +1813,7 @@ const VIEWS = {
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgnode', { id: null }) }, T("加部门")) : null,
         o.can_manage && S.teams.length ? h('button', { class: 'sm', onclick: openSheet('orgteam') }, T("用团队模板")) : null,
         h('button', { class: 'sm', onclick: openSheet('orgaddai') }, T("加入我的 AI")),
-        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgchats', { org: o.id }) }, T("成员私聊")) : null,
+        o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgchats', { org: o.id }) }, T("成员的私聊和群")) : null,
         o.can_manage ? h('button', { class: 'sm', onclick: openSheet('orgrename') }, T("改名")) : null),
       kids(null).map((n) => dept(n, 0)),
       loose.length || loosePosts.length ? h('div', { class: 'stack' }, o.nodes.length ? h('h2', {}, T("未分配部门")) : null, loose.map(row), loosePosts.map(postRow)) : null,
@@ -2268,7 +2284,9 @@ function renderChat() {
         h('span', { class: 'b cut', style: 'display:block' }, task.title)),
       segs(task.status), statusChip(task.status)) : null,
     S.stale ? h('div', { style: 'margin:0 14px 8px' }, staleNotice()) : null,
-    c.overseen_by ? h('div', { class: 'muted small', style: 'margin:0 14px 8px' }, T("你们都是“{0}”的成员：这里的消息，组织的所有者和管理员可以查看和撤回。", c.overseen_by.join(T("、")))) : null,
+    c.overseen_by ? h('div', { class: 'muted small', style: 'margin:0 14px 8px' }, c.kind === 'dm'
+      ? T("你们都是“{0}”的成员：这里的消息，组织的所有者和管理员可以查看和撤回。", c.overseen_by.join(T("、")))
+      : T("这个群里有多位“{0}”的成员：该组织成员在这里发的消息，组织的所有者和管理员可以查看和撤回。", c.overseen_by.join(T("、")))) : null,
     scheduledBar(c.id),
     h('div', { id: 'msgs', 'data-conv': c.id }, S.msgs.length ? S.msgs.map((m) => renderMessage(m, c, canPost))
       // Still on its way: say nothing rather than claim the chat is empty.
@@ -2481,22 +2499,24 @@ const SHEETS = {
     const o = S.org;
     if (!o?.can_manage || o.id !== s.org) return null;
     const list = s.list || [];
-    return sheetBox(T("成员私聊"),
-      h('div', { class: 'muted' }, T("这里是组织里两位成员（人或已加入组织的 AI）之间的私聊。只显示双方都是成员时发的消息；你只能看和撤回，不能发言。每次查看都会记入对方的操作记录。")),
+    return sheetBox(T("成员的私聊和群"),
+      h('div', { class: 'muted' }, T("这里是组织成员（人或已加入组织的 AI）之间的私聊，以及有两位或更多成员在里面的普通群。只显示属于本组织的消息：私聊里双方都是成员时发的，群里本组织成员在有其他成员在场时发的。你只能看和撤回，不能发言。每次查看都会记入发消息的人的操作记录。")),
       list.length ? list.map((c) => h('button', { class: 'card', onclick: openSheet('orgchat', { org: o.id, conv: c.id, back: s }) },
         h('span', { class: 'minis' }, c.members.map((p) => sq(p, 'sm'))),
         h('span', { class: 'grow', style: 'display:block' },
-          h('span', { class: 'b cut', style: 'display:block' }, c.members.map(nameOf).join(T("、"))),
+          h('span', { class: 'b cut', style: 'display:block' }, c.kind === 'group' ? T("群 · {0}", c.title) : c.members.map(nameOf).join(T("、"))),
           h('span', { class: 'muted small', style: 'display:block' }, T("{0} 条消息 · 最近 {1}", c.messages, shortTime(c.last_at)))),
-        ico('next', 18))) : h('div', { class: 'empty' }, T("成员之间还没有私聊消息。")));
+        ico('next', 18))) : h('div', { class: 'empty' }, T("成员之间还没有这样的消息。")));
   },
   orgchat(s) {
     const o = S.org, d = s.data;
     if (!o?.can_manage || o.id !== s.org || !d) return null;
-    const c = { id: d.id, kind: 'dm', members: d.members };
-    return sheetBox(d.members.map(nameOf).join(T("、")),
-      h('button', { class: 'link', onclick: closeSheet }, T("返回成员私聊")),
-      h('div', { class: 'muted small' }, T("只显示双方都是“{0}”成员时发的消息。长按（电脑上右键）一条消息可以撤回。", o.name)),
+    const c = { id: d.id, kind: d.kind, members: d.members };
+    return sheetBox(d.kind === 'group' ? T("群 · {0}", d.title) : d.members.map(nameOf).join(T("、")),
+      h('button', { class: 'link', onclick: closeSheet }, T("返回成员的私聊和群")),
+      h('div', { class: 'muted small' }, d.kind === 'group'
+        ? T("只显示“{0}”的成员在这个群里发的、属于本组织的消息；其他人发的看不到。长按（电脑上右键）一条消息可以撤回。", o.name)
+        : T("只显示双方都是“{0}”成员时发的消息。长按（电脑上右键）一条消息可以撤回。", o.name)),
       d.messages.length ? h('div', { class: 'stack' }, d.messages.map((m) => renderMessage(m, c, false))) : h('div', { class: 'empty' }, T("没有可以查看的消息。")),
       d.messages.length >= 200 ? h('div', { class: 'muted small' }, T("只显示最近 200 条。")) : null);
   },
@@ -2895,7 +2915,7 @@ const SHEETS = {
       h('button', { class: 'primary wide', onclick: act(async () => {
         if (!title.value.trim()) throw new Error(T("请填写群名称"));
         const members = [...new Set([...s.members, ...extra.value.split(/[,，\s]+/).map((x) => x.replace(/^@/, '')).filter(Boolean)])];
-        const g = await api('POST', '/api/conversations', { title: title.value.trim(), members, routing_mode: all.checked ? 'all' : 'mention' });
+        const g = await overseenOk((acknowledged) => api('POST', '/api/conversations', { title: title.value.trim(), members, routing_mode: all.checked ? 'all' : 'mention', acknowledged }));
         await openConv(g.id)();
       }) }, T("建群")));
   },
@@ -2905,7 +2925,7 @@ const SHEETS = {
     const who = field('invite-handle', { placeholder: T("对方的用户名"), autocapitalize: 'none', spellcheck: 'false' });
     const invite = (hd) => act(async () => {
       if (!hd) throw new Error(T("请填写对方的用户名"));
-      await api('POST', `/api/conversations/${c.id}/members`, { handle: hd }); toast.ok(T("已邀请 @{0}", hd)); S.sheet = null; await refresh();
+      await overseenOk((acknowledged) => api('POST', `/api/conversations/${c.id}/members`, { handle: hd, acknowledged })); toast.ok(T("已邀请 @{0}", hd)); S.sheet = null; await refresh();
     });
     return sheetBox(T("邀请进群"),
       picks((hd) => invite(hd)(), () => false, c.members.map((m) => m.handle)),

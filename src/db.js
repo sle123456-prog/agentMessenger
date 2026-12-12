@@ -135,6 +135,14 @@ export function openDb(path = ':memory:') {
       WHERE NOT EXISTS (SELECT 1 FROM members x WHERE x.conversation_id = c.id AND NOT EXISTS (
         SELECT 1 FROM org_members y WHERE y.org_id = s.org_id AND y.principal_id = x.principal_id
           AND y.status = 'active' AND y.joined_at <= m.created_at))`);
+    // An ordinary group: the sender and at least one other of today's members were in the organization.
+    db.exec(`INSERT OR IGNORE INTO message_orgs(message_id, org_id, conversation_id)
+      SELECT m.id, s.org_id, c.id FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id AND c.kind = 'group' AND c.org_id IS NULL
+      JOIN org_members s ON s.principal_id = m.sender_id AND s.status = 'active' AND s.joined_at <= m.created_at
+      WHERE EXISTS (SELECT 1 FROM members x JOIN org_members y ON y.principal_id = x.principal_id
+        AND y.org_id = s.org_id AND y.status = 'active' AND y.joined_at <= m.created_at
+        WHERE x.conversation_id = c.id AND x.principal_id <> m.sender_id)`);
   }
   db.exec('CREATE INDEX IF NOT EXISTS att_sched ON attachments(scheduled_id) WHERE scheduled_id IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS principals_email ON principals(email) WHERE email IS NOT NULL');

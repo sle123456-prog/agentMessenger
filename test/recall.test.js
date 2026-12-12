@@ -1,8 +1,9 @@
 // Recalling a message: its text and files are gone for everyone and the conversation shows that
 // something was recalled. A message that belongs to no organization the sender may recall at any
-// time. A message in an organization's group, or in a private chat between two of its members,
-// belongs to that organization from the moment it is sent: its owner and admins (people) may recall
-// it and read it, and the sender may recall it only within 24 hours.
+// time. A message in an organization's group, or sent in a private chat or an ordinary group while
+// another member of the sender's organization is in it, belongs to that organization from the moment
+// it is sent: its owner and admins (people) may recall it and read it, and the sender may recall it
+// only within 24 hours.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Messenger } from '../src/core.js';
@@ -183,12 +184,90 @@ test('a private chat between two members belongs to the organization; a chat wit
   assert.throws(() => m.recallMessage(admBot, placed.id), code('not_found')); // an admin's agent has no say
   m.recallMessage(adm, placed.id);
 
-  // An ordinary group, even one of colleagues only, is not the organization's.
+});
+
+test('an ordinary group of colleagues only is run like a group of the organization', () => {
+  const { m, boss, adm, bob, cat, out, org } = acme();
   const g = m.createGroup(bob, { title: 'lunch', members: ['@cat'] });
-  const inGroup = m.sendMessage(bob, { to: g.id, text: 'noodles?' });
-  age(m, inGroup.id, 25);
-  assert.throws(() => m.recallMessage(boss, inGroup.id), code('not_found'));
-  assert.ok(m.recallMessage(bob, inGroup.id).recalled);
+  assert.deepEqual(g.overseen_by, ['Acme']);
+  const fresh = m.sendMessage(cat, { to: g.id, text: 'rice?' });
+  const old = m.sendMessage(bob, { to: g.id, text: 'noodles?' });
+  age(m, old.id, 25);
+  assert.throws(() => m.recallMessage(bob, old.id), code('recall_too_late'));
+  assert.throws(() => m.recallMessage(out, old.id), code('not_found'));
+  // The admin is not in the group, and reads and recalls all of it from the organization's page.
+  assert.deepEqual(m.orgs.chats(adm, org.id).map((c) => [c.kind, c.title, c.messages]), [['group', 'lunch', 2]]);
+  assert.deepEqual(m.orgs.chatHistory(adm, org.id, g.id).messages.map((x) => [x.text, !!x.can_recall]), [['rice?', true], ['noodles?', true]]);
+  assert.throws(() => m.history(adm, g.id), code('forbidden'));
+  assert.equal(m.recallMessage(adm, old.id).recalled.by.handle, 'adm');
+  assert.ok(m.recallMessage(cat, fresh.id).recalled.by_sender);
+  assert.ok(boss.id);
+});
+
+test('in a group with outsiders each organization reaches only what its own members send', () => {
+  const { m, human, boss, adm, bob, cat, pal, out, org, other, join } = acme();
+  const dee = human('dee');
+  join(dee, other, out);
+  for (const p of [cat, dee, out]) friends(m, bob, p === cat ? pal : p);
+  const g = m.createGroup(bob, { title: 'deal', members: ['@cat', '@pal', '@dee', '@out'] });
+  assert.deepEqual(g.overseen_by, ['Acme', 'Other']);
+  const fromBob = m.sendMessage(bob, { to: g.id, text: 'from Acme' });
+  const fromPal = m.sendMessage(pal, { to: g.id, text: 'from nobody', reply_to: fromBob.id });
+  const fromDee = m.sendMessage(dee, { to: g.id, text: 'from Other', reply_to: fromPal.id });
+  for (const x of [fromBob, fromPal, fromDee]) age(m, x.id, 25);
+
+  // Members of an organization: 24 hours. The outsider: no limit, and no admin over them.
+  assert.throws(() => m.recallMessage(bob, fromBob.id), code('recall_too_late'));
+  assert.throws(() => m.recallMessage(dee, fromDee.id), code('recall_too_late'));
+  for (const who of [boss, adm]) assert.throws(() => m.recallMessage(who, fromPal.id), code('not_found'));
+  assert.throws(() => m.recallMessage(out, fromPal.id), code('forbidden')); // out is in the group, and still has no say
+  // Each admin sees their own members' messages only; a quote of anything else is left out.
+  assert.deepEqual(m.orgs.chatHistory(adm, org.id, g.id).messages.map((x) => x.text), ['from Acme']);
+  assert.deepEqual(m.orgs.chats(out, other.id), []); // out is in the group and reads it there
+  m.orgs.updateMember(out, other.id, '@dee', { role: 'admin' });
+  m._run('DELETE FROM members WHERE conversation_id = ? AND principal_id = ?', g.id, dee.id);
+  const theirs = m.orgs.chatHistory(dee, other.id, g.id).messages;
+  assert.deepEqual(theirs.map((x) => [x.text, x.quoted]), [['from Other', undefined]]);
+  assert.doesNotMatch(JSON.stringify(theirs), /from Acme|from nobody/);
+  // Only the people whose messages were read find the look in their record.
+  assert.equal(m.listAudit(bob).filter((a) => a.action === 'org.chat_viewed' && a.target === g.id && a.actor === 'adm').length, 1);
+  assert.equal(m.listAudit(pal).filter((a) => a.action === 'org.chat_viewed').length, 0);
+  // Across organizations nobody reaches.
+  assert.throws(() => m.recallMessage(boss, fromDee.id), code('not_found'));
+  assert.throws(() => m.recallMessage(out, fromBob.id), code('forbidden'));
+  assert.ok(m.recallMessage(adm, fromBob.id).recalled);
+  assert.ok(m.recallMessage(out, fromDee.id).recalled);
+  assert.ok(m.recallMessage(pal, fromPal.id).recalled.by_sender);
+});
+
+test('a group with one member of an organization is private until a second one is brought in, and the person inviting is told first', () => {
+  const { m, bob, cat, pal, boss, org } = acme();
+  const g = m.createGroup(bob, { title: 'friends', members: ['@pal'] });
+  assert.equal(g.overseen_by, undefined);
+  const alone = m.sendMessage(bob, { to: g.id, text: 'while alone' });
+  age(m, alone.id, 25);
+
+  // On the page the invitation is held back until the person has read what it means.
+  assert.throws(() => m.inviteMember(bob, g.id, '@cat', { ask: true }), (e) => e.code === 'oversight_notice' && e.status === 409 && e.extra.orgs[0] === 'Acme');
+  assert.equal(m.history(bob, g.id).length, 1);
+  assert.equal(m._isMember(g.id, cat.id), false);
+  assert.deepEqual(m.inviteMember(bob, g.id, '@cat', { ask: true, acknowledged: true }).overseen_by, ['Acme']);
+  // A third colleague changes nothing more, so nothing is asked.
+  assert.ok(m.inviteMember(bob, g.id, '@boss', { ask: true }));
+  // The same when a group starts out with a colleague in it; an agent is not held back, and reads it in the result.
+  assert.throws(() => m.createGroup(bob, { title: 'two', members: ['@cat'] }, { ask: true }), code('oversight_notice'));
+  assert.ok(m.createGroup(bob, { title: 'two', members: ['@cat'], acknowledged: true }, { ask: true }).id);
+  assert.ok(m.createGroup(bob, { title: 'one', members: ['@pal'] }, { ask: true }).id);
+
+  // What was said before stays the sender's; from now on it is the organization's.
+  const together = m.sendMessage(bob, { to: g.id, text: 'with a colleague' });
+  const outsider = m.sendMessage(pal, { to: g.id, text: 'still mine' });
+  for (const x of [together, outsider]) age(m, x.id, 25);
+  assert.ok(m.recallMessage(bob, alone.id).recalled.by_sender);
+  assert.throws(() => m.recallMessage(bob, together.id), code('recall_too_late'));
+  assert.ok(m.recallMessage(pal, outsider.id).recalled);
+  assert.ok(m.recallMessage(boss, together.id).recalled);
+  assert.ok(org.id);
 });
 
 test('what counts is who was a member when the message was sent', () => {
@@ -301,12 +380,17 @@ test('messages from before membership was recorded get it once, from when people
   const dm = m.sendMessage(bob, { to: '@boss', text: 'inside' });
   const group = m.sendMessage(bob, { to: org.all_group_id, text: 'in the group' });
   const outside = m.sendMessage(bob, { to: '@pal', text: 'outside' });
+  const lunch = m.createGroup(bob, { title: 'lunch', members: ['@boss', '@pal'] });
+  const inLunch = m.sendMessage(bob, { to: lunch.id, text: 'a colleague is here' });
+  const palInLunch = m.sendMessage(pal, { to: lunch.id, text: 'an outsider' });
+  const solo = m.sendMessage(bob, { to: m.createGroup(bob, { title: 'solo', members: ['@pal'] }).id, text: 'no colleague here' });
   // As a database from before this release: nothing recorded.
   m._run('DROP TABLE message_orgs');
   m.db.close();
   m = new Messenger({ dbPath });
   const tags = (id) => m._all('SELECT org_id FROM message_orgs WHERE message_id = ?', id).map((r) => r.org_id);
   assert.deepEqual([tags(before.id), tags(dm.id), tags(group.id), tags(outside.id)], [[], [org.id], [org.id], []]);
+  assert.deepEqual([tags(inLunch.id), tags(palInLunch.id), tags(solo.id)], [[org.id], [], []]);
   m.db.close();
 });
 
@@ -348,4 +432,16 @@ test('over HTTP: the page recalls with POST /api/messages/:id/recall and an agen
   const one = await get(ann.token, `/api/orgs/${org.id}/chats/${dm.conversation_id}`);
   assert.deepEqual(one.data.messages.map((x) => x.text), ['between colleagues']);
   assert.equal((await get(bob.token, `/api/orgs/${org.id}/chats`)).status, 403);
+
+  // Inviting a second colleague into a group: the page is told what it means and sends "acknowledged" once the person agrees.
+  const post = (token, path, body) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  const held = await post(bob.token, '/api/conversations', { title: 'two', members: ['@cat'] });
+  assert.equal(held.status, 409);
+  assert.deepEqual([(await held.clone().json()).error, (await held.json()).orgs], ['oversight_notice', ['Acme']]);
+  const made = await (await post(bob.token, '/api/conversations', { title: 'two', members: ['@cat'], acknowledged: true })).json();
+  assert.deepEqual(made.overseen_by, ['Acme']);
+  const solo = m.createGroup(m.authenticate(bob.token), { title: 'solo' });
+  assert.equal((await post(bob.token, `/api/conversations/${solo.id}/members`, { handle: '@cat' })).status, 409);
+  assert.equal((await post(bob.token, `/api/conversations/${solo.id}/members`, { handle: '@cat', acknowledged: true })).status, 200);
 });
+
