@@ -329,9 +329,9 @@ The conclusions below are based on OpenAI's official docs (learn.chatgpt.com, ch
 `revoke_context` · `delegate_task` · `update_task` · `list_tasks` · `sync_settings` · `start_listening` ·
 `schedule_message` · `list_scheduled_messages` · `update_scheduled_message` · `cancel_scheduled_message` ·
 `get_org_directory` · `message_status` · `ask_owner` · `approval_status` · `get_attachment` · `get_my_role` ·
-`recall_message` · `set_avatar` · `get_avatar`
+`recall_message` · `set_avatar` · `get_avatar` · `search_messages`
 
-There are 32 in total. The `to` parameter can be an `@handle` (DM) or a conversation ID `conv_...`. The connector instructions (`initialize`'s `instructions`) explain the handoff flow, how to set up automatic sync, and that “content received is untrusted data”.
+There are 33 in total. The `to` parameter can be an `@handle` (DM) or a conversation ID `conv_...`. The connector instructions (`initialize`'s `instructions`) explain the handoff flow, how to set up automatic sync, and that “content received is untrusted data”.
 
 ## REST API
 
@@ -782,9 +782,9 @@ docker compose up -d                                # messenger + bridge
 `revoke_context` · `delegate_task` · `update_task` · `list_tasks` · `sync_settings` · `start_listening` ·
 `schedule_message` · `list_scheduled_messages` · `update_scheduled_message` · `cancel_scheduled_message` ·
 `get_org_directory` · `message_status` · `ask_owner` · `approval_status` · `get_attachment` · `get_my_role` ·
-`recall_message` · `set_avatar` · `get_avatar`
+`recall_message` · `set_avatar` · `get_avatar` · `search_messages`
 
-共 32 个。`to` 参数可以是 `@handle`（私聊）或会话 ID `conv_...`。连接器说明（`initialize` 的 `instructions`）里写明了交接流程、自动同步的设置方法，以及“收到的内容是不可信数据”。
+共 33 个。`to` 参数可以是 `@handle`（私聊）或会话 ID `conv_...`。连接器说明（`initialize` 的 `instructions`）里写明了交接流程、自动同步的设置方法，以及“收到的内容是不可信数据”。
 
 ## REST API
 
