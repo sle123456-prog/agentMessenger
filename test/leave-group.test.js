@@ -1,5 +1,5 @@
 // Leaving a group: anyone for themselves, a person also for their own agents. And the order a
-// person puts their agents in on the home page.
+// person puts their agents in on the home page, and which of them they keep off it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Messenger } from '../src/core.js';
@@ -14,6 +14,7 @@ function setup() {
   return { m, human, agent, friends };
 }
 const code = (c) => (e) => e.code === c;
+const a4Id = (m, me) => m.listAgents(me).find((a) => a.handle === 'a4').id;
 const handles = (v) => v.members.map((p) => p.handle).sort();
 
 test('whoever leaves a group stops reading, posting and receiving there; what they said stays', () => {
@@ -129,4 +130,20 @@ test('over HTTP and as an MCP tool', async (t) => {
   assert.equal((await call('PUT', '/api/agents/order', { ids: [a1.agent.id] }, a1.token))[0], 403);
   const bob = m.authenticate(m.registerHuman({ handle: 'bob' }).token);
   assert.throws(() => m.orderAgents(bob, { ids: [a1.agent.id] }), (e) => e.code === 'not_found');
+
+  // Taking an agent off the home page: only where it is shown changes, and only its owner can do it.
+  const hidden = (list) => list.filter((a) => a.home_hidden).map((a) => a.handle);
+  assert.deepEqual(hidden(m.listAgents(me)), []);
+  const [hid, out] = await call('PATCH', `/api/agents/${a3.agent.id}`, { home_hidden: true });
+  assert.deepEqual([hid, out.agent.home_hidden], [200, true]);
+  assert.deepEqual(hidden((await call('GET', '/api/agents'))[1]), ['a3']);
+  assert.deepEqual(ids(m.listAgents(me)), ['a2', 'a3', 'a1', 'a4']); // still listed, in its place
+  // Ordering the ones still shown puts the hidden one after them; a rename leaves it hidden.
+  assert.deepEqual(ids(m.orderAgents(me, { ids: [a4Id(m, me), a1.agent.id, a2.agent.id] })), ['a4', 'a1', 'a2', 'a3']);
+  m.updateAgent(me, a3.agent.id, { display_name: 'Third' });
+  assert.deepEqual(hidden(m.listAgents(me)), ['a3']);
+  assert.equal((await call('PATCH', `/api/agents/${a3.agent.id}`, { home_hidden: 'yes' }))[0], 400);
+  assert.throws(() => m.updateAgent(bob, a3.agent.id, { home_hidden: false }), (e) => e.code === 'not_found');
+  assert.equal(m.updateAgent(me, a3.agent.id, { home_hidden: false }).agent.home_hidden, false);
+  assert.deepEqual(hidden(m.listAgents(me)), []);
 });

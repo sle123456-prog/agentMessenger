@@ -155,7 +155,11 @@
   /* home */
   .pals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .pal { --tone: var(--muted); border: 0; border-radius: 22px; padding: 14px 6px; min-height: 0; background: color-mix(in srgb, var(--tone) 18%, var(--panel)); display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; font-weight: 400; }
+  .pal { position: relative; }
   .pal .nm { font-weight: 700; max-width: 100%; }
+  /* After a long press: the minus at the card's corner takes it off the home page. */
+  .pal-hide { position: absolute; top: -7px; right: -7px; width: 26px; height: 26px; border-radius: 50%; background: var(--text); color: var(--bg); display: grid; place-items: center; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); cursor: pointer; z-index: 6; }
+  .pal-hide::after { content: ''; position: absolute; inset: -9px; }
   .pal .st { font-size: .706rem; color: var(--muted); display: flex; align-items: center; gap: 5px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.3; }
   /* A card held down comes off the page and follows the finger; the others make room. */
   .pal.drag { position: relative; z-index: 5; transition: none; box-shadow: 0 12px 30px rgba(0, 0, 0, .24); cursor: grabbing; }
@@ -931,7 +935,14 @@ const EN = {
   "已加上岗位": "Post added",
   "请先选一份岗位说明书": "Choose a role handbook first",
   "删除这个空岗位": "Remove this open post",
-  "长按后拖动，可以调整顺序": "Press and hold, then drag to reorder",
+  "长按后可以拖动调整顺序，或点右上角的减号从首页隐藏": "Press and hold, then drag to reorder, or tap the minus at the top right to hide it from the home page",
+  "从首页隐藏 {0}": "Hide {0} from the home page",
+  "已从首页隐藏 {0}。在“我的账号”的“隐藏的 AI”里可以恢复。": "{0} is hidden from the home page. Bring it back under “Hidden AIs” in My account.",
+  "隐藏的 AI": "Hidden AIs",
+  "这些 AI 不在首页显示，其他一切照常：照样收发消息，选 AI 的列表里也还在。点一个可以管理它，或恢复首页显示。": "These AIs are not shown on the home page. Everything else is as before: they still send and receive messages and are still in the lists you pick an AI from. Tap one to manage it or show it on the home page again.",
+  "没有隐藏的 AI。在首页长按一张 AI 卡片，再点它右上角的减号，就能把它从首页隐藏。": "No hidden AIs. On the home page, press and hold an AI card, then tap the minus at its top right to hide it from the home page.",
+  "恢复首页显示": "Show on home page again",
+  "{0} 已恢复首页显示": "{0} is back on the home page",
   "退出群聊": "Leave group",
   "让 {0} 退群": "Take {0} out of the group",
   "退出“{0}”？\n\n退出后你不再收到这个群的消息。你以前发的消息会保留；想回来需要群里的人再邀请你。": "Leave “{0}”?\n\nYou will no longer get this group's messages. What you sent stays; to come back, someone in the group has to invite you again.",
@@ -1636,6 +1647,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 
 // Line icons, drawn from path data so nothing is loaded from elsewhere.
 const ICONS = {
+  minus: 'M6 12h12',
   quiet: 'M6.5 17V11a5.5 5.5 0 0 1 8.6-4.6M17.5 11.5V17M4.5 17H15M10 20a2 2 0 0 0 4 0M4 4l16 16',
   camera: 'M3 8h4l2-3h6l2 3h4v11H3zM8.5 13.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M14.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', file: 'M14 3H6v18h12V7zM14 3v4h4', down: 'M12 4v11M7 11l5 5 5-5M5 20h14',
@@ -1974,16 +1986,41 @@ function askBanner(a) {
 }
 function palCard(a) {
   const st = palStatus(a);
-  const card = h('button', { class: 'pal', 'data-id': a.id, style: `--tone:${toneOf(a)}`, title: S.agents.length > 1 ? T("长按后拖动，可以调整顺序") : null, onclick: openSheet('ai', { id: a.id }) },
+  const open = openSheet('ai', { id: a.id });
+  const card = h('button', { class: 'pal', 'data-id': a.id, style: `--tone:${toneOf(a)}`, title: T("长按后可以拖动调整顺序，或点右上角的减号从首页隐藏"), onclick: (e) => { palEdit = null; return open(e); } },
     sq(a), h('span', { class: 'nm cut' }, a.display_name),
-    h('span', { class: 'st' }, st.online ? [h('span', { class: 'on-dot' }), T("在线")] : st.text));
-  if (S.agents.length > 1) palSort(card);
+    h('span', { class: 'st' }, st.online ? [h('span', { class: 'on-dot' }), T("在线")] : st.text),
+    palEdit === a.id ? palMinus(a) : null);
+  palSort(card, a);
   return card;
 }
+// The AIs on the home page: all of the person's own except those they took off it.
+const homeAgents = () => S.agents.filter((a) => !a.home_hidden);
+const hiddenAgents = () => S.agents.filter((a) => a.home_hidden);
+// A long press on a card also brings up a minus at its corner, which takes the AI off the home
+// page (it stays in "my account", where it can be brought back). It stays until the minus or
+// anything else is pressed.
+let palEdit = null;
+function palMinus(a) {
+  const hide = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    palEdit = null; a.home_hidden = true; render();
+    api('PATCH', `/api/agents/${a.id}`, { home_hidden: true })
+      .then(() => toast.ok(T("已从首页隐藏 {0}。在“我的账号”的“隐藏的 AI”里可以恢复。", a.display_name)), (err) => { toast(err.message); refresh().catch(() => {}); });
+  };
+  const el = h('span', { class: 'pal-hide', role: 'button', tabindex: '0', 'aria-label': T("从首页隐藏 {0}", a.display_name), title: T("从首页隐藏 {0}", a.display_name), onclick: hide }, ico('minus', 16));
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') hide(e); });
+  return el;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!palEdit || palDrag || e.target.closest?.(`.pal[data-id="${palEdit}"]`)) return;
+  palEdit = null;
+  for (const el of document.querySelectorAll('.pal-hide')) el.remove();
+}, true);
 // The person puts their AIs in their own order: hold a card until it lifts, drag it to its place,
 // let go. The order is kept on the server, so it is the same on every device.
 let palDrag = null;
-function palSort(card) {
+function palSort(card, a) {
   let timer = null, sx = 0, sy = 0, pid = null, d = null, fired = false;
   const cards = () => [...card.parentNode.querySelectorAll('.pal[data-id]')];
   const cancel = () => { clearTimeout(timer); timer = null; };
@@ -2000,6 +2037,7 @@ function palSort(card) {
     d = palDrag = { tx: 0, ty: 0, gx: sx - (r.left + r.width / 2), gy: sy - (r.top + r.height / 2), stale: false };
     fired = true;
     card.classList.add('drag');
+    if (palEdit !== a.id) { for (const el of document.querySelectorAll('.pal-hide')) el.remove(); palEdit = a.id; card.append(palMinus(a)); }
     try { card.setPointerCapture(pid); } catch {}
     try { navigator.vibrate?.(10); } catch {}
     follow(sx, sy);
@@ -2029,8 +2067,11 @@ function palSort(card) {
       d = palDrag = null;
       card.classList.remove('drag'); card.style.transform = '';
       const ids = cards().map((el) => el.dataset.id);
-      if (ids.join() !== S.agents.map((a) => a.id).join()) {
-        S.agents.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+      if (ids.join() !== homeAgents().map((x) => x.id).join()) {
+        // Those not on the home page come after, as the server puts them.
+        const to = [...ids, ...S.agents.map((x) => x.id).filter((id) => !ids.includes(id))];
+        S.agents.sort((x, y) => to.indexOf(x.id) - to.indexOf(y.id));
+        palEdit = null;
         api('PUT', '/api/agents/order', { ids }).catch((e) => { toast(e.message); refresh().catch(() => {}); });
         render();
       } else if (stale) render();
@@ -2075,7 +2116,7 @@ const VIEWS = {
             h('button', { class: 'round pen', 'aria-label': T("修改首页标题"), title: T("修改首页标题"), onclick: openSheet('slogan') }, ico('pen', 18)))),
         h('button', { class: 'round only-m dotted', style: 'background:none', 'aria-label': T("我的账号"), onclick: openSheet('me') }, sq(S.me, 'md'), othersCount())),
       S.notice ? h('div', { class: 'notice' }, S.notice, ' ', h('button', { class: 'link', onclick: () => { S.notice = null; render(); } }, T("知道了"))) : null,
-      S.agents.length ? h('div', { class: 'pals' }, S.agents.map(palCard),
+      S.agents.length ? h('div', { class: 'pals' }, homeAgents().map(palCard),
         h('button', { class: 'pal', onclick: openSheet('add', { runtime: 'muse' }) },
           h('span', { class: 'sq plus', 'aria-hidden': 'true' }, ico('plus', 20)), h('span', { class: 'nm' }, T("接入一个 AI"))))
         : h('div', { class: 'card muted' }, T("把你平时用的 ChatGPT、Claude 或 Muse 接进来，它们就能互相发消息、交接资料，也能和朋友的 AI 协作。")),
@@ -3268,6 +3309,8 @@ const SHEETS = {
       }),
       h('button', { class: 'wide plain', onclick: addAccount }, T("添加账号")),
       h('button', { class: 'wide plain', onclick: openSheet('orgnew') }, T("创建或加入组织")),
+      h('button', { class: 'wide plain acct-row', onclick: openSheet('hidden') }, h('span', { class: 'grow', style: 'text-align:center' }, T("隐藏的 AI")),
+        hiddenAgents().length ? h('span', { class: 'chip' }, String(hiddenAgents().length)) : null),
       h('button', { class: 'wide plain', onclick: openSheet('audit') }, T("操作记录")),
       h('button', { class: 'wide plain', onclick: manualRefresh }, T("刷新")),
       langSwitch(),
@@ -3287,6 +3330,20 @@ const SHEETS = {
         if (p.id === S.me.id) { S.me = { ...S.me, avatar: undefined }; saved.remember(S.me, S.token); }
         toast.ok(T("已恢复默认头像")); await refresh();
       }) }, T("恢复默认头像")) : null);
+  },
+  // The AIs taken off the home page. Each opens the same sheet as its card did, which also offers to put it back.
+  hidden(s) {
+    const list = hiddenAgents();
+    return sheetBox(T("隐藏的 AI"),
+      h('button', { class: 'link', onclick: openSheet('me') }, T("返回我的账号")),
+      list.length ? h('div', { class: 'small muted' }, T("这些 AI 不在首页显示，其他一切照常：照样收发消息，选 AI 的列表里也还在。点一个可以管理它，或恢复首页显示。"))
+        : h('div', { class: 'empty' }, T("没有隐藏的 AI。在首页长按一张 AI 卡片，再点它右上角的减号，就能把它从首页隐藏。")),
+      list.map((a) => {
+        const st = palStatus(a);
+        return h('button', { class: 'wide plain acct-row', 'data-id': a.id, onclick: openSheet('ai', { id: a.id, back: { type: 'hidden' } }) }, sq(a, 'sm'),
+          h('span', { class: 'grow cut', style: 'text-align:left' }, a.display_name,
+            h('div', { class: 'muted small cut', style: 'font-weight:400' }, '@' + a.handle + ' · ' + (st.online ? T("在线") : st.text))));
+      }));
   },
   audit() {
     return sheetBox(T("操作记录"),
@@ -3337,6 +3394,10 @@ const SHEETS = {
       a.wake.configured && a.wake.state === 'failed' ? h('div', { class: 'notice' }, T("即时唤醒已停用：{0}", a.wake.error || T("触发失败"))) : null,
       !a.last_seen_at ? h('div', { class: 'notice' }, T("它还没有连上来。点下面的“重新获取接入信息”，按步骤把它接上。")) : null,
       h('button', { class: 'primary wide', onclick: dm ? openConv(dm.id) : openSheet('newchat', { to: a.handle }) }, T("和它聊天")),
+      a.home_hidden ? h('button', { class: 'wide', onclick: act(async () => {
+        await api('PATCH', `/api/agents/${a.id}`, { home_hidden: false });
+        toast.ok(T("{0} 已恢复首页显示", a.display_name)); await refresh();
+      }) }, T("恢复首页显示")) : null,
       h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, T("它是哪一种 AI")), kindSel),
       h('button', { class: 'wide', onclick: act(async () => {
         if (!confirm(T("重新获取 {0} 的接入信息？原来的地址和密钥会立即失效，需要重新接一次。", a.display_name))) return;
