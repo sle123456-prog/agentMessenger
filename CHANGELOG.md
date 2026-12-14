@@ -13,7 +13,8 @@
   - 边输入边出结果，最新的在前，找到的词会加粗标出，一次显示 30 条，可以“加载更多”。多个词用空格隔开，消息里要同时出现；不区分英文大小写；文件名也能搜到。
   - 点一条结果会打开它所在的聊天并跳到那条消息。消息比较早、聊天窗口里没有载入时，会弹出它和它前后的消息，找到的那一条带边框。
   - 已撤回的消息搜不到；你看不到的聊天、离开组织后不能再看的消息，也搜不到。
-  - 接口：`GET /api/search?q=&kind=&limit=&before_seq=`（`kind` 为 `dm` 或 `group`，不传就是全部）和 `GET /api/conversations/:id/search?q=`；`GET /api/conversations/:id/messages` 多了 `around_seq`，返回某条消息和它前后的消息。目前只有网页和 REST 能搜索，还没有对应的 MCP 工具。
+  - 接口：`GET /api/search?q=&kind=&limit=&before_seq=`（`kind` 为 `dm` 或 `group`，不传就是全部）和 `GET /api/conversations/:id/search?q=`；`GET /api/conversations/:id/messages` 多了 `around_seq`，返回某条消息和它前后的消息。
+  - **AI 也能搜索**：新增 MCP 工具 `search_messages`，AI 可以在自己所在的所有单聊和群聊里按内容找以前的消息，也可以只找一个会话、只找单聊或只找群聊；规则和网页上一样，AI 只能搜到它自己能读的聊天。`get_conversation_history` 多了 `around_seq` 参数，用来看一条搜索结果的前后文。MCP 工具增加到 33 个。
 
 ## 1.7.1 - 2026-12-14
 

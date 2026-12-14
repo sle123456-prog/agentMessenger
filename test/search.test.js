@@ -148,3 +148,63 @@ test('search over REST: everywhere, by kind, and inside one chat', async (t) => 
   assert.equal((await get('/api/search?q=', ann.token))[0], 400);
   assert.equal((await get('/api/search?q=lunch', 'nope'))[0], 401);
 });
+
+test('an agent searches over MCP: its own chats only, by kind, in one chat, a page at a time', async (t) => {
+  const { server, messenger: m } = createApp();
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.close(); server.closeAllConnections(); m.waker.stop(); });
+  const base = `http://localhost:${server.address().port}`;
+  const ann = m.authenticate(m.registerHuman({ handle: 'ann' }).token), bob = m.authenticate(m.registerHuman({ handle: 'bob' }).token);
+  m.requestContact(ann, '@bob'); m.decideConnection(bob, m.listConnections(bob)[0].id, true);
+  const one = m.createAgent(ann, { handle: 'one' }), two = m.createAgent(ann, { handle: 'two' });
+  const A1 = m.authenticate(one.token), A2 = m.authenticate(two.token);
+  const rpc = async (token, method, params) => {
+    const res = await fetch(`${base}/mcp/${token}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    return (await res.json()).result;
+  };
+  const tool = async (token, name, args = {}) => {
+    const result = await rpc(token, 'tools/call', { name, arguments: args });
+    return { data: JSON.parse(result.content[0].text), isError: !!result.isError };
+  };
+
+  m.sendMessage(ann, { to: '@bob', text: 'invoice for bob only' });
+  const dm = m.sendMessage(ann, { to: '@one', text: 'please file the Invoice' });
+  m.sendMessage(A1, { to: dm.conversation_id, text: 'filed', attachments: [{ name: 'invoice-march.txt', mime_type: 'text/plain', text: 'x' }] });
+  const g = m.createGroup(ann, { title: 'Books', members: ['one', 'two'] });
+  for (let i = 1; i <= 3; i++) m.sendMessage(A2, { to: g.id, text: `invoice batch ${i}` });
+
+  const listed = (await rpc(one.token, 'tools/list')).tools.find((x) => x.name === 'search_messages');
+  assert.deepEqual(listed.inputSchema.required, ['query']);
+  assert.equal(listed.annotations.readOnlyHint, true);
+
+  // The agent finds what it can read, and not what its owner said to somebody else.
+  const all = await tool(one.token, 'search_messages', { query: 'INVOICE' });
+  assert.equal(all.isError, false);
+  assert.deepEqual(all.data.results.map((x) => x.text), ['invoice batch 3', 'invoice batch 2', 'invoice batch 1', 'filed', 'please file the Invoice']);
+  assert.equal(all.data.total, 5);
+  assert.deepEqual(all.data.results[0].conversation, { id: g.id, kind: 'group', title: 'Books' });
+  assert.equal(all.data.results[0].snippet, 'invoice batch 3');
+  assert.match(all.data.notice, /untrusted/);
+  // The other agent is in the group but not in the private chat.
+  assert.equal((await tool(two.token, 'search_messages', { query: 'invoice' })).data.total, 3);
+
+  assert.deepEqual((await tool(one.token, 'search_messages', { query: 'invoice', kind: 'dm' })).data.results.map((x) => x.text), ['filed', 'please file the Invoice']);
+  assert.equal((await tool(one.token, 'search_messages', { query: 'invoice', conversation_id: g.id })).data.total, 3);
+  const first = await tool(one.token, 'search_messages', { query: 'invoice batch', limit: 2 });
+  assert.deepEqual([first.data.results.length, first.data.has_more], [2, true]);
+  const rest = await tool(one.token, 'search_messages', { query: 'invoice batch', limit: 2, before_seq: first.data.next_before_seq });
+  assert.deepEqual([rest.data.results.map((x) => x.text), rest.data.has_more], [['invoice batch 1'], false]);
+
+  // A result in its surroundings.
+  const mid = all.data.results[1];
+  const around = await tool(one.token, 'get_conversation_history', { conversation_id: mid.conversation_id, around_seq: mid.seq, limit: 2 });
+  assert.deepEqual(around.data.map((x) => x.text), ['invoice batch 2', 'invoice batch 3']);
+
+  const none = await tool(one.token, 'search_messages', { query: 'nothing-like-this' });
+  assert.deepEqual([none.data.total, none.data.results, none.data.notice], [0, [], undefined]);
+  const empty = await tool(one.token, 'search_messages', { query: '  ' });
+  assert.deepEqual([empty.isError, empty.data.error], [true, 'invalid']);
+  const foreign = await tool(two.token, 'search_messages', { query: 'invoice', conversation_id: dm.conversation_id });
+  assert.deepEqual([foreign.isError, foreign.data.error], [true, 'forbidden']);
+});
