@@ -1467,7 +1467,7 @@ async function refresh() {
 // their value (and focus) carried over to the rebuilt page. A foldable section (<details>) marked
 // the same way stays as the person left it, open or closed: coming back from another app
 // rebuilds the page too, and must not fold away what they had just opened.
-function keepFields() {
+function keepFields(still) {
   const kept = new Map();
   for (const el of document.querySelectorAll('[data-keep]')) kept.set(el.dataset.keep, { value: el.value, type: el.type, checked: el.checked, open: el.open });
   const active = document.activeElement?.dataset?.keep;
@@ -1475,16 +1475,40 @@ function keepFields() {
   return () => {
     for (const el of document.querySelectorAll('[data-keep]')) {
       const k = kept.get(el.dataset.keep);
-      if (!k) continue;
+      // The box left in place has what was typed; writing to it would end a word half composed.
+      if (!k || el === still) continue;
       if (el.tagName === 'DETAILS') { el.open = k.open; continue; }
       if (el.type === 'checkbox') el.checked = k.checked; else el.value = k.value;
       if (k.type === 'text' && el.type === 'password') el.type = 'text'; // a revealed password stays revealed
     }
     if (active) {
       const el = document.querySelector(`[data-keep="${CSS.escape(active)}"]`);
-      if (el) { el.focus(); try { el.setSelectionRange(...caret); } catch {} }
+      if (el && el !== still) { el.focus(); try { el.setSelectionRange(...caret); } catch {} }
     }
   };
+}
+// A phone's keyboard belongs to the box being typed in. Taking that box out of the page, even
+// to put an identical one in its place, ends the word being composed (pinyin, above all), drops
+// the keyboard back to letters and can make it close and open again. So while the person is
+// typing a message, the box and its buttons stay where they are and the page is rebuilt around them.
+const typingBox = () => { const a = document.activeElement; return a?.matches?.('#composer > textarea[data-keep]') ? a : null; };
+/** Give `old` the children and attributes of `fresh`, leaving its child `keep` (which stands for `stand`) untouched. */
+function rebuildAround(old, fresh, keep, stand) {
+  for (const n of [...old.childNodes]) if (n !== keep) n.remove();
+  const kids = [...fresh.childNodes], i = kids.indexOf(stand);
+  keep.before(...kids.slice(0, i)); keep.after(...kids.slice(i + 1));
+  for (const a of [...old.attributes]) if (!fresh.hasAttribute(a.name)) old.removeAttribute(a.name);
+  for (const a of fresh.attributes) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+}
+/** Put the rebuilt page in place around the box being typed in. False when that cannot be done. */
+function keepTyping(box, app) {
+  const bar = box?.parentNode, chat = bar?.parentNode, was = chat?.parentNode;
+  const bar2 = [...app.querySelectorAll('#composer')].find((b) => b.querySelector('textarea')?.dataset.keep === box?.dataset.keep);
+  const chat2 = bar2?.parentNode;
+  if (!bar2 || chat?.id !== 'chat' || was?.id !== 'app' || was.parentNode !== root || chat2.parentNode !== app) return false;
+  rebuildAround(was, app, chat, chat2);
+  rebuildAround(chat, chat2, bar, bar2);
+  return true;
 }
 // What is waiting in a chat's box and not sent yet: the words typed, the pictures and files chosen
 // and the message being quoted. It is kept in this browser, per account, so it is still there
@@ -1787,14 +1811,16 @@ let toNewest = 0;
 function render() {
   // A card being dragged is not rebuilt under the finger; the page catches up when it is let go.
   if (palDrag) { palDrag.stale = true; return; }
-  const restore = keepFields();
+  const typing = typingBox();
+  const restore = keepFields(typing);
   const scrollOf = (id) => document.getElementById(id)?.scrollTop ?? 0;
   const msgsEl = document.getElementById('msgs');
   // Stay at the newest message when already there, and go there for a message just sent from this page.
   const stick = !msgsEl || msgsEl.dataset.conv !== S.current || Date.now() < toNewest || msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
   const pos = { view: scrollOf('view'), sheet: scrollOf('sheet'), msgs: scrollOf('msgs'), viewKey: document.getElementById('view')?.dataset.view, sheetKey: document.getElementById('sheet')?.dataset.type };
-  root.replaceChildren(h('div', { id: 'app', class: S.open ? 'open' : '' },
-    renderRail(), h('section', { id: 'view', 'data-view': S.view }, staleNotice(), VIEWS[S.view]()), renderChat(), renderTabbar(), renderSheet()));
+  const app = h('div', { id: 'app', class: S.open ? 'open' : '' },
+    renderRail(), h('section', { id: 'view', 'data-view': S.view }, staleNotice(), VIEWS[S.view]()), renderChat(), renderTabbar(), renderSheet());
+  if (!keepTyping(typing, app)) root.replaceChildren(app);
   // Opening something often changes data too (a chat's unread count, for one), which rebuilds
   // the page a moment later. The entrance then carries on from where it was, not from the start.
   const t = performance.now();
@@ -2571,7 +2597,8 @@ function renderChat() {
   const mineTasks = S.tasks.filter((t) => t.conversation_id === c.id && t.status !== 'cancelled')
     .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
   const task = mineTasks.find((t) => !['completed', 'failed'].includes(t.status)) || mineTasks[0];
-  const mention = (m) => () => { input.value = `@${m.handle} ` + input.value.replace(new RegExp(`^@${m.handle}\\s*`), ''); drafts.set(c.id, input.value); input.focus(); };
+  // The box on the page may be an earlier one, kept in place while the person was typing in it.
+  const mention = (m) => () => { const box = document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input; box.value = `@${m.handle} ` + box.value.replace(new RegExp(`^@${m.handle}\\s*`), ''); drafts.set(c.id, box.value); box.focus(); };
   return h('main', { id: 'chat' },
     h('div', { class: 'chat-head row' },
       h('button', { class: 'round only-m', 'aria-label': T("返回"), onclick: closeChat }, ico('back')),
