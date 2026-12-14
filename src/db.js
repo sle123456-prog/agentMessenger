@@ -125,6 +125,9 @@ export function openDb(path = ':memory:') {
   if (!mcols.has('approval_id')) db.exec('ALTER TABLE messages ADD COLUMN approval_id TEXT');
   // A recalled message keeps its place in the conversation; its text and files are gone.
   for (const name of ['recalled_at', 'recalled_by']) if (!mcols.has(name)) db.exec(`ALTER TABLE messages ADD COLUMN ${name} TEXT`);
+  // A person's do-not-disturb switch for one group: its new messages no longer add to their unread total.
+  const mbcols = new Set(db.prepare('PRAGMA table_info(members)').all().map((c) => c.name));
+  if (!mbcols.has('muted')) db.exec('ALTER TABLE members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   // Set when a file's content was cleared after its keeping time; its name and size stay with the message.
   const acols = new Set(db.prepare('PRAGMA table_info(attachments)').all().map((c) => c.name));
   if (!acols.has('expired_at')) db.exec('ALTER TABLE attachments ADD COLUMN expired_at TEXT');

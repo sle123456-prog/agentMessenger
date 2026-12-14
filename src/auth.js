@@ -116,7 +116,7 @@ export class Accounts {
       accounts: tokens.map((token) => {
         const p = typeof token === 'string' && token ? this.sessionPrincipal(token) : null;
         if (!p || p.kind !== 'human') return { signed_in: false };
-        return { signed_in: true, principal: this.m.publicPrincipal(p), unread: this.m.listConversations(p).reduce((n, c) => n + c.unread, 0) };
+        return { signed_in: true, principal: this.m.publicPrincipal(p), unread: this.m.unreadTotal(p) };
       }),
     };
   }

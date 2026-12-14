@@ -610,6 +610,27 @@ export class Messenger extends EventEmitter {
   }
 
   /**
+   * Do not disturb, for a person in a group: the group's new messages stay out of that person's
+   * unread total (the count on the Messages tab). They are still delivered and counted for the
+   * group itself, and the group still moves up the list. Nobody else is told.
+   */
+  setMuted(actor, convId, { muted } = {}) {
+    const c = this._conv(convId);
+    if (actor.kind !== 'human') throw err('forbidden', sayEn('only people can mute a group', '只有人可以给群开勿打扰'), 403);
+    if (!this._isMember(convId, actor.id)) throw err('forbidden', sayEn('you are not a member of this conversation', '你不在这个对话里'), 403);
+    if (c.kind !== 'group') throw err('not_a_group', sayEn('only a group can be muted', '只有群可以开勿打扰'));
+    if (typeof muted !== 'boolean') throw err('invalid_muted', sayEn('muted must be true or false', 'muted 必须是 true 或 false'));
+    this._run('UPDATE members SET muted = ? WHERE conversation_id = ? AND principal_id = ?', muted ? 1 : 0, convId, actor.id);
+    this.emit('activity', { audience: new Set([actor.id]) });
+    return { ...this.conversationView(c), muted: muted || undefined };
+  }
+
+  /** What waits for the actor, leaving out the groups they have muted. */
+  unreadTotal(actor) {
+    return this.listConversations(actor).reduce((n, c) => n + (c.muted ? 0 : c.unread), 0);
+  }
+
+  /**
    * Leave a group. Anyone leaves for themselves; a person can also take one of their own agents out.
    * What the one who left said stays; what was waiting for them there is no longer delivered, and
    * what they had scheduled for the group is not sent. A group that belongs to an organization follows
@@ -652,7 +673,8 @@ export class Messenger extends EventEmitter {
         `SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id
          WHERE d.recipient_id = ? AND d.status != 'acked' AND m.conversation_id = ?`, actor.id, c.id,
       ).n;
-      return { ...this.conversationView(c), unread, last_message: last ? this.messageView(last) : null };
+      const muted = !!this._get('SELECT muted FROM members WHERE conversation_id = ? AND principal_id = ?', c.id, actor.id)?.muted;
+      return { ...this.conversationView(c), unread, muted: muted || undefined, last_message: last ? this.messageView(last) : null };
     }).sort((a, b) => (b.last_message?.seq ?? 0) - (a.last_message?.seq ?? 0));
   }
 
