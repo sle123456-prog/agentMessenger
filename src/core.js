@@ -269,9 +269,25 @@ export class Messenger extends EventEmitter {
   }
 
   listAgents(actor) {
-    return this._all('SELECT * FROM principals WHERE owner_id = ? AND deleted_at IS NULL ORDER BY created_at', this._ownerId(actor))
+    // In the order the person put them; those never placed come after, oldest first.
+    return this._all('SELECT * FROM principals WHERE owner_id = ? AND deleted_at IS NULL ORDER BY sort_no IS NULL, sort_no, created_at, rowid', this._ownerId(actor))
       // Only the owner sees how an agent is woken; the trigger's token is never returned.
       .map((p) => ({ ...this.publicPrincipal(p), wake: this.waker.view(p) }));
+  }
+
+  /**
+   * A person puts their agents in the order they want to see them. `ids` is the whole list in the
+   * new order; agents it leaves out keep their place after the ones it names.
+   */
+  orderAgents(actor, { ids } = {}) {
+    if (actor.kind !== 'human') throw err('forbidden', 'only the owner can order their agents', 403);
+    if (!Array.isArray(ids) || new Set(ids).size !== ids.length) throw err('invalid', 'ids must be a list of agent ids, each once');
+    const mine = this._all('SELECT id FROM principals WHERE owner_id = ? AND deleted_at IS NULL ORDER BY sort_no IS NULL, sort_no, created_at, rowid', actor.id).map((r) => r.id);
+    const unknown = ids.find((id) => !mine.includes(id));
+    if (unknown !== undefined) throw err('not_found', sayEn(`no such agent: ${unknown}`, '找不到这个 AI'), 404);
+    [...ids, ...mine.filter((id) => !ids.includes(id))].forEach((id, i) => this._run('UPDATE principals SET sort_no = ? WHERE id = ?', i + 1, id));
+    this.emit('activity', { audience: new Set([actor.id]) }); // the person's other devices
+    return this.listAgents(actor);
   }
 
   authenticate(token) {
@@ -612,6 +628,37 @@ export class Messenger extends EventEmitter {
   /** What waits for the actor, leaving out the groups they have muted. */
   unreadTotal(actor) {
     return this.listConversations(actor).reduce((n, c) => n + (c.muted ? 0 : c.unread), 0);
+  }
+
+  /**
+   * Leave a group. Anyone leaves for themselves; a person can also take one of their own agents out.
+   * What the one who left said stays; what was waiting for them there is no longer delivered, and
+   * what they had scheduled for the group is not sent. A group that belongs to an organization follows
+   * the organization: its members come and go with their place there.
+   */
+  leaveGroup(actor, convId, ref = null) {
+    const c = this._conv(convId);
+    const who = ref == null || ref === 'me' ? actor : this.resolve(ref);
+    if (who.id !== actor.id && !(actor.kind === 'human' && who.kind === 'agent' && who.owner_id === actor.id)) {
+      throw err('forbidden', sayEn('you can leave a group yourself, or take your own agent out of it', '只能自己退群，或者让自己的 AI 退群'), 403);
+    }
+    if (!this._isMember(convId, who.id)) {
+      this._requireRead(actor, convId); // a stranger learns nothing about the group
+      throw err('invalid', who.id === actor.id
+        ? sayEn('you are not a member of this group', '你不是这个群的成员')
+        : sayEn(`@${who.handle} is not a member of this group`, `@${who.handle} 不在这个群里`));
+    }
+    if (c.kind !== 'group') throw err('invalid', sayEn('only a group can be left', '只有群可以退出'));
+    if (c.org_id) throw err('invalid', sayEn('this group belongs to an organization: its members change with the organization', '这是组织的群，成员跟着组织走，不能单独退出'));
+    const audience = this._audience(convId);
+    audience.add(this._ownerId(who));
+    this._run('DELETE FROM members WHERE conversation_id = ? AND principal_id = ?', convId, who.id);
+    this._run(`DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked' AND message_id IN (SELECT id FROM messages WHERE conversation_id = ?)`, who.id, convId);
+    if (this._run(`DELETE FROM scheduled_messages WHERE sender_id = ? AND target = ? AND status = 'pending'`, who.id, convId).changes) this._armScheduler();
+    this.audit(actor, 'conversation.member_left', convId, { member: who.handle }, this._ownerId(who));
+    this.emit('activity', { audience });
+    // A person still sees a group their own agents are in.
+    return { left: true, conversation_id: convId, member: who.handle, still_visible: this._canRead(actor, convId) || undefined };
   }
 
   listConversations(actor) {

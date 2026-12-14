@@ -278,6 +278,13 @@ export const TOOLS = [
     run: (m, me, a) => m.inviteMember(me, a.conversation_id, a.handle),
   },
   {
+    name: 'leave_group',
+    description: 'Leave a group you are in. You stop receiving its messages and can no longer read or post there; what you said stays. Only for yourself, and not for a group that belongs to an organization. Do it when your user asks, or when the group\'s work is done and you were told to leave afterwards.',
+    properties: { conversation_id: str('Group id') },
+    required: ['conversation_id'],
+    run: (m, me, a) => m.leaveGroup(me, a.conversation_id),
+  },
+  {
     name: 'share_context',
     description: 'Hand off work: package the task-relevant context of the current conversation (goal, findings, constraints, sources, deliverables) into an access-controlled ContextPackage and send it. Include only what the user asked to share — not unrelated chat history or memory. Put full document text in artifacts[].content so no file export is needed.',
     properties: {
