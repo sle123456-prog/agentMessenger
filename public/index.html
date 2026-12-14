@@ -939,6 +939,12 @@ const EN = {
   "从首页隐藏 {0}": "Hide {0} from the home page",
   "已从首页隐藏 {0}。在“我的账号”的“隐藏的 AI”里可以恢复。": "{0} is hidden from the home page. Bring it back under “Hidden AIs” in My account.",
   "隐藏的 AI": "Hidden AIs",
+  "只是隐藏，不是删除": "Hidden, not deleted",
+  "{0} 已经不在首页显示了，但它没有被删除：照样收发消息、做任务，发起聊天和建群时选 AI 的列表里也还在。": "{0} is no longer shown on the home page, but it has not been deleted: it still sends and receives messages and does tasks, and it is still in the lists you pick an AI from when starting a chat or a group.",
+  "这个 AI": "This AI",
+  "想找到它或让它回到首页：点首页的头像打开“我的账号”，进入“隐藏的 AI”，点开它，再点“恢复首页显示”。": "To find it or put it back on the home page: tap your picture on the home page to open My account, go to “Hidden AIs”, open it, and tap “Show on home page again”.",
+  "这个说明只在第一次隐藏时出现。": "This note is shown only the first time you hide an AI.",
+  "去看隐藏的 AI": "See hidden AIs",
   "这些 AI 不在首页显示，其他一切照常：照样收发消息，选 AI 的列表里也还在。点一个可以管理它，或恢复首页显示。": "These AIs are not shown on the home page. Everything else is as before: they still send and receive messages and are still in the lists you pick an AI from. Tap one to manage it or show it on the home page again.",
   "没有隐藏的 AI。在首页长按一张 AI 卡片，再点它右上角的减号，就能把它从首页隐藏。": "No hidden AIs. On the home page, press and hold an AI card, then tap the minus at its top right to hide it from the home page.",
   "恢复首页显示": "Show on home page again",
@@ -2001,12 +2007,22 @@ const hiddenAgents = () => S.agents.filter((a) => a.home_hidden);
 // page (it stays in "my account", where it can be brought back). It stays until the minus or
 // anything else is pressed.
 let palEdit = null;
+const hideTip = {
+  key: () => 'am_hide_tip_' + S.me.id,
+  seen() { try { return !!localStorage.getItem(this.key()); } catch { return false; } },
+  remember() { try { localStorage.setItem(this.key(), '1'); } catch {} },
+};
 function palMinus(a) {
   const hide = (e) => {
     e.preventDefault(); e.stopPropagation();
     palEdit = null; a.home_hidden = true; render();
     api('PATCH', `/api/agents/${a.id}`, { home_hidden: true })
-      .then(() => toast.ok(T("已从首页隐藏 {0}。在“我的账号”的“隐藏的 AI”里可以恢复。", a.display_name)), (err) => { toast(err.message); refresh().catch(() => {}); });
+      .then(() => {
+        const msg = T("已从首页隐藏 {0}。在“我的账号”的“隐藏的 AI”里可以恢复。", a.display_name);
+        // The first time (on this browser, for this account) a sheet says what hiding is and where the AI went.
+        if (hideTip.seen() || S.sheet) return toast.ok(msg);
+        hideTip.remember(); S.sheet = { type: 'hidetip', id: a.id }; render();
+      }, (err) => { toast(err.message); refresh().catch(() => {}); });
   };
   const el = h('span', { class: 'pal-hide', role: 'button', tabindex: '0', 'aria-label': T("从首页隐藏 {0}", a.display_name), title: T("从首页隐藏 {0}", a.display_name), onclick: hide }, ico('minus', 16));
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') hide(e); });
@@ -3330,6 +3346,17 @@ const SHEETS = {
         if (p.id === S.me.id) { S.me = { ...S.me, avatar: undefined }; saved.remember(S.me, S.token); }
         toast.ok(T("已恢复默认头像")); await refresh();
       }) }, T("恢复默认头像")) : null);
+  },
+  // Shown once, after the first AI is taken off the home page: it was hidden, not deleted, and this is where it is.
+  hidetip(s) {
+    const a = S.agents.find((x) => x.id === s.id);
+    return sheetBox(T("只是隐藏，不是删除"),
+      h('div', {}, T("{0} 已经不在首页显示了，但它没有被删除：照样收发消息、做任务，发起聊天和建群时选 AI 的列表里也还在。", a ? a.display_name : T("这个 AI"))),
+      h('div', {}, T("想找到它或让它回到首页：点首页的头像打开“我的账号”，进入“隐藏的 AI”，点开它，再点“恢复首页显示”。")),
+      h('div', { class: 'small muted' }, T("这个说明只在第一次隐藏时出现。")),
+      h('div', { class: 'row' },
+        h('button', { class: 'grow', onclick: openSheet('hidden') }, T("去看隐藏的 AI")),
+        h('button', { class: 'grow primary', onclick: closeSheet }, T("知道了"))));
   },
   // The AIs taken off the home page. Each opens the same sheet as its card did, which also offers to put it back.
   hidden(s) {
