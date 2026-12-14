@@ -173,6 +173,8 @@
   button.card.active { box-shadow: inset 0 0 0 2px var(--text); }
   .chip { flex: none; border-radius: 10px; padding: 2px 9px; font-size: .706rem; font-weight: 600; background: var(--soft); color: var(--text); white-space: nowrap; }
   .chip.new { background: var(--accent); color: var(--on-accent); }
+  .chip.quiet { background: var(--soft); color: var(--muted); }
+  .quiet-mark { display: flex; align-items: center; min-width: 15px; }
   .draft-mark { color: var(--bad); font-weight: 600; }
   .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
   .segs { display: flex; gap: 4px; flex: none; }
@@ -563,6 +565,10 @@ const EN = {
   "系统": "System",
   "返回我的账号": "Back to my account",
   "操作记录": "Activity log",
+  "消息勿打扰": "Do not disturb",
+  "开启后，这个群的新消息不计入“消息”上的未读数。": "New messages in this group will not add to the unread count on Messages.",
+  "已开启勿打扰": "Do not disturb is on",
+  "已关闭勿打扰": "Do not disturb is off",
   "退出登录": "Sign out",
   "退出这个账号": "Sign out of this account",
   "添加账号": "Add an account",
@@ -1546,6 +1552,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 
 // Line icons, drawn from path data so nothing is loaded from elsewhere.
 const ICONS = {
+  quiet: 'M6.5 17V11a5.5 5.5 0 0 1 8.6-4.6M17.5 11.5V17M4.5 17H15M10 20a2 2 0 0 0 4 0M4 4l16 16',
   camera: 'M3 8h4l2-3h6l2 3h4v11H3zM8.5 13.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M14.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', file: 'M14 3H6v18h12V7zM14 3v4h4', down: 'M12 4v11M7 11l5 5 5-5M5 20h14',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', quote: 'M10 7H5v5h3c0 2-1 3.5-3 4M19 7h-5v5h3c0 2-1 3.5-3 4', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', select: 'M4 7V5h10v2M9 5v14M7 19h4M18 5v14M16 5h4M16 19h4',
@@ -1690,7 +1697,8 @@ const pendingAsks = () => S.approvals.filter((a) => a.status === 'pending');
 const friends = () => S.contacts.filter((c) => c.status === 'accepted').map((c) => (c.direction === 'incoming' ? c.requester : c.target));
 /** On the account button: how much is unread in the other accounts signed in on this browser. */
 const othersCount = () => { const n = othersUnread(); return n ? h('span', { class: 'count', role: 'img', 'aria-label': T("其他账号有 {0} 条未读消息", n), title: T("其他账号有 {0} 条未读消息", n) }, String(n)) : null; };
-const unreadTotal = () => S.convs.reduce((n, c) => n + (c.unread || 0), 0);
+// Groups set to do not disturb keep their own count in the list, but stay out of the total.
+const unreadTotal = () => S.convs.reduce((n, c) => n + (c.muted ? 0 : c.unread || 0), 0);
 
 // ---------- frame ----------
 const NAV_BASE = [['home', T("首页"), 'home'], ['chats', T("消息"), 'chat'], ['friends', T("朋友"), 'people'], ['tasks', T("任务"), 'list']];
@@ -1828,8 +1836,9 @@ function convCard(c) {
     convAvatar(c),
     h('span', { class: 'grow', style: 'display:block' },
       h('span', { class: 'row' },
-        h('span', { class: 'b grow cut' }, convTitle(c)),
-        c.unread ? h('span', { class: 'chip new' }, T("{0} 条新消息", c.unread))
+        h('span', { class: 'b cut' + (c.muted ? '' : ' grow') }, convTitle(c)),
+        c.muted ? h('span', { class: 'grow muted quiet-mark', role: 'img', 'aria-label': T("已开启勿打扰"), title: T("已开启勿打扰") }, ico('quiet', 15)) : null,
+        c.unread ? h('span', { class: 'chip' + (c.muted ? ' quiet' : ' new') }, T("{0} 条新消息", c.unread))
           : c.last_message ? h('span', { class: 'muted small' }, shortTime(c.last_message.created_at)) : null),
       h('span', { class: 'muted small cut', style: 'display:block' }, draft ? [h('span', { class: 'draft-mark' }, T("[草稿]")), ' ', draft.slice(0, 200)] : preview(c.last_message))));
 }
@@ -2791,7 +2800,20 @@ const SHEETS = {
       for (const [m, el] of rows) { el.hidden = !hit(m, q()); any ||= !el.hidden; }
       none.hidden = any;
     });
-    return sheetBox(T("群成员（{0}）", c.members.length), search,
+    // Do not disturb is each person's own setting, for groups they are in themselves.
+    const quiet = h('input', { type: 'checkbox' });
+    quiet.checked = !!c.muted;
+    quiet.addEventListener('change', act(async () => {
+      const muted = quiet.checked;
+      try { await api('PUT', `/api/conversations/${c.id}/mute`, { muted }); } catch (e) { quiet.checked = !muted; throw e; }
+      c.muted = muted || undefined;
+      toast.ok(muted ? T("已开启勿打扰") : T("已关闭勿打扰"));
+      render();
+    }));
+    const mine = c.members.some((m) => m.id === S.me.id);
+    return sheetBox(T("群成员（{0}）", c.members.length),
+      mine ? h('label', { class: 'check' }, quiet, h('span', {}, T("消息勿打扰"), h('span', { class: 'muted small', style: 'display:block' }, T("开启后，这个群的新消息不计入“消息”上的未读数。")))) : null,
+      search,
       h('div', { class: 'small muted' }, T("点一位成员，在输入框里 @ 他。")),
       rows.map(([, el]) => el), none);
   },

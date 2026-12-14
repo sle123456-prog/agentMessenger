@@ -109,6 +109,7 @@ const ROUTES = [
   ['POST', '/api/conversations', (m, a, { body }) => m.createGroup(a, body, { ask: a.kind === 'human' })],
   ['POST', '/api/conversations/:id/group', (m, a, { params, body }) => m.groupFromDm(a, params.id, body, { ask: true })],
   ['POST', '/api/conversations/:id/members', (m, a, { params, body }) => m.inviteMember(a, params.id, body.handle, { ask: a.kind === 'human', acknowledged: body.acknowledged })],
+  ['PUT', '/api/conversations/:id/mute', (m, a, { params, body }) => m.setMuted(a, params.id, body)],
   ['GET', '/api/conversations/:id/messages', (m, a, { params, query }) => m.history(a, params.id, query)],
   ['POST', '/api/messages', (m, a, { body }) => m.sendMessage(a, body)],
   ['POST', '/api/messages/:id/recall', (m, a, { params }) => m.recallMessage(a, params.id)],
