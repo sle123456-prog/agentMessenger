@@ -17,6 +17,20 @@ const LEFT_SINCE = `EXISTS (SELECT 1 FROM message_orgs lo JOIN org_departures ld
   WHERE lo.message_id = m.id AND ld.principal_id = ? AND m.created_at <= ld.left_at
     AND NOT EXISTS (SELECT 1 FROM message_orgs ko JOIN org_members km ON km.org_id = ko.org_id
       AND km.principal_id = ld.principal_id AND km.status = 'active' WHERE ko.message_id = m.id))`;
+/** A search: how many words at most, and how long each may be. */
+const SEARCH_TERMS = 8, SEARCH_TERM_CHARS = 64;
+/** The part of a long message shown with a search result: about this many characters around the first word found. */
+const SNIPPET_CHARS = 120;
+function snippetOf(text, terms) {
+  const chars = Array.from(text.replace(/\s+/g, ' ').trim());
+  if (chars.length <= SNIPPET_CHARS) return chars.join('');
+  const low = chars.join('').toLowerCase();
+  const hits = terms.map((t) => low.indexOf(t)).filter((i) => i >= 0);
+  // Positions are counted in characters, not UTF-16 units, so nothing is cut in half.
+  const at = hits.length ? Array.from(low.slice(0, Math.min(...hits))).length : 0;
+  const from = Math.max(0, Math.min(at - 30, chars.length - SNIPPET_CHARS));
+  return (from ? '…' : '') + chars.slice(from, from + SNIPPET_CHARS).join('') + (from + SNIPPET_CHARS < chars.length ? '…' : '');
+}
 /** How many messages of a private chat are copied into the group made from it, at most. */
 const DM_COPY_MAX = 500;
 
@@ -1410,13 +1424,21 @@ export class Messenger extends EventEmitter {
     this._armScheduler();
   }
 
-  history(actor, convId, { limit = 50, before_seq } = {}) {
+  history(actor, convId, { limit = 50, before_seq, around_seq } = {}) {
     this._requireRead(actor, convId);
     limit = Math.min(Math.max(Number(limit) || 50, 1), 200);
-    const rows = this._all(
+    const older = (before, n) => this._all(
       `SELECT m.* FROM messages m WHERE m.conversation_id = ? AND m.seq < ? AND NOT ${LEFT_SINCE} ORDER BY m.seq DESC LIMIT ?`,
-      convId, Number(before_seq) || Number.MAX_SAFE_INTEGER, actor.id, limit,
+      convId, before, actor.id, n,
     ).reverse();
+    // around_seq: the message with that number in the middle of what was said before and after it
+    // (where a search result sits in its chat).
+    const mid = Number(around_seq);
+    const rows = Number.isInteger(mid) && mid > 0
+      ? [...older(mid + 1, Math.ceil(limit / 2)), ...this._all(
+        `SELECT m.* FROM messages m WHERE m.conversation_id = ? AND m.seq > ? AND NOT ${LEFT_SINCE} ORDER BY m.seq LIMIT ?`,
+        convId, mid, actor.id, Math.floor(limit / 2))]
+      : older(Number(before_seq) || Number.MAX_SAFE_INTEGER, limit);
     const conv = this._conv(convId);
     return rows.map((m) => {
       const v = this.messageView(m);
@@ -1430,6 +1452,54 @@ export class Messenger extends EventEmitter {
       }
       return v;
     });
+  }
+
+  // ---------- search ----------
+  /**
+   * Find messages by what they say, or by the name of a file they carry. Without conversation_id
+   * it looks through every chat the reader can open, or only the private chats (kind "dm") or only
+   * the groups (kind "group"). Words separated by spaces must all be in the message; letter case
+   * does not matter. Newest first; before_seq continues from an earlier page. A recalled message
+   * is never found, and neither is anything the reader may no longer read.
+   */
+  searchMessages(actor, { q, conversation_id, kind, limit = 30, before_seq } = {}) {
+    const terms = [...new Set(String(q ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean))];
+    if (!terms.length) throw err('invalid', sayEn('say what to search for', '请输入要搜索的内容'));
+    if (terms.length > SEARCH_TERMS || terms.some((t) => t.length > SEARCH_TERM_CHARS)) {
+      throw err('invalid', sayEn(`search for at most ${SEARCH_TERMS} words of up to ${SEARCH_TERM_CHARS} characters each`, `最多搜索 ${SEARCH_TERMS} 个词，每个不超过 ${SEARCH_TERM_CHARS} 个字`));
+    }
+    if (kind != null && kind !== '' && kind !== 'dm' && kind !== 'group') throw err('invalid', 'kind must be "dm" or "group"');
+    limit = Math.min(Math.max(Number(limit) || 30, 1), 100);
+    let convs;
+    if (conversation_id) convs = [this._requireRead(actor, String(conversation_id))];
+    else {
+      const ids = this._scopeIds(actor);
+      convs = this._all(
+        `SELECT DISTINCT c.* FROM conversations c JOIN members m ON m.conversation_id = c.id
+         WHERE m.principal_id IN (${ids.map(() => '?').join(',')})`, ...ids,
+      ).filter((c) => (!kind || c.kind === kind) && !this._closed(actor, c.id));
+    }
+    const out = { query: terms.join(' '), results: [], total: 0, has_more: false };
+    if (!convs.length) return out;
+    const byId = new Map(convs.map((c) => [c.id, c]));
+    const like = (t) => `%${t.replace(/[\\%_]/g, '\\$&')}%`;
+    const where = `m.conversation_id IN (${convs.map(() => '?').join(',')}) AND m.recalled_at IS NULL AND NOT ${LEFT_SINCE}`
+      + terms.map(() => ` AND (m.text LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM attachments sa WHERE sa.message_id = m.id AND sa.name LIKE ? ESCAPE '\\'))`).join('');
+    const args = [...byId.keys(), actor.id, ...terms.flatMap((t) => [like(t), like(t)])];
+    out.total = this._get(`SELECT COUNT(*) AS n FROM messages m WHERE ${where}`, ...args).n;
+    const rows = this._all(`SELECT m.* FROM messages m WHERE ${where} AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`,
+      ...args, Number(before_seq) || Number.MAX_SAFE_INTEGER, limit + 1);
+    out.has_more = rows.length > limit;
+    out.results = rows.slice(0, limit).map((m) => {
+      const v = this.messageView(m);
+      delete v.quoted; // a result is the message itself; what it answers is read in the chat
+      const c = byId.get(m.conversation_id);
+      v.conversation = { id: c.id, kind: c.kind, title: c.title };
+      v.snippet = snippetOf(m.text, terms);
+      return v;
+    });
+    if (out.has_more) out.next_before_seq = out.results.at(-1).seq;
+    return out;
   }
 
   // ---------- automatic sync ----------
