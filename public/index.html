@@ -957,14 +957,30 @@ function setLang(l) {
   location.reload();
 }
 // --- tiny DOM helper: everything is built with textContent, never innerHTML (messages are untrusted) ---
+// What each element listens for is written down, so that an element left in the page while the
+// rest is rebuilt (see "typed" below) can swap its old listeners for the rebuilt ones.
+const heard = new WeakMap();
+function listen(el, type, fn, opts) {
+  EventTarget.prototype.addEventListener.call(el, type, fn, opts);
+  if (!heard.has(el)) heard.set(el, []);
+  heard.get(el).push([type, fn, opts]);
+}
+function unhear(el) {
+  for (const [type, fn, opts] of heard.get(el) || []) el.removeEventListener(type, fn, opts);
+  heard.delete(el);
+}
+function setAttrs(el, attrs) {
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) listen(el, k.slice(2), v);
+    else if (k === 'class') { if (el.className !== v) el.className = v; }
+    else if (v !== false && v != null) { const s = v === true ? '' : String(v); if (el.getAttribute(k) !== s) el.setAttribute(k, s); }
+  }
+}
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'class') el.className = v;
-    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid);
+  setAttrs(el, attrs);
+  // The field being typed in stays where it is in the page; a stand-in marks its place in the new one.
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(typed && kid === typed.live ? typed.stand : kid);
   return el;
 }
 const store = {
@@ -1467,15 +1483,15 @@ async function refresh() {
 // their value (and focus) carried over to the rebuilt page. A foldable section (<details>) marked
 // the same way stays as the person left it, open or closed: coming back from another app
 // rebuilds the page too, and must not fold away what they had just opened.
-function keepFields(still) {
+function keepFields() {
   const kept = new Map();
   for (const el of document.querySelectorAll('[data-keep]')) kept.set(el.dataset.keep, { value: el.value, type: el.type, checked: el.checked, open: el.open });
   const active = document.activeElement?.dataset?.keep;
   const caret = active ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-  return () => {
+  return (still) => {
     for (const el of document.querySelectorAll('[data-keep]')) {
       const k = kept.get(el.dataset.keep);
-      // The box left in place has what was typed; writing to it would end a word half composed.
+      // The field left in place has what was typed; writing to it would end a word half composed.
       if (!k || el === still) continue;
       if (el.tagName === 'DETAILS') { el.open = k.open; continue; }
       if (el.type === 'checkbox') el.checked = k.checked; else el.value = k.value;
@@ -1487,27 +1503,42 @@ function keepFields(still) {
     }
   };
 }
-// A phone's keyboard belongs to the box being typed in. Taking that box out of the page, even
+// A phone's keyboard belongs to the field being typed in. Taking that field out of the page, even
 // to put an identical one in its place, ends the word being composed (pinyin, above all), drops
-// the keyboard back to letters and can make it close and open again. So while the person is
-// typing a message, the box and its buttons stay where they are and the page is rebuilt around them.
-const typingBox = () => { const a = document.activeElement; return a?.matches?.('#composer > textarea[data-keep]') ? a : null; };
-/** Give `old` the children and attributes of `fresh`, leaving its child `keep` (which stands for `stand`) untouched. */
+// the keyboard back to letters and can make it close and open again. So the field with the
+// keyboard is never replaced: the rebuilt page is given that very field (see field()), and
+// is then put in place around it. This holds for every field, in a chat, a sheet or a list.
+let typed = null; // while the page is being rebuilt: { live: the field being typed in, stand: what marks its place }
+function typingField() {
+  const a = document.activeElement;
+  const text = a?.localName === 'textarea' || (a?.localName === 'input' && !['checkbox', 'radio', 'file'].includes(a.type));
+  return text && a.dataset.keep != null && Object.hasOwn(a, 'addEventListener') && root.contains(a) ? a : null;
+}
+/** Give `old` the children, attributes and listeners of `fresh`, leaving its child `keep` (which stands for `stand`) untouched. */
 function rebuildAround(old, fresh, keep, stand) {
   for (const n of [...old.childNodes]) if (n !== keep) n.remove();
   const kids = [...fresh.childNodes], i = kids.indexOf(stand);
   keep.before(...kids.slice(0, i)); keep.after(...kids.slice(i + 1));
   for (const a of [...old.attributes]) if (!fresh.hasAttribute(a.name)) old.removeAttribute(a.name);
   for (const a of fresh.attributes) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+  const ls = heard.get(fresh) || [];
+  unhear(old);
+  for (const l of ls) listen(old, ...l);
 }
-/** Put the rebuilt page in place around the box being typed in. False when that cannot be done. */
-function keepTyping(box, app) {
-  const bar = box?.parentNode, chat = bar?.parentNode, was = chat?.parentNode;
-  const bar2 = [...app.querySelectorAll('#composer')].find((b) => b.querySelector('textarea')?.dataset.keep === box?.dataset.keep);
-  const chat2 = bar2?.parentNode;
-  if (!bar2 || chat?.id !== 'chat' || was?.id !== 'app' || was.parentNode !== root || chat2.parentNode !== app) return false;
-  rebuildAround(was, app, chat, chat2);
-  rebuildAround(chat, chat2, bar, bar2);
+/** Put the rebuilt page in place around the field being typed in. False when that cannot be done. */
+function keepTyping(t, app) {
+  if (!t?.stand) return false; // the rebuilt page has no such field
+  const giveUp = () => { if (app.contains(t.stand)) t.stand.replaceWith(t.live); return false; };
+  if (!t.live.isConnected || !app.contains(t.stand)) return giveUp();
+  // The field sits at the same place in both pages: the same kind of element around it, level by level.
+  const levels = [];
+  for (let o = t.live, n = t.stand; ; o = o.parentNode, n = n.parentNode) {
+    if (o.parentNode === root || n === app) { if (o.parentNode === root && n === app) break; return giveUp(); }
+    const op = o.parentNode, np = n.parentNode;
+    if (!op || !np || op.localName !== np.localName || op.id !== np.id) return giveUp();
+    levels.push([op, np, o, n]);
+  }
+  for (const l of levels) rebuildAround(...l);
   return true;
 }
 // What is waiting in a chat's box and not sent yet: the words typed, the pictures and files chosen
@@ -1565,7 +1596,25 @@ const drafts = {
 // Another tab of the same account changed a draft: read them again next time.
 addEventListener('storage', (e) => { if (e.key === drafts.key()) drafts.user = null; });
 const forget = (...keys) => { for (const k of keys) { const el = document.querySelector(`[data-keep="${CSS.escape(k)}"]`); if (el) el.value = el.tagName === 'SELECT' ? el.options[0].value : ''; } };
-const field = (key, attrs = {}) => h(attrs.rows ? 'textarea' : 'input', { 'data-keep': key, ...attrs });
+function field(key, attrs = {}) {
+  const tag = attrs.rows ? 'textarea' : 'input', all = { 'data-keep': key, ...attrs };
+  // The field being typed in is used again as it is, with the listeners and attributes of this
+  // rebuild in place of its old ones. Everything built now therefore works with the field that
+  // is on the page, and the keyboard never loses it.
+  if (typed && !typed.stand && typed.live.dataset.keep === key && typed.live.localName === tag) {
+    const el = typed.live;
+    unhear(el);
+    for (const a of [...el.attributes]) if (a.name !== 'style' && (all[a.name] == null || all[a.name] === false)) el.removeAttribute(a.name);
+    setAttrs(el, all);
+    typed.stand = document.createElement(tag);
+    return el;
+  }
+  const el = document.createElement(tag);
+  // Listeners added later, by whoever asked for the field, are written down too.
+  el.addEventListener = (type, fn, opts) => listen(el, type, fn, opts);
+  setAttrs(el, all);
+  return el;
+}
 
 /** A button that copies a text; the block below shows the text next to it. */
 function copyButton(text, label = T("复制"), cls = 'copy') {
@@ -1811,16 +1860,30 @@ let toNewest = 0;
 function render() {
   // A card being dragged is not rebuilt under the finger; the page catches up when it is let go.
   if (palDrag) { palDrag.stale = true; return; }
-  const typing = typingBox();
-  const restore = keepFields(typing);
+  const restore = keepFields();
+  const live = typingField();
   const scrollOf = (id) => document.getElementById(id)?.scrollTop ?? 0;
   const msgsEl = document.getElementById('msgs');
   // Stay at the newest message when already there, and go there for a message just sent from this page.
   const stick = !msgsEl || msgsEl.dataset.conv !== S.current || Date.now() < toNewest || msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
   const pos = { view: scrollOf('view'), sheet: scrollOf('sheet'), msgs: scrollOf('msgs'), viewKey: document.getElementById('view')?.dataset.view, sheetKey: document.getElementById('sheet')?.dataset.type };
-  const app = h('div', { id: 'app', class: S.open ? 'open' : '' },
-    renderRail(), h('section', { id: 'view', 'data-view': S.view }, staleNotice(), VIEWS[S.view]()), renderChat(), renderTabbar(), renderSheet());
-  if (!keepTyping(typing, app)) root.replaceChildren(app);
+  let app, ty = null;
+  if (live) {
+    typed = ty = { live, stand: null };
+    // A field starts out with the value the page has for it. The one being typed in already has
+    // what was typed, and writing to it would end a word half composed, so that is left out.
+    const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(live), 'value');
+    Object.defineProperty(live, 'value', { configurable: true, get: () => own.get.call(live), set: () => {} });
+  }
+  try {
+    app = h('div', { id: 'app', class: S.open ? 'open' : '' },
+      renderRail(), h('section', { id: 'view', 'data-view': S.view }, staleNotice(), VIEWS[S.view]()), renderChat(), renderTabbar(), renderSheet());
+  } finally {
+    typed = null;
+    if (live) delete live.value;
+  }
+  const still = keepTyping(ty, app) ? live : null;
+  if (!still) root.replaceChildren(app);
   // Opening something often changes data too (a chat's unread count, for one), which rebuilds
   // the page a moment later. The entrance then carries on from where it was, not from the start.
   const t = performance.now();
@@ -1844,7 +1907,7 @@ function render() {
   document.getElementById('view').scrollTop = viewScroll[S.view] || 0;
   const sh = document.getElementById('sheet');
   if (sh && pos.sheetKey === S.sheet?.type) sh.scrollTop = pos.sheet;
-  restore();
+  restore(still);
   // A mention menu that was open while typing comes back with the rebuilt page.
   const box = document.querySelector('#composer textarea');
   if (box) fitText(box);
