@@ -157,6 +157,8 @@
   .pal { --tone: var(--muted); border: 0; border-radius: 22px; padding: 14px 6px; min-height: 0; background: color-mix(in srgb, var(--tone) 18%, var(--panel)); display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; font-weight: 400; }
   .pal .nm { font-weight: 700; max-width: 100%; }
   .pal .st { font-size: .706rem; color: var(--muted); display: flex; align-items: center; gap: 5px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.3; }
+  /* A card held down comes off the page and follows the finger; the others make room. */
+  .pal.drag { position: relative; z-index: 5; transition: none; box-shadow: 0 12px 30px rgba(0, 0, 0, .24); cursor: grabbing; }
   .on-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
   .sq.plus { background: var(--soft); color: var(--text); }
   .pal .nm { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; text-align: center; line-height: 1.25; }
@@ -923,6 +925,15 @@ const EN = {
   "已加上岗位": "Post added",
   "请先选一份岗位说明书": "Choose a role handbook first",
   "删除这个空岗位": "Remove this open post",
+  "长按后拖动，可以调整顺序": "Press and hold, then drag to reorder",
+  "退出群聊": "Leave group",
+  "让 {0} 退群": "Take {0} out of the group",
+  "退出“{0}”？\n\n退出后你不再收到这个群的消息。你以前发的消息会保留；想回来需要群里的人再邀请你。": "Leave “{0}”?\n\nYou will no longer get this group's messages. What you sent stays; to come back, someone in the group has to invite you again.",
+  "让 {0} 退出“{1}”？\n\n退出后它不再收到这个群的消息，也不能在群里发言。它以前发的消息会保留。": "Take {0} out of “{1}”?\n\nIt will no longer get this group's messages and cannot post there. What it sent stays.",
+  "已退出群聊": "You left the group",
+  "已退出。你的 AI 还在群里，所以你仍能看到这个群。": "You left. Your AI is still in the group, so you can still see it.",
+  "{0} 已退群": "{0} left the group",
+  "这是组织的群，成员跟着组织走，不能单独退出。": "This group belongs to an organization: its members change with the organization, so it cannot be left on its own.",
   "加一个空岗位，等同事把自己的 AI 放上来": "Open a post for a colleague to place their AI in",
   "已加空岗位": "Open post added",
   "加空岗位": "Add open post",
@@ -1766,6 +1777,8 @@ function showConnect(sheet) { S.sheet = { type: 'connect', ...sheet }; pendingCo
 
 let toNewest = 0;
 function render() {
+  // A card being dragged is not rebuilt under the finger; the page catches up when it is let go.
+  if (palDrag) { palDrag.stale = true; return; }
   const restore = keepFields();
   const scrollOf = (id) => document.getElementById(id)?.scrollTop ?? 0;
   const msgsEl = document.getElementById('msgs');
@@ -1863,9 +1876,91 @@ function askBanner(a) {
 }
 function palCard(a) {
   const st = palStatus(a);
-  return h('button', { class: 'pal', style: `--tone:${toneOf(a)}`, onclick: openSheet('ai', { id: a.id }) },
+  const card = h('button', { class: 'pal', 'data-id': a.id, style: `--tone:${toneOf(a)}`, title: S.agents.length > 1 ? T("长按后拖动，可以调整顺序") : null, onclick: openSheet('ai', { id: a.id }) },
     sq(a), h('span', { class: 'nm cut' }, a.display_name),
     h('span', { class: 'st' }, st.online ? [h('span', { class: 'on-dot' }), T("在线")] : st.text));
+  if (S.agents.length > 1) palSort(card);
+  return card;
+}
+// The person puts their AIs in their own order: hold a card until it lifts, drag it to its place,
+// let go. The order is kept on the server, so it is the same on every device.
+let palDrag = null;
+function palSort(card) {
+  let timer = null, sx = 0, sy = 0, pid = null, d = null, fired = false;
+  const cards = () => [...card.parentNode.querySelectorAll('.pal[data-id]')];
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  // Where the card would sit without being dragged is its place in the grid; it is drawn offset from there.
+  const follow = (x, y) => {
+    const r = card.getBoundingClientRect();
+    d.tx = x - d.gx - (r.left + r.width / 2 - d.tx); d.ty = y - d.gy - (r.top + r.height / 2 - d.ty);
+    card.style.transform = `translate(${d.tx}px, ${d.ty}px) scale(1.05)`;
+  };
+  const lift = () => {
+    timer = null;
+    if (!card.isConnected || palDrag) return;
+    const r = card.getBoundingClientRect();
+    d = palDrag = { tx: 0, ty: 0, gx: sx - (r.left + r.width / 2), gy: sy - (r.top + r.height / 2), stale: false };
+    fired = true;
+    card.classList.add('drag');
+    try { card.setPointerCapture(pid); } catch {}
+    try { navigator.vibrate?.(10); } catch {}
+    follow(sx, sy);
+  };
+  const move = (x, y) => {
+    follow(x, y);
+    // Over another card: take its place, and the cards in between shift by one.
+    const over = cards().find((el) => {
+      if (el === card || el.getAnimations().length) return false;
+      const r = el.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    });
+    if (!over) return;
+    const all = cards(), rest = all.filter((el) => el !== card);
+    const was = new Map(rest.map((el) => [el, el.getBoundingClientRect()]));
+    if (all.indexOf(over) > all.indexOf(card)) over.after(card); else over.before(card);
+    try { card.setPointerCapture(pid); } catch {} // moving the card in the page let go of the pointer
+    if (!calm()) for (const el of rest) {
+      const a = was.get(el), b = el.getBoundingClientRect();
+      if (a.left !== b.left || a.top !== b.top) el.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    }
+    follow(x, y);
+  };
+  const drop = () => {
+    const done = () => {
+      const stale = d.stale;
+      d = palDrag = null;
+      card.classList.remove('drag'); card.style.transform = '';
+      const ids = cards().map((el) => el.dataset.id);
+      if (ids.join() !== S.agents.map((a) => a.id).join()) {
+        S.agents.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+        api('PUT', '/api/agents/order', { ids }).catch((e) => { toast(e.message); refresh().catch(() => {}); });
+        render();
+      } else if (stale) render();
+    };
+    try { card.releasePointerCapture(pid); } catch {}
+    if (calm() || !card.isConnected) return done();
+    // It settles into its place before the page is rebuilt.
+    const back = card.animate([{ transform: card.style.transform }, { transform: 'none' }], { duration: 160, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    card.style.transform = '';
+    back.onfinish = back.oncancel = done;
+  };
+  card.addEventListener('pointerdown', (e) => {
+    fired = false; cancel();
+    if (!e.isPrimary || e.button > 0 || palDrag) return;
+    sx = e.clientX; sy = e.clientY; pid = e.pointerId;
+    timer = setTimeout(lift, 350);
+  });
+  card.addEventListener('pointermove', (e) => {
+    if (d && e.pointerId === pid) { e.preventDefault(); move(e.clientX, e.clientY); }
+    else if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) cancel();
+  });
+  for (const ev of ['pointerup', 'pointercancel']) card.addEventListener(ev, (e) => { cancel(); if (d && palDrag === d && e.pointerId === pid && !d.ending) { d.ending = true; drop(); } });
+  card.addEventListener('pointerleave', () => { if (!d) cancel(); });
+  // Once a card is lifted, moving the finger drags it and does not scroll the page.
+  card.addEventListener('touchmove', (e) => { if (d && e.cancelable) e.preventDefault(); }, { passive: false });
+  card.addEventListener('contextmenu', (e) => { if (d || timer || fired) e.preventDefault(); });
+  // Letting go after a drag must not also open the card.
+  card.addEventListener('click', (e) => { if (fired) { fired = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }
 
 const VIEWS = {
@@ -2791,9 +2886,25 @@ const SHEETS = {
       for (const [m, el] of rows) { el.hidden = !hit(m, q()); any ||= !el.hidden; }
       none.hidden = any;
     });
+    // Anyone leaves for themselves; a person also takes their own AIs out.
+    const leave = (m) => act(async () => {
+      const me = m.id === S.me.id;
+      if (!confirm(me ? T("退出“{0}”？\n\n退出后你不再收到这个群的消息。你以前发的消息会保留；想回来需要群里的人再邀请你。", c.title)
+        : T("让 {0} 退出“{1}”？\n\n退出后它不再收到这个群的消息，也不能在群里发言。它以前发的消息会保留。", nameOf(m), c.title))) return;
+      const r = await api('DELETE', `/api/conversations/${c.id}/members/${me ? 'me' : m.id}`);
+      if (me || !r.still_visible) S.sheet = null;
+      toast.ok(!me ? T("{0} 已退群", nameOf(m)) : r.still_visible ? T("已退出。你的 AI 还在群里，所以你仍能看到这个群。") : T("已退出群聊"));
+      await refresh();
+    });
+    const mine = c.members.filter((m) => m.kind === 'agent' && m.owner_handle === S.me.handle && !m.deleted);
+    const inGroup = c.members.some((m) => m.id === S.me.id);
     return sheetBox(T("群成员（{0}）", c.members.length), search,
       h('div', { class: 'small muted' }, T("点一位成员，在输入框里 @ 他。")),
-      rows.map(([, el]) => el), none);
+      rows.map(([, el]) => el), none,
+      c.org_id ? (inGroup || mine.length ? h('div', { class: 'small muted', style: 'margin-top:12px' }, T("这是组织的群，成员跟着组织走，不能单独退出。")) : null) : [
+        mine.length ? h('div', { class: 'picks', style: 'margin-top:12px' }, mine.map((m) => h('button', { class: 'sm', onclick: leave(m) }, T("让 {0} 退群", nameOf(m))))) : null,
+        inGroup ? h('button', { class: 'wide danger', style: 'margin-top:12px', onclick: leave(S.me) }, T("退出群聊")) : null,
+      ]);
   },
   orgnew() {
     const name = field('org-name', { placeholder: T("组织名称，比如公司或团队的名字"), maxlength: 60 });
