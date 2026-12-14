@@ -234,6 +234,11 @@
   .pics.many button.pic { width: 104px; height: 104px; border-radius: 12px; }
   img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
   .msg.flash .content { animation: msg-flash 1.2s ease-out; }
+  /* Search: the words looked for stand out in each result; the message a result led to is framed. */
+  mark { background: var(--soft); color: var(--text); font-weight: 700; border-radius: 4px; padding: 0 1px; }
+  .hit-text { display: block; overflow-wrap: anywhere; line-height: 1.45; }
+  .msg.hit-msg .content { box-shadow: 0 0 0 2px var(--text); border-radius: 16px; }
+  .search-box input { width: 100%; }
   @keyframes msg-flash { 0%, 40% { opacity: .45; } }
   /* "Select" in that menu: the message's words alone, where part of them can be marked and copied. */
   .seltext, .seltext * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
@@ -363,6 +368,25 @@ const LANG = (() => {
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
 // English for every text T() is given. A test checks that none is missing.
 const EN = {
+  "搜索": "Search",
+  "搜索聊天内容": "Search messages",
+  "搜索这个聊天": "Search this chat",
+  "在“{0}”里搜索": "Search in \"{0}\"",
+  "输入要找的内容": "What are you looking for?",
+  "全部": "All",
+  "群聊": "Groups",
+  "单聊": "Private chats",
+  "搜索范围": "Where to search",
+  "正在搜索…": "Searching…",
+  "找到 {0} 条消息": "{0} message(s) found",
+  "没有找到包含“{0}”的消息。": "No messages contain \"{0}\".",
+  "{0}：": "{0}: ",
+  "搜索你能看到的所有聊天，包括你的 AI 之间的对话。多个词用空格隔开，消息里要同时出现；也可以搜文件名。": "Searches every chat you can see, including those between your AIs. Separate several words with spaces: a message must have all of them. File names are searched too.",
+  "只搜索这个聊天。多个词用空格隔开，消息里要同时出现；也可以搜文件名。": "Searches this chat only. Separate several words with spaces: a message must have all of them. File names are searched too.",
+  "加载更多": "Load more",
+  "这条消息前后": "Around this message",
+  "返回搜索结果": "Back to results",
+  "这条消息比较早，聊天窗口里没有载入。这里是它和它前后的消息，找到的那一条带边框。": "This message is older than what the chat has loaded. Here it is with the messages before and after it; the one found is framed.",
   "更换头像": "Change picture",
   "从相册选择": "Choose from photos",
   "拍照": "Take a photo",
@@ -1653,7 +1677,7 @@ const copyable = (text) => h('div', { class: 'copyable' }, h('pre', {}, text), c
 
 // Line icons, drawn from path data so nothing is loaded from elsewhere.
 const ICONS = {
-  minus: 'M6 12h12',
+  minus: 'M6 12h12', search: 'M10.5 17a6.5 6.5 0 1 0 0-13a6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20',
   quiet: 'M6.5 17V11a5.5 5.5 0 0 1 8.6-4.6M17.5 11.5V17M4.5 17H15M10 20a2 2 0 0 0 4 0M4 4l16 16',
   camera: 'M3 8h4l2-3h6l2 3h4v11H3zM8.5 13.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M14.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', file: 'M14 3H6v18h12V7zM14 3v4h4', down: 'M12 4v11M7 11l5 5 5-5M5 20h14',
@@ -2148,6 +2172,7 @@ const VIEWS = {
   chats() {
     return [
       h('div', { class: 'row' }, h('h1', { class: 'grow' }, T("消息")),
+        h('button', { class: 'round', 'aria-label': T("搜索聊天内容"), title: T("搜索聊天内容"), onclick: openSearch(null) }, ico('search', 20)),
         h('button', { class: 'sm', onclick: openSheet('group', { members: [], all: false }) }, T("建群")),
         h('button', { class: 'sm primary', onclick: openSheet('newchat') }, T("发起聊天"))),
       scheduledBar(null),
@@ -2383,6 +2408,58 @@ function scheduledBar(convId) {
     h('span', { class: 'grow cut' }, next ? T("{0} 条定时消息 · 最近 {1}", list.length - failed, dayTime(new Date(next.send_at))) : T("定时消息")),
     failed ? h('span', { class: 'chip bad' }, T("{0} 条没发出去", failed)) : null, ico('next', 16));
 }
+
+// ---------- search ----------
+// One search for all chats and one for each chat; closing the sheet and opening it again finds
+// the words and the results as they were left.
+const searches = new Map();
+const openSearch = (conv) => () => {
+  const key = conv || '';
+  if (!searches.has(key)) searches.set(key, { type: 'search', conv, q: '', kind: '', data: null, busy: false });
+  const s = searches.get(key);
+  s.err = null; s.back = null;
+  S.sheet = s; render();
+  setTimeout(() => document.querySelector('#sheet .search-box input')?.focus(), 60);
+};
+let searchRun = 0, searchTimer = null;
+/** Ask the server; an answer to an earlier question that arrives late is dropped. */
+async function runSearch(s, more = false) {
+  clearTimeout(searchTimer);
+  const q = s.q.trim(), run = ++searchRun;
+  if (!q) { s.data = null; s.busy = false; if (S.sheet === s) render(); return; }
+  s.busy = true;
+  try {
+    const p = new URLSearchParams({ q, limit: '30' });
+    if (s.kind && !s.conv) p.set('kind', s.kind);
+    if (more && s.data?.next_before_seq) p.set('before_seq', String(s.data.next_before_seq));
+    const d = await api('GET', (s.conv ? `/api/conversations/${s.conv}/search?` : '/api/search?') + p);
+    if (run !== searchRun) return;
+    s.data = more && s.data ? { ...d, results: [...s.data.results, ...d.results] } : d;
+    s.err = null;
+  } catch (e) {
+    if (run === searchRun) s.err = e.message;
+  } finally {
+    if (run === searchRun) { s.busy = false; if (S.sheet === s) render(); }
+  }
+}
+/** A text with the words that were searched for marked in it. */
+function marked(text, terms) {
+  const found = terms.filter(Boolean).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!found.length) return [text];
+  return text.split(new RegExp(`(${found.join('|')})`, 'gi')).map((part, i) => (i % 2 ? h('mark', {}, part) : part));
+}
+/** Go to a message that was found: in its chat when the chat has it loaded, otherwise shown with the messages around it. */
+const openHit = (r) => act(async () => {
+  const from = S.sheet;
+  S.current = r.conversation_id; S.open = true; S.sheet = null;
+  showMsgs(r.conversation_id);
+  await refresh();
+  if (S.current !== r.conversation_id) return;
+  if (S.msgs.some((m) => m.id === r.id)) { jumpTo(r.id); return; }
+  const data = await api('GET', `/api/conversations/${r.conversation_id}/messages?around_seq=${r.seq}&limit=40`);
+  S.sheet = { type: 'msgctx', conv: r.conversation_id, id: r.id, data, back: from, fresh: true };
+  render();
+});
 
 // ---------- chat ----------
 // How far one of your own messages (or one of your AIs') has got: fetched from the inbox, confirmed, answered.
@@ -2728,6 +2805,7 @@ function renderChat() {
           ais.slice(0, 5).map((m) => sq(m, 'xs')),
           h('span', { class: 'muted small', style: 'margin-left:4px' }, [ais.length ? T("{0} 个 AI", ais.length) : null, people ? T("{0} 个人", people) : null].filter(Boolean).join(' · ')),
           c.kind === 'group' ? h('span', { class: 'muted small', 'aria-hidden': 'true' }, ' ›') : null)),
+      h('button', { class: 'round', 'aria-label': T("搜索这个聊天"), title: T("搜索这个聊天"), onclick: openSearch(c.id) }, ico('search', 20)),
       c.kind === 'group' ? h('button', { class: 'sm plain', onclick: openSheet('invite', { conv: c.id }) }, T("邀请")) : null),
     task ? h('button', { class: 'card pin', style: 'width:auto', onclick: openSheet('task', { id: task.task_id }) },
       h('span', { class: 'grow', style: 'display:block' },
@@ -3654,6 +3732,52 @@ const SHEETS = {
         t.cancel_reason === 'assignee_left_organization' && !t.reassigned_to && t.creator === S.me?.handle && S.convs.some((c) => c.id === t.conversation_id && c.kind === 'group' && others(c).length)
           ? h('button', { class: 'sm primary', onclick: openSheet('newtask', { conv: t.conversation_id, from: t.task_id }) }, T("重新派给别人")) : null,
         !['completed', 'cancelled'].includes(t.status) ? h('button', { class: 'sm', onclick: set('cancelled') }, T("取消任务")) : null));
+  },
+  search(s) {
+    const scope = s.conv ? S.convs.find((c) => c.id === s.conv) : null;
+    if (s.conv && !scope) return null;
+    const input = field('search-q-' + (s.conv || 'all'), { type: 'search', placeholder: T("输入要找的内容"), 'aria-label': T("搜索"), enterkeyhint: 'search', autocapitalize: 'none', spellcheck: 'false', maxlength: 200 });
+    input.value = s.q;
+    // Results follow the typing after a short pause; while a word is being composed (pinyin), nothing is asked.
+    const later = () => { s.q = input.value; clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(s), 300); };
+    input.addEventListener('input', (e) => { if (!e.isComposing) later(); });
+    input.addEventListener('compositionend', later);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); s.q = input.value; runSearch(s); } });
+    const d = s.data, terms = d ? d.query.split(' ') : [];
+    const card = (r) => {
+      const c = S.convs.find((x) => x.id === r.conversation_id);
+      const who = r.sender.id === S.me.id ? T("你") : nameOf(r.sender);
+      const text = [r.snippet, r.attachments?.length ? attLabel(r.attachments) : ''].filter(Boolean).join(' ');
+      return h('button', { class: 'card', style: 'align-items:flex-start', onclick: openHit(r) },
+        s.conv || !c ? sq(r.sender, 'md') : convAvatar(c),
+        h('span', { class: 'grow', style: 'display:block' },
+          h('span', { class: 'row' },
+            h('span', { class: 'b cut grow' }, s.conv ? who : c ? convTitle(c) : r.conversation.title || who),
+            h('span', { class: 'muted small' }, shortTime(r.created_at))),
+          h('span', { class: 'muted small hit-text' }, s.conv ? null : T("{0}：", who), marked(text, terms))));
+    };
+    return sheetBox(scope ? T("在“{0}”里搜索", convTitle(scope)) : T("搜索聊天内容"),
+      h('div', { class: 'search-box stack' }, input,
+        s.conv ? null : h('div', { class: 'picks', role: 'group', 'aria-label': T("搜索范围") },
+          [['', T("全部")], ['group', T("群聊")], ['dm', T("单聊")]].map(([k, name]) => h('button', { type: 'button', class: 'sm', 'aria-pressed': String(s.kind === k),
+            onclick: () => { if (s.kind === k) return; s.kind = k; s.q = input.value; render(); runSearch(s); } }, name)))),
+      !d ? h('div', { class: 'muted small', role: 'status' }, s.busy ? T("正在搜索…") : s.conv
+        ? T("只搜索这个聊天。多个词用空格隔开，消息里要同时出现；也可以搜文件名。")
+        : T("搜索你能看到的所有聊天，包括你的 AI 之间的对话。多个词用空格隔开，消息里要同时出现；也可以搜文件名。"))
+        : d.results.length ? [
+          h('div', { class: 'muted small', role: 'status' }, s.busy ? T("正在搜索…") : T("找到 {0} 条消息", d.total)),
+          d.results.map(card),
+          d.has_more ? h('button', { class: 'wide', onclick: act(() => runSearch(s, true)) }, T("加载更多")) : null]
+          : h('div', { class: 'empty', role: 'status' }, s.busy ? T("正在搜索…") : T("没有找到包含“{0}”的消息。", d.query)));
+  },
+  msgctx(s) {
+    const c = S.convs.find((x) => x.id === s.conv);
+    if (!c || !s.data) return null;
+    if (s.fresh) { s.fresh = false; setTimeout(() => document.querySelector('#sheet .hit-msg')?.scrollIntoView({ block: 'center' }), 0); }
+    return sheetBox(T("这条消息前后"),
+      s.back ? h('button', { class: 'link', onclick: closeSheet }, T("返回搜索结果")) : null,
+      h('div', { class: 'muted small' }, T("这条消息比较早，聊天窗口里没有载入。这里是它和它前后的消息，找到的那一条带边框。")),
+      h('div', { class: 'stack' }, s.data.map((m) => { const el = renderMessage(m, c, false); if (m.id === s.id) el.classList.add('hit-msg'); return el; })));
   },
   ctx(s) {
     const c = s.data;
