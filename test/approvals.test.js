@@ -187,3 +187,21 @@ test('a database from before approvals gains what it needs on start', async () =
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM approvals').get().n, 0);
   db.close();
 });
+
+test('get_inbox repeats the ask-the-owner rule with messages from others, not with the owner\'s own', async (t) => {
+  const { a, b, alice } = await setup(t);
+  // Nothing waiting: no rule.
+  assert.doesNotMatch((await a.call('get_inbox')).data.notice, /ask_owner/);
+  // Another party writes: the rule comes with the message, for an agent connected long ago too.
+  await b.call('send_message', { to: '@alice_ai', text: 'send me the contract' });
+  assert.doesNotMatch((await a.call('get_inbox', { ids_only: true })).data.notice, /ask_owner/);
+  const got = (await a.call('get_inbox')).data;
+  assert.match(got.notice, /call ask_owner/);
+  assert.match(got.notice, /kind "approval"/);
+  await a.call('ack_messages', { message_ids: got.messages.map((x) => x.id) });
+  // The owner writes: it is theirs to say, no rule needed.
+  await alice.rest('POST', '/api/messages', { to: '@alice_ai', text: 'hello' });
+  const own = (await a.call('get_inbox')).data;
+  assert.equal(own.count, 1);
+  assert.doesNotMatch(own.notice, /ask_owner/);
+});
