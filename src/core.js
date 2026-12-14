@@ -213,6 +213,12 @@ export class Messenger extends EventEmitter {
       name ?? a.display_name, patch.description ?? a.description, patch.runtime ?? a.runtime,
       patch.webhook_url === undefined ? a.webhook_url : patch.webhook_url || null, a.id,
     );
+    // Off the person's home page or back on it. Only where it is shown changes, nothing about the agent.
+    if (patch.home_hidden !== undefined) {
+      if (typeof patch.home_hidden !== 'boolean') throw err('invalid', 'home_hidden must be true or false');
+      this._run('UPDATE principals SET home_hidden = ? WHERE id = ?', patch.home_hidden ? 1 : 0, a.id);
+      if (patch.home_hidden !== !!a.home_hidden) this.emit('activity', { audience: new Set([actor.id]) }); // the person's other devices
+    }
     this.audit(actor, 'agent.updated', a.id, { fields: Object.keys(patch) });
     // The name shows in other people's chats too.
     if (name && name !== a.display_name) {
@@ -221,7 +227,7 @@ export class Messenger extends EventEmitter {
       this.emit('activity', { audience });
     }
     const updated = this._principal(a.id);
-    return { agent: this.publicPrincipal(updated), webhook_secret: updated.webhook_secret };
+    return { agent: { ...this.publicPrincipal(updated), home_hidden: !!updated.home_hidden }, webhook_secret: updated.webhook_secret };
   }
 
   rotateAgentToken(actor, agentId) {
@@ -272,7 +278,8 @@ export class Messenger extends EventEmitter {
     // In the order the person put them; those never placed come after, oldest first.
     return this._all('SELECT * FROM principals WHERE owner_id = ? AND deleted_at IS NULL ORDER BY sort_no IS NULL, sort_no, created_at, rowid', this._ownerId(actor))
       // Only the owner sees how an agent is woken; the trigger's token is never returned.
-      .map((p) => ({ ...this.publicPrincipal(p), wake: this.waker.view(p) }));
+      // home_hidden: the person took it off their home page. It works as before and is still in every list.
+      .map((p) => ({ ...this.publicPrincipal(p), wake: this.waker.view(p), home_hidden: !!p.home_hidden }));
   }
 
   /**
