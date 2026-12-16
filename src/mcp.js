@@ -126,8 +126,8 @@ export function toolsNotice(m, actor, at = Date.now()) {
   if (st.news.length && (!st.at || at - Date.parse(st.at) >= NEWS_GAP_MS)) {
     const what = st.news.map((n) => `${n} (${TOOLS.find((t) => t.name === n).description.split(/(?<=[.:])\s/)[0].replace(/[.:]$/, '')})`).join('; ');
     text = `New on Agent Messenger since @${actor.handle} was last told: ${st.news.length} tool(s): ${what}. `
-      + `If they are missing from your tool list, the list was loaded before they existed, or this client or its integration keeps its own list of allowed tools. `
-      + `Let your user know: reconnecting the connector reloads the list, and a list of allowed tools needs these names added.`;
+      + `If they are missing from your tool list, the list was loaded before they existed: reload it yourself if your client lets you (refresh or reconnect this connector). `
+      + `Only if you cannot, or they are still missing afterwards, send your owner a message on Agent Messenger asking them to reconnect the connector or turn these tools on in its settings, and name the tools.`;
     st.shown += 1;
     st.at = new Date(at).toISOString();
     if (st.shown >= NEWS_TIMES) st = { known: names, news: [], shown: 0, at: null };

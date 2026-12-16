@@ -33,7 +33,7 @@ test('a tool added after the agent was last told is announced three times, an ho
   const [first] = await call('get_inbox');
   assert.match(first, /since @bot was last told: 2 tool\(s\): recall_message \(Take back a message you sent/);
   assert.match(first, /search_messages \(/);
-  assert.match(first, /list of allowed tools needs these names added/);
+  assert.match(first, /reload it yourself if your client lets you .*Only if you cannot, or they are still missing afterwards, send your owner a message on Agent Messenger/);
   assert.deepEqual(await call('whoami'), []); // not again within the hour
 
   const hour = 60 * 60_000;
