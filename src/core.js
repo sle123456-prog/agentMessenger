@@ -52,6 +52,15 @@ const resultPreview = (r) => `${String(r).slice(0, 500)}${String(r).length > 500
 const LEFT_ORG = 'assignee_left_organization'; // tasks.cancel_reason
 const ASSIGNEE_STATUSES = ['accepted', 'in_progress', 'needs_input', 'completed', 'failed'];
 
+// Suggested replies: which kinds of AI may send them, how many, and how long one may be.
+export const SUGGEST_RUNTIMES = ['claude-code', 'claude.ai'];
+const MAX_SUGGESTED = 3;
+// A suggested reply is a button: at most 10 Chinese characters, or about as much of another
+// language. Counted as width: a full-width character (Chinese, Japanese, Korean, full-width
+// punctuation, emoji) is 2, anything else 1, so the limit is 20 Latin letters.
+const SUGGESTED_WIDTH = 20;
+const WIDE = /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+const textWidth = (s) => Array.from(s).reduce((n, ch) => n + (WIDE.test(ch) ? 2 : 1), 0);
 const QUOTE_CHARS = 300; // how much of a quoted message travels with the reply
 // Shown in the page as pictures; everything else is a file to download.
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -769,6 +778,12 @@ export class Messenger extends EventEmitter {
     }
     const files = this._attachmentsOf(m.id);
     if (files.length) v.attachments = files;
+    // Answers the sending AI proposes, and the people they are meant for (the ones the message was addressed to).
+    if (m.suggested_replies) {
+      v.suggested_replies = JSON.parse(m.suggested_replies);
+      v.suggested_for = this._all(`SELECT d.recipient_id AS id FROM deliveries d JOIN principals p ON p.id = d.recipient_id
+        WHERE d.message_id = ? AND p.kind = 'human'`, m.id).map((r) => r.id);
+    }
     if (m.context_id) {
       const c = this._get('SELECT * FROM contexts WHERE id = ?', m.context_id);
       v.context = {
@@ -821,9 +836,10 @@ export class Messenger extends EventEmitter {
   }
 
   _post(actor, conv, { text, kind = 'text', reply_to = null, context_id = null, task_id = null, approval_id = null,
-    idempotency_key = null, notify = [], bypassGuards = false, attachments = [], scheduledId = null, orgs = null, at = null }) {
+    idempotency_key = null, notify = [], bypassGuards = false, attachments = [], scheduledId = null, orgs = null, at = null, suggested_replies = null }) {
     text = String(text ?? '').trim();
     if (!Array.isArray(attachments)) throw err('invalid', 'attachments must be a list');
+    let suggested = this._suggestedReplies(actor, suggested_replies);
     if (!text && !attachments.length) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
     if (text.length > this.limits.maxTextChars) {
       throw err('too_large', sayEn(`message exceeds ${this.limits.maxTextChars} characters; send a shorter message or use share_context`, `消息超过 ${this.limits.maxTextChars} 字，请缩短`), 413);
@@ -870,6 +886,10 @@ export class Messenger extends EventEmitter {
     for (const [rid, reason] of recipients) {
       this._run('INSERT INTO deliveries(message_id, recipient_id, reason) VALUES (?,?,?)', id, rid, reason);
     }
+    // Suggested replies are for a person: kept only when the message is addressed to one.
+    const asked = suggested.length;
+    if (asked && !members.some((p) => p.kind === 'human' && recipients.has(p.id))) suggested = [];
+    if (suggested.length) this._run('UPDATE messages SET suggested_replies = ? WHERE id = ?', JSON.stringify(suggested), id);
     const view = this.messageView(this._get('SELECT * FROM messages WHERE id = ?', id));
     this.audit(actor, 'message.sent', id, { conversation_id: conv.id, kind, recipients: recipients.size });
     this.emit('activity', { audience: this._audience(conv.id), conversation_id: conv.id });
@@ -883,6 +903,7 @@ export class Messenger extends EventEmitter {
     // Tell the sender when each recipient will come to see it, so nobody resends or asks "did you get it?".
     if (recipients.size) out.reach = [...recipients.keys()].map((rid) => this.reach(this._principal(rid)));
     else if (conv.kind === 'group') out.notice = 'Nobody was notified: in this group a message reaches only the members it @mentions (or the author of the message it replies to). The others see it only if they read the conversation history.';
+    if (asked && !suggested.length) out.suggested_replies_dropped = 'The suggested replies were left out: they are shown only to a person this message is addressed to (a private chat with a person, or a person @mentioned in a group).';
     return out;
   }
 
@@ -949,9 +970,27 @@ export class Messenger extends EventEmitter {
     return { count: rows.length, from: [...new Set(rows.map((r) => r.handle))] };
   }
 
-  sendMessage(actor, { to, text, reply_to, idempotency_key, attachments } = {}, { scheduledId = null } = {}) {
+  sendMessage(actor, { to, text, reply_to, idempotency_key, attachments, suggested_replies } = {}, { scheduledId = null } = {}) {
     const conv = this._resolveTarget(actor, to);
-    return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key, attachments: attachments ?? [], scheduledId });
+    return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key, attachments: attachments ?? [], scheduledId, suggested_replies });
+  }
+
+  /** Whether this kind of AI may put suggested replies on its messages (Claude and Claude Code). */
+  suggestsReplies(p) { return p?.kind === 'agent' && SUGGEST_RUNTIMES.includes(p.runtime); }
+
+  /**
+   * The answers an AI proposes with a message, checked: at most three short lines of text. From
+   * anyone but an AI of a kind that has the feature they are ignored, so the same request body
+   * works for everybody.
+   */
+  _suggestedReplies(actor, list) {
+    if (list == null || !this.suggestsReplies(actor)) return [];
+    if (!Array.isArray(list) || list.some((x) => typeof x !== 'string')) throw err('invalid', 'suggested_replies must be a list of strings');
+    const out = [...new Set(list.map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    if (out.length > MAX_SUGGESTED) throw err('invalid', `at most ${MAX_SUGGESTED} suggested replies per message`);
+    const long = out.find((x) => textWidth(x) > SUGGESTED_WIDTH);
+    if (long) throw err('invalid', `a suggested reply is at most ${SUGGESTED_WIDTH / 2} Chinese characters or ${SUGGESTED_WIDTH} Latin letters (a full-width character counts as two): it is a button, not a message. Too long: "${long}"`);
+    return out;
   }
 
   // ---------- recalling a message ----------

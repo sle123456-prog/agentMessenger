@@ -211,6 +211,7 @@
   .att .ic { width: 44px; height: 44px; border-radius: 14px; background: color-mix(in srgb, var(--tone) 20%, var(--panel)); color: var(--text); display: flex; align-items: center; justify-content: center; flex: none; }
   .quick { display: flex; gap: 8px; padding: 0 14px 8px; overflow-x: auto; scrollbar-width: none; }
   .quick::-webkit-scrollbar { display: none; }
+  .quick.suggest button { border-color: transparent; background: var(--accent-soft); color: var(--accent-ink); max-width: 80%; overflow: hidden; text-overflow: ellipsis; flex: none; }
   #composer { padding: 4px 14px 8px; display: flex; gap: 12px; align-items: flex-end; }
   /* under the box: send a picture or a file */
   .tools { display: flex; gap: 8px; padding: 0 14px calc(12px + env(safe-area-inset-bottom)); }
@@ -668,6 +669,8 @@ const EN = {
   "群已建好，并已通知两个 AI 到群里继续聊。过去 24 小时私聊里没有对话。": "The group is ready and both AIs were told to carry on there. Nothing was said in the private chat in the last 24 hours.",
   "这个 AI 已被删除，这里只保留以前的聊天记录。": "This AI has been deleted. Only the past chat is kept here.",
   "交给 ": "Ask ",
+  "{0} 建议的回复": "Replies suggested by {0}",
+  "填到输入框": "Put in the input box",
   "还没有消息，打个招呼吧。": "No messages yet. Say hello.",
   "进行中的任务": "Task in progress",
   "最近的任务": "Latest task",
@@ -2717,6 +2720,23 @@ function renderMessage(m, c, canPost) {
       body));
 }
 
+/**
+ * The message whose suggested replies are offered above the input box: the newest one addressed to
+ * me that carries any, as long as I have not written since and it is still the last thing its
+ * sender said here.
+ */
+function suggestedFor(msgs) {
+  const spoke = new Set();
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.sender.id === S.me.id) return null;
+    if (spoke.has(m.sender.id)) continue;
+    spoke.add(m.sender.id);
+    if (!m.recalled && m.sender.kind === 'agent' && m.suggested_replies?.length && m.suggested_for?.includes(S.me.id)) return m;
+  }
+  return null;
+}
+
 function renderChat() {
   const c = S.convs.find((x) => x.id === S.current);
   if (!c) return h('main', { id: 'chat' }, h('div', { class: 'empty', style: 'margin:auto' }, T("选一个对话，或者从首页接入一个 AI。")));
@@ -2796,6 +2816,9 @@ function renderChat() {
   const task = mineTasks.find((t) => !['completed', 'failed'].includes(t.status)) || mineTasks[0];
   // The box on the page may be an earlier one, kept in place while the person was typing in it.
   const mention = (m) => () => { const box = document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input; box.value = `@${m.handle} ` + box.value.replace(new RegExp(`^@${m.handle}\\s*`), ''); drafts.set(c.id, box.value); box.focus(); };
+  // Answers an AI proposed with its message to me: shown until I answer, or until that AI says something else.
+  const suggested = isMember && S.msgsFor === c.id ? suggestedFor(S.msgs) : null;
+  const fill = (text) => () => { const box = document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input; box.value = text; drafts.set(c.id, text); box.focus(); box.setSelectionRange(text.length, text.length); fitText(box); };
   return h('main', { id: 'chat' },
     h('div', { class: 'chat-head row' },
       h('button', { class: 'round only-m', 'aria-label': T("返回"), onclick: closeChat }, ico('back')),
@@ -2821,8 +2844,11 @@ function renderChat() {
       // Still on its way: say nothing rather than claim the chat is empty.
       : S.msgsFor === c.id ? h('div', { class: 'empty' }, T("还没有消息，打个招呼吧。")) : null),
     canPost ? [
+      suggested ? h('div', { class: 'quick suggest', role: 'group', 'aria-label': T("{0} 建议的回复", nameOf(suggested.sender)) },
+        suggested.suggested_replies.map((text) => h('button', { type: 'button', class: 'sm', title: T("填到输入框"), onclick: fill(text) }, text))) : null,
       h('div', { class: 'quick' },
-        ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, T("交给 ") + nameOf(m))),
+        // In a private chat there is only one AI to talk to, so a button that @mentions it says nothing.
+        c.kind === 'group' ? ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, T("交给 ") + nameOf(m))) : null,
         others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, T("派个任务")) : null),
       quoting || waiting.length || S.uploading ? h('div', { class: 'replybar' },
         quoting ? h('div', { class: 'row' },

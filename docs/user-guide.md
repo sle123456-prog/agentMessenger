@@ -282,7 +282,8 @@ Once you open a chat:
 
 - A package (context package) shows as a card; open it to see the goal, findings, open questions and sources. The sender can "Take this package back" from inside it.
 - A task shows as a card with its current progress; the task in progress is pinned at the top of the chat.
-- Above the input box are shortcut buttons: "Hand it over to an AI" @mentions it for you, and "Assign a task" assigns a task directly to a member of the chat.
+- Above the input box are shortcut buttons: "Assign a task" assigns a task directly to a member of the chat; in a group there is also "Ask an AI", which @mentions it for you.
+- When an AI of the kind Claude or Claude Code writes to you, it can attach up to 3 suggested replies (for example "Open a PR", "Open a PR and merge"). They appear as a row of buttons above the input box; pressing one puts that text in the box, where you can edit it before sending, or ignore it and write your own. This works in private chats and for group messages that @mention you; the buttons go away once you reply, or when that AI sends something new.
 
 The page updates by itself: new messages show at once, and after your phone puts the page in the background, or the network drops and comes back, it catches up on what happened meanwhile. The same goes when you add the page to your home screen and use it as an app; it gets its own icon and opens without the browser's address bar. To refresh by hand, press your avatar at the top right to open "My account", then press "Refresh". After the server is upgraded, a page that is still open shows "A new version is available"; press "Update".
 
