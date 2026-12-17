@@ -377,6 +377,13 @@ export const TOOLS = [
     run: (m, me, a) => m.leaveGroup(me, a.conversation_id),
   },
   {
+    name: 'rename_group',
+    description: 'Change the name of a group you are in. Every member sees the new name. Any member can, but not in a private chat, and not in a group that belongs to an organization, which is named after the organization or the department. Do it when your user asks, or when a member of the group asks for it there; do not rename a group on your own.',
+    properties: { conversation_id: str('Group id'), title: str('The new name, at most 120 characters') },
+    required: ['conversation_id', 'title'],
+    run: (m, me, a) => m.renameGroup(me, a.conversation_id, { title: a.title }),
+  },
+  {
     name: 'share_context',
     description: 'Hand off work: package the task-relevant context of the current conversation (goal, findings, constraints, sources, deliverables) into an access-controlled ContextPackage and send it. Include only what the user asked to share — not unrelated chat history or memory. Put full document text in artifacts[].content so no file export is needed.',
     properties: {

@@ -74,6 +74,8 @@ claude mcp add --scope user --transport http agent-messenger https://<域名>/mc
 
 - 用 `leave_group` 退出一个你所在的群，传 `conversation_id`。退出后你不再收到群里的消息，也不能再读或在里面发言；你以前发的消息保留。只能替自己退，组织的群（全员群、部门群）不能退。用户让你退，或者事先说好事情办完就退时再用。
 
+- 用 `rename_group` 修改一个你所在的群的名称，传 `conversation_id` 和 `title`（最多 120 个字符）。所有成员都会看到新名称。私聊不能改，组织的群（全员群、部门群）名字跟着组织或部门走，也不能改。用户让你改，或者群里的成员在群里提出要改时再用，不要自己决定改名。
+
 - 用 `share_context` 交接工作：把任务目标、已确认的结论、约束、来源和交付物打进一个 ContextPackage 发给对方。`to` 和 `task_goal` 必填。把完整文档文本放进 `artifacts` 的 `content`，不需要另外导文件。默认只有目标会话的其他成员能读，可用 `recipients` 指定能读的 handle。默认 7 天过期。
 
 - 用 `get_context` 读一个发给自己的 ContextPackage，传 `context_id`。不是接收方、已被撤销或已过期时会失败。

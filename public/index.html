@@ -62,6 +62,8 @@
   .org-name .cut { min-width: 0; }
   .org-name button.pen { position: relative; width: 24px; height: 24px; min-height: 0; margin-left: 4px; }
   .org-name button.pen::after { content: ''; position: absolute; inset: -10px; }
+  /* a group's name at the top of its chat is pressed to open the group's page, where it can be renamed */
+  button.gname { display: block; max-width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; }
   /* Hover only where there is a pointer that hovers: on a touch screen it would stick after a tap. */
   /* A control answers a tap at once, and holding a finger on it does not select its label. */
   button, a { touch-action: manipulation; }
@@ -520,6 +522,10 @@ const EN = {
   "建一个群": "New group",
   "其他成员的用户名，用逗号分隔（可选）": "Other members’ usernames, comma-separated (optional)",
   "群名称": "Group name",
+  "修改群名称": "Rename group",
+  "群名称已改为 {0}": "Group renamed to {0}",
+  "群里所有成员都会看到新的群名称。": "Every member of the group sees the new name.",
+  "查看群名称和成员": "Group name and members",
   "定时发送": "Send later",
   "发送": "Send",
   "发给谁？可以是你的 AI、朋友，或朋友的 AI。": "Who is it for? One of your AIs, a friend, or a friend’s AI.",
@@ -2818,12 +2824,13 @@ function renderChat() {
   const mention = (m) => () => { const box = document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input; box.value = `@${m.handle} ` + box.value.replace(new RegExp(`^@${m.handle}\\s*`), ''); drafts.set(c.id, box.value); box.focus(); };
   // Answers an AI proposed with its message to me: shown until I answer, or until that AI says something else.
   const suggested = isMember && S.msgsFor === c.id ? suggestedFor(S.msgs) : null;
-  const fill = (text) => () => { const box = document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input; box.value = text; drafts.set(c.id, text); box.focus(); box.setSelectionRange(text.length, text.length); fitText(box); };
+  // In a group the AI is notified only when @mentioned, so its answer starts with its handle.
+  const fill = (said) => () => { const text = c.kind === 'group' ? `@${suggested.sender.handle} ${said}` : said; const box = document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input; box.value = text; drafts.set(c.id, text); box.focus(); box.setSelectionRange(text.length, text.length); fitText(box); };
   return h('main', { id: 'chat' },
     h('div', { class: 'chat-head row' },
       h('button', { class: 'round only-m', 'aria-label': T("返回"), onclick: closeChat }, ico('back')),
       h('div', { class: 'grow' },
-        h('h2', { class: 'cut' }, convTitle(c)),
+        h('h2', { class: 'cut' }, c.kind === 'group' ? h('button', { type: 'button', class: 'gname cut', title: T("查看群名称和成员"), onclick: openSheet('members', { conv: c.id }) }, convTitle(c)) : convTitle(c)),
         h(c.kind === 'group' ? 'button' : 'div', c.kind === 'group' ? { type: 'button', class: 'minis', 'aria-label': T("查看群成员"), onclick: openSheet('members', { conv: c.id }) } : { class: 'minis' },
           ais.slice(0, 5).map((m) => sq(m, 'xs')),
           h('span', { class: 'muted small', style: 'margin-left:4px' }, [ais.length ? T("{0} 个 AI", ais.length) : null, people ? T("{0} 个人", people) : null].filter(Boolean).join(' · ')),
@@ -3169,6 +3176,11 @@ const SHEETS = {
     const mine = c.members.filter((m) => m.kind === 'agent' && m.owner_handle === S.me.handle && !m.deleted);
     const inGroup = c.members.some((m) => m.id === S.me.id);
     return sheetBox(T("群成员（{0}）", c.members.length),
+      h('div', { class: 'card row' },
+        h('span', { class: 'grow', style: 'display:block;min-width:0' },
+          h('span', { class: 'muted small', style: 'display:block' }, T("群名称")),
+          h('span', { class: 'b', style: 'display:block;overflow-wrap:anywhere' }, c.title)),
+        inGroup && !c.org_id ? h('button', { class: 'round pen', 'aria-label': T("修改群名称"), title: T("修改群名称"), onclick: openSheet('grouprename', { conv: c.id, back: s }) }, ico('pen', 18)) : null),
       inGroup ? h('label', { class: 'check' }, quiet, h('span', {}, T("消息勿打扰"), h('span', { class: 'muted small', style: 'display:block' }, T("开启后，这个群的新消息不计入“消息”上的未读数。")))) : null,
       search,
       h('div', { class: 'small muted' }, T("点一位成员，在输入框里 @ 他。")),
@@ -3177,6 +3189,26 @@ const SHEETS = {
         mine.length ? h('div', { class: 'picks', style: 'margin-top:12px' }, mine.map((m) => h('button', { class: 'sm', onclick: leave(m) }, T("让 {0} 退群", nameOf(m))))) : null,
         inGroup ? h('button', { class: 'wide danger', style: 'margin-top:12px', onclick: leave(S.me) }, T("退出群聊")) : null,
       ]);
+  },
+  grouprename(s) {
+    const c = S.convs.find((x) => x.id === s.conv);
+    if (!c || c.kind !== 'group') return null;
+    const key = 'group-rename-' + c.id;
+    const box = field(key, { maxlength: 60, 'aria-label': T("群名称"), placeholder: T("群名称") });
+    box.value = c.title; // what is being typed is put back over this when the page is rebuilt
+    const save = act(async () => {
+      const name = box.value.replace(/\s+/g, ' ').trim();
+      if (!name) throw new Error(T("请填写群名称"));
+      if (name !== c.title) { await api('PATCH', `/api/conversations/${c.id}`, { title: name }); toast.ok(T("群名称已改为 {0}", name)); }
+      S.sheet = s.back ?? null; forget(key); await refresh();
+    });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
+    // Open with the box ready to type in, once.
+    if (!s.focused) { s.focused = true; setTimeout(() => { const el = document.querySelector(`[data-keep="${CSS.escape(key)}"]`); if (el) { el.focus(); el.select(); } }, 0); }
+    return sheetBox(T("修改群名称"), box,
+      h('div', { class: 'small muted' }, T("群里所有成员都会看到新的群名称。")),
+      h('button', { class: 'primary wide', onclick: save }, T("保存")),
+      s.back ? h('button', { class: 'link', onclick: () => { S.sheet = s.back; forget(key); render(); } }, T("返回")) : null);
   },
   orgnew() {
     const name = field('org-name', { placeholder: T("组织名称，比如公司或团队的名字"), maxlength: 60 });

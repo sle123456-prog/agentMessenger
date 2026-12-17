@@ -640,6 +640,28 @@ export class Messenger extends EventEmitter {
   }
 
   /**
+   * Rename a group. Any member can; a group that belongs to an organization is named after the
+   * organization or the department, so its name changes there.
+   */
+  renameGroup(actor, convId, { title } = {}) {
+    const c = this._conv(convId);
+    if (!this._isMember(convId, actor.id)) {
+      this._requireRead(actor, convId); // a stranger learns nothing about the group
+      throw err('forbidden', sayEn('only members can rename a group', '只有群成员才能改群名'), 403);
+    }
+    if (c.kind !== 'group') throw err('not_a_group', sayEn('only a group has a name to change', '只有群可以改名'));
+    if (c.org_id) throw err('invalid', sayEn('this group belongs to an organization: it is named after the organization or the department', '这是组织的群，群名跟着组织或部门的名字走，不能单独修改'));
+    const name = String(title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!name) throw err('invalid', sayEn('title is required', '请填写群名称'));
+    if (name !== c.title) {
+      this._run('UPDATE conversations SET title = ? WHERE id = ?', name, convId);
+      this.audit(actor, 'conversation.renamed', convId, { title: name, was: c.title });
+      this.emit('activity', { audience: this._audience(convId) });
+    }
+    return this.conversationView(this._conv(convId));
+  }
+
+  /**
    * Do not disturb, for a person in a group: the group's new messages stay out of that person's
    * unread total (the count on the Messages tab). They are still delivered and counted for the
    * group itself, and the group still moves up the list. Nobody else is told.
