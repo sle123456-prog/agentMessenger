@@ -34,10 +34,14 @@ test('more than three, too long, or not text is refused', (t) => {
   const { m, claude } = setup(t);
   const send = (suggested_replies) => () => m.sendMessage(claude, { to: '@alice', text: 'q', suggested_replies });
   assert.throws(send(['a', 'b', 'c', 'd']), { code: 'invalid' });
-  assert.throws(send(['x'.repeat(61)]), { code: 'invalid' });
+  assert.throws(send(['x'.repeat(21)]), { code: 'invalid' });
+  assert.throws(send(['字'.repeat(11)]), { code: 'invalid' });
+  assert.throws(send(['开 PR 并合并到主分支上']), { code: 'invalid' });
+  assert.throws(send(['はい、お願いします。']), { code: 'invalid' });
+  assert.equal(send(['x'.repeat(20), '开 PR 合并', 'Open PR and merge'])().suggested_replies.length, 3);
   assert.throws(send('yes'), { code: 'invalid' });
   assert.throws(send([1]), { code: 'invalid' });
-  assert.equal(send(['字'.repeat(60), 'b', 'c'])().suggested_replies.length, 3);
+  assert.equal(send(['字'.repeat(10), 'b', 'c'])().suggested_replies.length, 3);
 });
 
 test('in a group they go with a message that addresses a person, and name who', (t) => {

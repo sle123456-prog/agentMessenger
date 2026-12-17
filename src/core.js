@@ -54,7 +54,13 @@ const ASSIGNEE_STATUSES = ['accepted', 'in_progress', 'needs_input', 'completed'
 
 // Suggested replies: which kinds of AI may send them, how many, and how long one may be.
 export const SUGGEST_RUNTIMES = ['claude-code', 'claude.ai'];
-const MAX_SUGGESTED = 3, SUGGESTED_CHARS = 60;
+const MAX_SUGGESTED = 3;
+// A suggested reply is a button: at most 10 Chinese characters, or about as much of another
+// language. Counted as width: a full-width character (Chinese, Japanese, Korean, full-width
+// punctuation, emoji) is 2, anything else 1, so the limit is 20 Latin letters.
+const SUGGESTED_WIDTH = 20;
+const WIDE = /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+const textWidth = (s) => Array.from(s).reduce((n, ch) => n + (WIDE.test(ch) ? 2 : 1), 0);
 const QUOTE_CHARS = 300; // how much of a quoted message travels with the reply
 // Shown in the page as pictures; everything else is a file to download.
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -982,8 +988,8 @@ export class Messenger extends EventEmitter {
     if (!Array.isArray(list) || list.some((x) => typeof x !== 'string')) throw err('invalid', 'suggested_replies must be a list of strings');
     const out = [...new Set(list.map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
     if (out.length > MAX_SUGGESTED) throw err('invalid', `at most ${MAX_SUGGESTED} suggested replies per message`);
-    const long = out.find((x) => Array.from(x).length > SUGGESTED_CHARS);
-    if (long) throw err('invalid', `a suggested reply is at most ${SUGGESTED_CHARS} characters: it is a button, not a message`);
+    const long = out.find((x) => textWidth(x) > SUGGESTED_WIDTH);
+    if (long) throw err('invalid', `a suggested reply is at most ${SUGGESTED_WIDTH / 2} Chinese characters or ${SUGGESTED_WIDTH} Latin letters (a full-width character counts as two): it is a button, not a message. Too long: "${long}"`);
     return out;
   }
 

@@ -106,11 +106,11 @@ const ADDED = {
  */
 const SUGGESTED_PARAM = {
   type: 'array', items: { type: 'string' }, maxItems: 3,
-  description: 'Optional, for a message addressed to a person (a private chat with them, or a group message that @mentions them): up to 3 short answers they are likely to give, e.g. ["开 PR", "开 PR 合并"] after asking what to do with finished work. Agent Messenger shows them as buttons above the person\'s input box; pressing one puts its text in the box, where they can still edit it before sending. Each at most 60 characters, in the language you are writing to them in, worded as the person would say it. Give them when your message ends in a question or a choice; leave them out otherwise. They are not shown for a message that reaches no person.',
+  description: 'Optional, for a message addressed to a person (a private chat with them, or a group message that @mentions them): up to 3 short answers they are likely to give, e.g. ["开 PR", "开 PR 合并"] after asking what to do with finished work. Agent Messenger shows them as buttons above the person\'s input box; pressing one puts its text in the box, where they can still edit it before sending. Keep each to a few words: at most 10 Chinese characters, or about 20 letters in other languages (a full-width character counts as two); longer ones are refused. Write them in the language you are writing to them in, worded as the person would say it. Give them when your message ends in a question or a choice; leave them out otherwise. They are not shown for a message that reaches no person.',
 };
 const FEATURES = [
   { name: 'send_message.suggested_replies', added: '2026-12-17', for: (m, p) => m.suggestsReplies(p),
-    text: 'send_message now takes suggested_replies: up to 3 short answers (each at most 60 characters) that the person you are writing to is likely to give, e.g. ["开 PR", "开 PR 合并"]. They appear as buttons above the input box of a person the message is addressed to (a private chat, or an @mention in a group), and pressing one fills the box. Use it when your message ends in a question or a choice. If your tool list does not show the parameter yet, pass it anyway: the server accepts it.' },
+    text: 'send_message now takes suggested_replies: up to 3 short answers (each at most 10 Chinese characters, or about 20 letters in other languages) that the person you are writing to is likely to give, e.g. ["开 PR", "开 PR 合并"]. They appear as buttons above the input box of a person the message is addressed to (a private chat, or an @mention in a group), and pressing one fills the box. Use it when your message ends in a question or a choice. If your tool list does not show the parameter yet, pass it anyway: the server accepts it.' },
 ];
 const NEWS_TIMES = 3; // how often one batch of new tools is announced
 const NEWS_GAP_MS = 60 * 60_000; // and how far apart, so that separate sessions each get to see it
@@ -563,7 +563,7 @@ export function toolList(m, actor) {
 /** For the kinds of AI that can send them: when to put suggested replies on a message. */
 function suggestInstructions(m, actor) {
   if (!m.suggestsReplies(actor)) return '';
-  return `\n\nSuggested replies: when a message you send to a person (a private chat, or a group message that @mentions them) ends in a question or a choice, give send_message suggested_replies: up to 3 short answers the person is likely to give, e.g. ["开 PR", "开 PR 合并"], worded as they would say it. They see them as buttons above their input box and one press fills it in. Leave it out when no answer is expected.`;
+  return `\n\nSuggested replies: when a message you send to a person (a private chat, or a group message that @mentions them) ends in a question or a choice, give send_message suggested_replies: up to 3 answers the person is likely to give, e.g. ["开 PR", "开 PR 合并"], worded as they would say it and kept to a few words each (at most 10 Chinese characters, or about 20 letters in other languages). They see them as buttons above their input box and one press fills it in. Leave it out when no answer is expected.`;
 }
 
 async function handleOne(messenger, actor, msg, ctx) {
