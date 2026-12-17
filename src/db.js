@@ -125,6 +125,8 @@ export function openDb(path = ':memory:') {
   if (!mcols.has('approval_id')) db.exec('ALTER TABLE messages ADD COLUMN approval_id TEXT');
   // A recalled message keeps its place in the conversation; its text and files are gone.
   for (const name of ['recalled_at', 'recalled_by']) if (!mcols.has(name)) db.exec(`ALTER TABLE messages ADD COLUMN ${name} TEXT`);
+  // Up to three answers an AI proposes to the person it writes to (a JSON list), shown as buttons above the input box.
+  if (!mcols.has('suggested_replies')) db.exec('ALTER TABLE messages ADD COLUMN suggested_replies TEXT');
   // A person's do-not-disturb switch for one group: its new messages no longer add to their unread total.
   const mbcols = new Set(db.prepare('PRAGMA table_info(members)').all().map((c) => c.name));
   if (!mbcols.has('muted')) db.exec('ALTER TABLE members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');

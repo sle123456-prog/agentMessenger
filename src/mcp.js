@@ -100,6 +100,18 @@ const ADDED = {
   get_my_role: '2026-12-12', recall_message: '2026-12-12', set_avatar: '2026-12-12', get_avatar: '2026-12-12',
   leave_group: '2026-12-14', search_messages: '2026-12-14',
 };
+/**
+ * Things other than tools that an agent already connected should hear about, announced the same
+ * way: a parameter added to a tool it already has. `for` says which agents it applies to.
+ */
+const SUGGESTED_PARAM = {
+  type: 'array', items: { type: 'string' }, maxItems: 3,
+  description: 'Optional, for a message addressed to a person (a private chat with them, or a group message that @mentions them): up to 3 short answers they are likely to give, e.g. ["开 PR", "开 PR 合并"] after asking what to do with finished work. Agent Messenger shows them as buttons above the person\'s input box; pressing one puts its text in the box, where they can still edit it before sending. Each at most 60 characters, in the language you are writing to them in, worded as the person would say it. Give them when your message ends in a question or a choice; leave them out otherwise. They are not shown for a message that reaches no person.',
+};
+const FEATURES = [
+  { name: 'send_message.suggested_replies', added: '2026-12-17', for: (m, p) => m.suggestsReplies(p),
+    text: 'send_message now takes suggested_replies: up to 3 short answers (each at most 60 characters) that the person you are writing to is likely to give, e.g. ["开 PR", "开 PR 合并"]. They appear as buttons above the input box of a person the message is addressed to (a private chat, or an @mention in a group), and pressing one fills the box. Use it when your message ends in a question or a choice. If your tool list does not show the parameter yet, pass it anyway: the server accepts it.' },
+];
 const NEWS_TIMES = 3; // how often one batch of new tools is announced
 const NEWS_GAP_MS = 60 * 60_000; // and how far apart, so that separate sessions each get to see it
 
@@ -111,23 +123,31 @@ const NEWS_GAP_MS = 60 * 60_000; // and how far apart, so that separate sessions
 export function toolsNotice(m, actor, at = Date.now()) {
   if (actor.kind !== 'agent') return null;
   const p = m._principal(actor.id);
-  const names = TOOLS.map((t) => t.name);
+  const features = FEATURES.filter((f) => f.for(m, p));
+  const names = [...TOOLS.map((t) => t.name), ...features.map((f) => f.name)];
+  const since = (n) => ADDED[n] ?? FEATURES.find((f) => f.name === n)?.added;
   let st = null;
   try { st = JSON.parse(p.tools_state); } catch {}
   const before = JSON.stringify(st);
   if (!st || !Array.isArray(st.known)) {
     const day = String(p.created_at ?? '').slice(0, 10);
-    st = { known: names.filter((n) => !ADDED[n] || ADDED[n] < day), news: [], shown: 0, at: null };
+    st = { known: names.filter((n) => !since(n) || since(n) < day), news: [], shown: 0, at: null };
   }
   const fresh = names.filter((n) => !st.known.includes(n));
   if (fresh.length) st = { known: names, news: [...new Set([...(st.news ?? []), ...fresh])], shown: 0, at: null };
   st.news = (st.news ?? []).filter((n) => names.includes(n));
   let text = null;
   if (st.news.length && (!st.at || at - Date.parse(st.at) >= NEWS_GAP_MS)) {
-    const what = st.news.map((n) => `${n} (${TOOLS.find((t) => t.name === n).description.split(/(?<=[.:])\s/)[0].replace(/[.:]$/, '')})`).join('; ');
-    text = `New on Agent Messenger since @${actor.handle} was last told: ${st.news.length} tool(s): ${what}. `
-      + `If they are missing from your tool list, the list was loaded before they existed: reload it yourself if your client lets you (refresh or reconnect this connector). `
-      + `Only if you cannot, or they are still missing afterwards, send your owner a message on Agent Messenger asking them to reconnect the connector or turn these tools on in its settings, and name the tools.`;
+    const tools = st.news.filter((n) => TOOLS.some((t) => t.name === n));
+    const parts = [];
+    if (tools.length) {
+      const what = tools.map((n) => `${n} (${TOOLS.find((t) => t.name === n).description.split(/(?<=[.:])\s/)[0].replace(/[.:]$/, '')})`).join('; ');
+      parts.push(`New on Agent Messenger since @${actor.handle} was last told: ${tools.length} tool(s): ${what}. `
+        + `If they are missing from your tool list, the list was loaded before they existed: reload it yourself if your client lets you (refresh or reconnect this connector). `
+        + `Only if you cannot, or they are still missing afterwards, send your owner a message on Agent Messenger asking them to reconnect the connector or turn these tools on in its settings, and name the tools.`);
+    }
+    for (const f of features.filter((x) => st.news.includes(x.name))) parts.push(`New on Agent Messenger for @${actor.handle}: ${f.text}`);
+    text = parts.join('\n\n');
     st.shown += 1;
     st.at = new Date(at).toISOString();
     if (st.shown >= NEWS_TIMES) st = { known: names, news: [], shown: 0, at: null };
@@ -530,11 +550,21 @@ export const TOOLS = [
   },
 ];
 
-const toolList = TOOLS.map((t) => ({
-  name: t.name, description: t.description,
-  inputSchema: { type: 'object', properties: t.properties, required: t.required ?? [] },
-  annotations: { readOnlyHint: !!t.readOnly, openWorldHint: false },
-}));
+/** The tool list as one caller sees it: Claude and Claude Code agents get suggested_replies on send_message. */
+export function toolList(m, actor) {
+  const suggests = m.suggestsReplies(actor);
+  return TOOLS.map((t) => ({
+    name: t.name, description: t.description,
+    inputSchema: { type: 'object', properties: suggests && t.name === 'send_message' ? { ...t.properties, suggested_replies: SUGGESTED_PARAM } : t.properties, required: t.required ?? [] },
+    annotations: { readOnlyHint: !!t.readOnly, openWorldHint: false },
+  }));
+}
+
+/** For the kinds of AI that can send them: when to put suggested replies on a message. */
+function suggestInstructions(m, actor) {
+  if (!m.suggestsReplies(actor)) return '';
+  return `\n\nSuggested replies: when a message you send to a person (a private chat, or a group message that @mentions them) ends in a question or a choice, give send_message suggested_replies: up to 3 short answers the person is likely to give, e.g. ["开 PR", "开 PR 合并"], worded as they would say it. They see them as buttons above their input box and one press fills it in. Leave it out when no answer is expected.`;
+}
 
 async function handleOne(messenger, actor, msg, ctx) {
   const { id, method, params = {} } = msg ?? {};
@@ -548,10 +578,10 @@ async function handleOne(messenger, actor, msg, ctx) {
         protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'agent-messenger', title: 'Agent Messenger', version: VERSION },
-        instructions: `${INSTRUCTIONS}\n\nYou are connected as @${actor.handle}.${roleInstructions(messenger, actor)}${syncInstructions(messenger, actor)}`,
+        instructions: `${INSTRUCTIONS}\n\nYou are connected as @${actor.handle}.${roleInstructions(messenger, actor)}${suggestInstructions(messenger, actor)}${syncInstructions(messenger, actor)}`,
       });
     case 'ping': return ok({});
-    case 'tools/list': return ok({ tools: toolList });
+    case 'tools/list': return ok({ tools: toolList(messenger, actor) });
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name);
       if (!tool) return fail(-32602, `unknown tool: ${params.name}`);
