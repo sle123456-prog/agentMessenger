@@ -37,7 +37,7 @@ test('more than three, too long, or not text is refused', (t) => {
   assert.throws(send(['x'.repeat(21)]), { code: 'invalid' });
   assert.throws(send(['字'.repeat(11)]), { code: 'invalid' });
   assert.throws(send(['开 PR 并合并到主分支上']), { code: 'invalid' });
-  assert.throws(send(['はい、お願いします。']), { code: 'invalid' });
+  assert.throws(send(['はい、お願いいたします。']), { code: 'invalid' });
   assert.equal(send(['x'.repeat(20), '开 PR 合并', 'Open PR and merge'])().suggested_replies.length, 3);
   assert.throws(send('yes'), { code: 'invalid' });
   assert.throws(send([1]), { code: 'invalid' });
