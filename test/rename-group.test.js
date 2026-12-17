@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Messenger } from '../src/core.js';
+import { handleMcp } from '../src/mcp.js';
 
 function setup() {
   const m = new Messenger();
@@ -55,4 +56,21 @@ test('the page: a suggested reply in a group starts with @ its sender, and the g
   assert.match(page, /c\.kind === 'group' \? `@\$\{suggested\.sender\.handle\} \$\{said\}` : said/);
   assert.match(page, /openSheet\('grouprename', \{ conv: c\.id, back: s \}\)/);
   assert.match(page, /api\('PATCH', `\/api\/conversations\/\$\{c\.id\}`, \{ title: name \}\)/);
+});
+
+test('as an MCP tool: an agent renames a group it is in, and only such a group', async () => {
+  const { m, human, agent } = setup();
+  const ann = human('ann'), bot = agent(ann, 'bot'), out = agent(ann, 'out');
+  const g = m.createGroup(ann, { title: 'old', members: ['bot'] });
+  const rpc = (actor, method, params) => handleMcp(m, actor, { jsonrpc: '2.0', id: 1, method, params });
+  const call = (actor, args) => rpc(actor, 'tools/call', { name: 'rename_group', arguments: args });
+  const listed = (await rpc(bot, 'tools/list')).result.tools.find((t) => t.name === 'rename_group');
+  assert.deepEqual(listed.inputSchema.required, ['conversation_id', 'title']);
+  const res = await call(bot, { conversation_id: g.id, title: ' Launch  plan ' });
+  assert.equal(JSON.parse(res.result.content[0].text).title, 'Launch plan');
+  assert.equal(m.listConversations(ann).find((c) => c.id === g.id).title, 'Launch plan');
+  for (const bad of [await call(out, { conversation_id: g.id, title: 'x' }), await call(bot, { conversation_id: g.id, title: ' ' })]) {
+    assert.ok(bad.error || bad.result.isError, 'refused');
+  }
+  assert.equal(m.listConversations(ann).find((c) => c.id === g.id).title, 'Launch plan');
 });
