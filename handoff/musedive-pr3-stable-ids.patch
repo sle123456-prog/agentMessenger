@@ -1,0 +1,1827 @@
+From c4dcaca88413c6a50903b2a5a6839ada5d2818d6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 09:00:38 +0000
+Subject: [PATCH] Stable element ids for phone.observe, stricter tap, visible
+ displacement
+
+Elements now carry a stable id handed out by ScreenStateStore: diff keeps
+the id of every element it can follow and gives new ones the next number.
+Diffs speak ids only (added, changed_elements, removed, scrolled {dy, ids},
+moved), and phone.tap takes element_id + fingerprint instead of a list
+index.
+
+- tap by id: the presented fingerprint must match the held report and the
+  screen as it is at tap time, else "stale"; then the element is tapped
+  where it is now. Only reports that listed ids are accepted (not
+  phone.screen or texts results), diffs are only made against such
+  reports, and an action result asked for with since falls back to
+  elements, not texts.
+- fingerprint leaves out the status bar and clock-like texts.
+- matching order: unique keys vote for dy and pair, the rest pairs at
+  that dy, then nearest neighbour, then same widget with other flags/text.
+- a pure displacement (same fingerprint) over about 8 dp is reported as
+  scrolled/moved; scroll votes count from the same threshold.
+- TreeSignature is position-aware again, so PlanExecutor's wait
+  conditions and screen_changed see a scroll of identical rows.
+- viewIdResourceName is part of the key (flagReportViewIds), reported as
+  res for unlabelled elements.
+- aggregateLabels passes checked/selected to the container; keys are
+  computed once per item; observe does not name a blocked app.
+- PlanChars.graphemes keeps a halfwidth kana with its voicing mark on
+  Java 17 too, which fixes the two PlanTextTest failures in CI.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01F7bwujo1wMfQ2tu7AJWc7u
+---
+ .../musedive/a11y/ScreenTreeReader.kt         |   2 +
+ .../res/xml/accessibility_service_config.xml  |   2 +-
+ .../musedive/core/command/ActionCommands.kt   |  27 +-
+ .../musedive/core/command/ActionResults.kt    |  33 +-
+ .../musedive/core/command/ScreenCommands.kt   |  40 +--
+ .../musedive/core/command/ScreenItems.kt      |  34 +-
+ .../musedive/core/command/ScreenState.kt      | 293 +++++++++++-------
+ .../musedive/core/command/ScreenStateStore.kt | 137 ++++++++
+ .../musedive/core/link/DeviceGuide.kt         |   2 +-
+ .../musedive/core/link/GadgetTools.kt         |  22 +-
+ .../neighbor/musedive/core/plan/PilotPlan.kt  |   8 +-
+ .../musedive/core/command/ElementIdTapTest.kt | 177 +++++++++++
+ .../core/command/ObserveReportTest.kt         | 191 ++++++++++++
+ .../musedive/core/command/ObserveTestBase.kt  |  60 ++++
+ .../musedive/core/command/ScreenItemsTest.kt  |  28 ++
+ .../musedive/core/command/ScreenStateTest.kt  | 197 +++++-------
+ .../musedive/core/link/GadgetToolsTest.kt     |   6 +-
+ .../musedive/core/plan/PlanExecutorTest.kt    |   7 +
+ .../musedive/core/plan/PlanTextTest.kt        |   8 +
+ docs/API-REFERENCE.md                         |  46 ++-
+ docs/API-REFERENCE.zh-CN.md                   |  41 ++-
+ 21 files changed, 1016 insertions(+), 345 deletions(-)
+ create mode 100644 core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenStateStore.kt
+ create mode 100644 core/src/test/kotlin/gg/neighbor/musedive/core/command/ElementIdTapTest.kt
+ create mode 100644 core/src/test/kotlin/gg/neighbor/musedive/core/command/ObserveReportTest.kt
+ create mode 100644 core/src/test/kotlin/gg/neighbor/musedive/core/command/ObserveTestBase.kt
+
+diff --git a/app/src/main/kotlin/gg/neighbor/musedive/a11y/ScreenTreeReader.kt b/app/src/main/kotlin/gg/neighbor/musedive/a11y/ScreenTreeReader.kt
+index 51ca6b6..062ff3a 100644
+--- a/app/src/main/kotlin/gg/neighbor/musedive/a11y/ScreenTreeReader.kt
++++ b/app/src/main/kotlin/gg/neighbor/musedive/a11y/ScreenTreeReader.kt
+@@ -97,6 +97,8 @@ class ScreenTreeReader(private val service: AccessibilityService, private val di
+             role = node.className?.toString()?.substringAfterLast('.')?.takeIf { it.isNotBlank() },
+             ref = node,
+             app = scope.app,
++            // Null unless the service asks for ids (flagReportViewIds) and the view has one.
++            viewId = node.viewIdResourceName?.substringAfter(":id/")?.takeIf { it.isNotBlank() },
+         )
+     }
+ 
+diff --git a/app/src/main/res/xml/accessibility_service_config.xml b/app/src/main/res/xml/accessibility_service_config.xml
+index c8065a2..7505d7d 100644
+--- a/app/src/main/res/xml/accessibility_service_config.xml
++++ b/app/src/main/res/xml/accessibility_service_config.xml
+@@ -3,7 +3,7 @@
+ <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged|typeViewScrolled|typeViewFocused"
+     android:accessibilityFeedbackType="feedbackGeneric"
+-    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagRequestAccessibilityButton|flagInputMethodEditor"
++    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds|flagRequestAccessibilityButton|flagInputMethodEditor"
+     android:canPerformGestures="true"
+     android:canRetrieveWindowContent="true"
+     android:canTakeScreenshot="true"
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ActionCommands.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ActionCommands.kt
+index 9a03725..f2aecdd 100644
+--- a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ActionCommands.kt
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ActionCommands.kt
+@@ -25,21 +25,26 @@ internal class ActionCommands(
+     suspend fun tap(p: Params, focus: Boolean = false): JsonObject {
+         val snap = results.readable() ?: return fail("could not read screen for label")
+         var target: ScreenItem? = null
+-        val raw: Point = p.int("element_index")?.let { elementIndex ->
+-            // The index is only meaningful against the report it came from: require that report's fingerprint,
+-            // so a diff or a newer observe in between fails loudly instead of tapping a different element.
+-            val held = store.held ?: return fail("element_index needs a prior phone.observe report")
++        if (p.int("element_index") != null) return fail("element_index is no longer supported: use element_id (the id from phone.observe) with fingerprint")
++        val raw: Point = p.int("element_id")?.let { elementId ->
++            // An id is only meaningful against a report that showed it: phone.screen and plain action results
++            // carry texts without ids, so their fingerprints are not accepted here.
++            val held = store.held?.takeIf { it.indexed }
++                ?: return fail("element_id needs a report that listed element ids; call phone.observe first")
+             val presented = p.string("fingerprint")?.trim()?.ifEmpty { null }
+                 ?: p.string("since")?.trim()?.ifEmpty { null }
+-                ?: return fail("element_index requires fingerprint (the fingerprint of the report element_index came from)")
++                ?: return fail("element_id requires fingerprint (the fingerprint of the report element_id came from)")
+             if (presented != held.fingerprint) {
+-                return fail("stale element_index: fingerprint does not match the last report; call phone.observe again")
++                return fail("stale element_id: fingerprint does not match the last report; call phone.observe again")
+             }
+-            val reported = held.snapshot.observeItems.getOrNull(elementIndex)
+-                ?: return fail("element_index $elementIndex is not in the last phone.observe report")
+-            // The screen may have moved since the report: only tap the same element near where it was reported.
+-            val hit = ScreenState.relocate(reported, snap.observeItems)
+-                ?: return fail("element $elementIndex is no longer on screen; call phone.observe again")
++            // The report may be old: the screen must still be the one it described.
++            if (ScreenState.fingerprint(snap) != held.fingerprint) {
++                return fail("stale element_id: the screen changed since that report; call phone.observe again")
++            }
++            if (elementId !in held.ids) return fail("element_id $elementId is not in the last phone.observe report")
++            // Same fingerprint, so the same elements in the same order: tap this one where it is now.
++            val hit = held.locate(elementId, snap.observeItems)
++                ?: return fail("element $elementId is no longer on screen; call phone.observe again")
+             target = hit
+             Point(hit.centerX, hit.centerY)
+         } ?: p.label()?.let { label ->
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ActionResults.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ActionResults.kt
+index 2c136be..85786a4 100644
+--- a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ActionResults.kt
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ActionResults.kt
+@@ -39,11 +39,12 @@ internal class ActionResults(
+     suspend fun signature(): Int? = readable()?.let(TreeSignature::of)
+ 
+     /**
+-     * With [since] matching the last reported fingerprint, the result carries the observe diff (added/changed with
+-     * new-list indices, removed old indices, scrolled dy) instead of the full `texts` — the biggest token saving,
+-     * since every action otherwise re-reports the whole screen. Without [since] the iPhone shape is unchanged
+-     * (full `texts`), plus the new `fingerprint` to pass as `since` next time. Either way the post-action state
+-     * becomes the remembered report.
++     * With [since] (the fingerprint of the last report), the result describes the screen as `phone.observe` does:
++     * `changed: false`, a diff, or — when that report is not the one held, carried no ids, or the diff would be
++     * larger than the list — the full `elements`. Never `texts`: an agent that passes `since` works with element
++     * ids. This is the biggest token saving, since every action otherwise re-reports the whole screen. Without
++     * [since] the iPhone shape is unchanged (full `texts`), plus the `fingerprint` to pass as `since` next time.
++     * Either way the post-action state becomes the remembered report.
+      */
+     suspend fun finish(
+         startMs: Long,
+@@ -63,27 +64,7 @@ internal class ActionResults(
+         val snap = readable()
+         val payload = LinkedHashMap(fields)
+         if (snap != null) {
+-            val fingerprint = ScreenState.fingerprint(snap)
+-            payload["fingerprint"] = JsonPrimitive(fingerprint)
+-            val previous = store.held
+-            val diff = if (since != null && previous != null && previous.fingerprint == since && since != fingerprint) {
+-                ScreenState.diff(previous.snapshot, snap).takeIf { it.entries * 2 <= snap.observeItems.size }
+-            } else null
+-            when {
+-                since != null && since == fingerprint -> payload["changed"] = JsonPrimitive(false)
+-                diff != null -> {
+-                    payload["changed"] = JsonPrimitive(true)
+-                    payload["diff"] = JsonPrimitive(true)
+-                    payload["added"] = ScreenState.indexed(diff.added)
+-                    if (diff.changed.isNotEmpty()) payload["changed_elements"] = ScreenState.indexed(diff.changed)
+-                    payload["removed"] = kotlinx.serialization.json.JsonArray(diff.removed.map { JsonPrimitive(it) })
+-                    diff.scrolledDy?.let {
+-                        payload["scrolled"] = JsonObject(mapOf("dy" to JsonPrimitive(it)))
+-                    }
+-                }
+-                else -> payload["texts"] = ScreenItems.toJson(snap.items)
+-            }
+-            store.remember(snap, fingerprint)
++            store.report(payload, snap, since, textsWithoutSince = true)
+         } else {
+             payload["texts"] = ScreenItems.toJson(emptyList())
+         }
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenCommands.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenCommands.kt
+index 205a309..a7b41e8 100644
+--- a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenCommands.kt
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenCommands.kt
+@@ -24,13 +24,15 @@ internal class ScreenCommands(
+ ) {
+     suspend fun screen(p: Params): JsonObject {
+         val snap = results.readable() ?: return fail("could not read the screen")
+-        // Remembered like an observe report, so its fingerprint works as `since` / tap `fingerprint`.
+-        store.remember(snap, ScreenState.fingerprint(snap))
++        // Remembered so its fingerprint works as `since`; its texts carry no element ids, so the next observe
++        // answers that `since` with the full list, and phone.tap element_id does not accept this fingerprint.
++        val tracked = store.track(snap)
++        store.remember(tracked, indexed = false)
+         val payload = linkedMapOf<String, JsonElement>(
+             "width" to JsonPrimitive(snap.width.roundToInt()),
+             "height" to JsonPrimitive(snap.height.roundToInt()),
+             "texts" to ScreenItems.toJson(snap.items),
+-            "fingerprint" to JsonPrimitive(ScreenState.fingerprint(snap)),
++            "fingerprint" to JsonPrimitive(tracked.fingerprint),
+         )
+         if (snap.keyboardVisible) payload["keyboard_visible"] = JsonPrimitive(true)
+         val inline = p.flag("include_image") != false
+@@ -53,9 +55,10 @@ internal class ScreenCommands(
+     /**
+      * `phone.observe`: the locally preprocessed screen state, never an image. With `since` set to the fingerprint
+      * of the last report, an unchanged screen answers with no element list, and a changed one with only the
+-     * added/removed elements when that report is still the one held locally; otherwise the full indexed list.
++     * difference when that report is still the one held locally and carried element ids; otherwise the full list.
++     * A screen whose elements only moved has the same fingerprint and is still reported (`moved`/`scrolled`).
+      * `full=true` forces the full list. The report is remembered for the next diff and for `phone.tap`
+-     * `element_index`.
++     * `element_id`. See [ScreenStateStore.report].
+      */
+     suspend fun observe(p: Params): JsonObject {
+         // Do not read mid-animation: if events arrived within the quiet window, wait for it to pass (bounded).
+@@ -65,35 +68,16 @@ internal class ScreenCommands(
+         }
+         val settled = clock.nowMs() - phone.lastEventMs() >= Settle.QUIET_MS
+         val snap = results.readable() ?: return fail("could not read the screen")
+-        val fingerprint = ScreenState.fingerprint(snap)
+         val since = p.string("since")?.trim()?.ifEmpty { null }
+         val payload = linkedMapOf<String, JsonElement>(
+             "width" to JsonPrimitive(snap.width.roundToInt()),
+             "height" to JsonPrimitive(snap.height.roundToInt()),
+-            "fingerprint" to JsonPrimitive(fingerprint),
+-            "changed" to JsonPrimitive(since == null || since != fingerprint),
+-            "settled" to JsonPrimitive(settled),
+         )
+-        snap.packageName?.let { payload["package"] = JsonPrimitive(it) }
++        store.report(payload, snap, since, full = p.flag("full") == true)
++        payload["settled"] = JsonPrimitive(settled)
++        // The owner blocked the app, not just its contents: its name is not reported either.
++        snap.packageName?.takeIf { it !in owner().blockedPackages }?.let { payload["package"] = JsonPrimitive(it) }
+         if (snap.keyboardVisible) payload["keyboard_visible"] = JsonPrimitive(true)
+-        val previous = store.held
+-        val diff = if (p.flag("full") != true && since != null && since != fingerprint &&
+-            previous != null && previous.fingerprint == since
+-        ) ScreenState.diff(previous.snapshot, snap) else null
+-        when {
+-            since != null && since == fingerprint && p.flag("full") != true ->
+-                Unit // Unchanged: the fingerprint alone is the whole report.
+-            // A diff bigger than half the screen costs more than the full list; send the full list.
+-            diff != null && diff.entries * 2 <= snap.observeItems.size -> {
+-                payload["diff"] = JsonPrimitive(true)
+-                payload["added"] = ScreenState.indexed(diff.added)
+-                if (diff.changed.isNotEmpty()) payload["changed_elements"] = ScreenState.indexed(diff.changed)
+-                payload["removed"] = kotlinx.serialization.json.JsonArray(diff.removed.map { JsonPrimitive(it) })
+-                diff.scrolledDy?.let { payload["scrolled"] = JsonObject(mapOf("dy" to JsonPrimitive(it))) }
+-            }
+-            else -> payload["elements"] = ScreenState.elements(snap.observeItems)
+-        }
+-        store.remember(snap, fingerprint)
+         return LinkResult.ok(JsonObject(payload))
+     }
+ 
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenItems.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenItems.kt
+index 1669dd4..faced0b 100644
+--- a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenItems.kt
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenItems.kt
+@@ -30,11 +30,25 @@ data class ScreenItem(
+     val ref: Any? = null,
+     /** The package of the window the text is in, when known. */
+     val app: String? = null,
++    /** The view's resource id without its package (`search_button`), when the app exposes one. */
++    val viewId: String? = null,
+ ) {
+     val centerX get() = (left + right) / 2
+     val centerY get() = (top + bottom) / 2
+     val width get() = right - left
+     val height get() = bottom - top
++
++    /**
++     * What makes this the same element across reads: label, role, resource id and state flags, never coordinates.
++     * The resource id tells unlabelled controls apart (two icon buttons are otherwise the same "|ImageButton").
++     * Computed once per item: fingerprint, diff and tap all compare it.
++     */
++    val key: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
++        listOf(
++            text, role.orEmpty(), viewId.orEmpty(),
++            clickable, scrollable, editable, checked, selected, focused, enabled, hint, password,
++        ).joinToString("|")
++    }
+ }
+ 
+ /** What the screen shows right now, in dp. [packageName] is the active window's app; [visiblePackages] every window's. */
+@@ -82,7 +96,8 @@ object ScreenItems {
+      * The common Android shape is a clickable container wrapping a non-clickable label: report one item (the
+      * container, now labelled) instead of two. A label is absorbed by the smallest unlabelled clickable box that
+      * contains it, unless that box covers most of the screen (a page, not a button). Labels that are themselves
+-     * interactive are never absorbed.
++     * interactive are never absorbed. The container takes over its labels' checked/selected state too: the row is
++     * what the agent taps, and the tick usually sits on the inner CheckedTextView.
+      */
+     private fun aggregateLabels(items: List<ScreenItem>, width: Double, height: Double): List<ScreenItem> {
+         val hosts = items.indices.filter { i ->
+@@ -105,7 +120,11 @@ object ScreenItems {
+         if (absorbed.isEmpty()) return items
+         return items.withIndex().filter { it.index !in absorbed }.map { (index, item) ->
+             labels[index]?.let { parts ->
+-                item.copy(text = shortened(parts.sortedBy { it.top }.joinToString(" ") { it.text }))
++                item.copy(
++                    text = shortened(parts.sortedBy { it.top }.joinToString(" ") { it.text }),
++                    checked = item.checked || parts.any { it.checked },
++                    selected = item.selected || parts.any { it.selected },
++                )
+             } ?: item
+         }
+     }
+@@ -168,9 +187,14 @@ object ScreenItems {
+ }
+ 
+ /**
+- * Whether an action changed the screen: the same definition as [ScreenState.fingerprint] (ordered label/role/flag
+- * sequence, no coordinates), so `screen_changed` and observe's `changed` can never contradict each other.
++ * Whether an action changed what the screen shows, positions included: a list that scrolled by exactly one row of
++ * identical entries, or a page that only shifted, did change. Used for `screen_changed` and by the plan executor's
++ * wait conditions. [ScreenState.fingerprint] is deliberately coarser (no coordinates), so the two differ on a pure
++ * displacement; observe reports that case as `moved`/`scrolled`.
+  */
+ object TreeSignature {
+-    fun of(snapshot: ScreenSnapshot): Int = ScreenState.fingerprint(snapshot).hashCode()
++    fun of(snapshot: ScreenSnapshot): Int = snapshot.items.map {
++        listOf(it.text, it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt(),
++            it.checked, it.selected, it.focused)
++    }.hashCode() * 31 + (snapshot.packageName?.hashCode() ?: 0)
+ }
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenState.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenState.kt
+index 0677169..0946b7f 100644
+--- a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenState.kt
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenState.kt
+@@ -7,141 +7,205 @@ import java.security.MessageDigest
+ import kotlin.math.abs
+ import kotlin.math.hypot
+ import kotlin.math.roundToInt
+-import kotlinx.serialization.json.JsonArray
+ import kotlinx.serialization.json.JsonObject
+ import kotlinx.serialization.json.JsonPrimitive
+ import kotlinx.serialization.json.buildJsonObject
+ 
+ /**
+  * Local screen preprocessing for `phone.observe`: instead of a screenshot (or the full text list on every call),
+- * the phone reports a compact structured state — indexed elements with roles and flags — plus a fingerprint of
+- * that state. Passing the fingerprint back as `since` lets the phone answer "unchanged" with no element list at
+- * all, or a diff against the last reported state. This keeps the cloud side's per-observation cost at a few
+- * hundred tokens for a changed screen and near zero for an unchanged one.
++ * the phone reports a compact structured state — elements with roles and flags — plus a fingerprint of that
++ * state. Passing the fingerprint back as `since` lets the phone answer "unchanged" with no element list at all,
++ * or a diff against the last reported state. This keeps the cloud side's per-observation cost at a few hundred
++ * tokens for a changed screen and near zero for an unchanged one.
+  *
+- * Identity rules (review fixes): the fingerprint covers the ordered (text, role, flags) sequence plus package and
+- * keyboard — never coordinates, so sub-pixel layout drift cannot flip it. Position tolerance lives in diff/tap
+- * matching instead: same identity, nearest centre within [MATCH_TOLERANCE_DP]. Diff `added`/`changed` entries
+- * carry `i` = index in the NEW full list; `removed` is just the old indices. `phone.tap` by `element_index`
+- * must present the fingerprint of the report the index came from, so a stale index fails instead of silently
+- * tapping whatever now sits at that position.
++ * Identity rules:
++ * - Every element carries a stable `id`, handed out by [ScreenStateStore] and kept for as long as [diff] can
++ *   follow the element from one report to the next. Ids are never reused, so an old id can only fail, never
++ *   point at a different element. Diffs speak ids only: `added`/`changed_elements` entries, `removed` ids,
++ *   `scrolled.ids`, `moved` entries.
++ * - The fingerprint covers package, keyboard and the ordered [ScreenItem.key] sequence — no coordinates, so
++ *   layout drift cannot flip it, and no [volatile] elements (status bar, clocks), so a ticking clock cannot
++ *   either. A pure displacement (same fingerprint, elements somewhere else) is reported as `moved`/`scrolled`.
++ * - `phone.tap` by `element_id` must present the fingerprint of the report the id came from, and the screen must
++ *   still have that fingerprint when the tap is made; then the same ordered sequence is on screen and the element
++ *   is tapped where it is now.
+  */
+ object ScreenState {
+-    /** Stable identity of one element across reads: label, role and state flags — deliberately no coordinates. */
+-    fun key(item: ScreenItem): String = listOf(
+-        item.text, item.role.orEmpty(),
+-        item.clickable, item.scrollable, item.editable, item.checked, item.selected, item.focused,
+-        item.enabled, item.hint, item.password,
+-    ).joinToString("|")
+-
+-    /** Short hex fingerprint of the whole visible state (package, keyboard, element keys in order). */
++    /** Stable identity of one element across reads; see [ScreenItem.key]. */
++    fun key(item: ScreenItem): String = item.key
++
++    /**
++     * High-frequency elements that change without the screen meaning anything else: whatever System UI draws in
++     * the status bar band (clock, battery, signal, notification icons) and any text that is only a clock or a
++     * running time (`12:34`, `1:02:03`, `0:15 / 3:20`, `9:41 AM`). They stay in the element list and can be tapped,
++     * but they are left out of the fingerprint.
++     */
++    fun volatile(item: ScreenItem): Boolean =
++        (item.app == SYSTEM_UI && item.bottom <= STATUS_BAR_BAND_DP) || timeLike(item.text)
++
++    fun timeLike(text: String): Boolean = text.length <= MAX_TIME_CHARS && TIME.matches(text)
++
++    /** Short hex fingerprint of the visible state (package, keyboard, keys of the non-volatile elements in order). */
+     fun fingerprint(snapshot: ScreenSnapshot): String {
+         val digest = MessageDigest.getInstance("SHA-256")
+         digest.update((snapshot.packageName.orEmpty() + "\n" + snapshot.keyboardVisible + "\n").toByteArray())
+-        for (item in snapshot.observeItems) digest.update((key(item) + "\n").toByteArray())
++        for (item in snapshot.observeItems) if (!volatile(item)) digest.update((item.key + "\n").toByteArray())
+         return digest.digest().take(FINGERPRINT_BYTES).joinToString("") { "%02x".format(it) }
+     }
+ 
+-    /** One diff entry: [index] is the position in the new full element list. */
+-    data class Indexed(val index: Int, val item: ScreenItem)
+-
+     /**
+-     * [added]/[changed] carry new-list indices; [removed] is old-list indices only. [scrolledDy] is set when the
+-     * surviving elements all moved by the same vertical offset (a list scroll): matched elements are not listed,
+-     * the cloud shifts their y by [scrolledDy] instead.
++     * How the new element list relates to the old one. [oldOf] gives, for every new index, the old index of the
++     * same element (-1 for a new one). The lists hold new-list indices, except [removed] (old-list indices):
++     * [added] has no old element; [changed] is the same element with other flags or text; [scrolled] moved by
++     * [scrolledDy] with the list and is otherwise the same; [moved] is the same but somewhere else (or resized).
++     * An element is in at most one list; one in none is where and what it was.
+      */
+-    data class Diff(
+-        val added: List<Indexed>,
+-        val changed: List<Indexed>,
++    class Diff(
++        val oldOf: IntArray,
++        val added: List<Int>,
++        val changed: List<Int>,
+         val removed: List<Int>,
+-        val scrolledDy: Int? = null,
++        val moved: List<Int>,
++        val scrolled: List<Int>,
++        val scrolledDy: Int?,
++        private val volatileOnly: Boolean,
+     ) {
+-        val entries: Int get() = added.size + changed.size + removed.size
++        /** What a diff report has to spell out; ids that only scrolled cost one number each and are not counted. */
++        val entries: Int get() = added.size + changed.size + removed.size + moved.size
++
++        /** Nothing an agent has to hear about: no displacement, and only volatile elements came, went or changed. */
++        val quiet: Boolean get() = volatileOnly && moved.isEmpty() && scrolledDy == null
+     }
+ 
+     /**
+-     * Match [before] to [now]: first exact identity near the same place, then same label/role near the same place
+-     * with different flags ([Diff.changed], e.g. a submit button becoming enabled), then a uniform scroll shift.
+-     * Whatever is left is added/removed. Duplicates pair off nearest-first, so identical row buttons cannot steal
+-     * each other's match across rows.
++     * Match [before] to [now], in this order:
++     * 1. The same ordered key sequence on both sides (equal fingerprints): elements pair off by rank.
++     *    Otherwise keys that occur exactly once on both sides pair off, wherever they are.
++     * 2. Those sure pairs vote for a common vertical shift. Two agreeing votes beyond [MOVE_TOLERANCE_DP] are a
++     *    scroll, and the remaining elements pair with their twin at that shift first — so in a list of rows that
++     *    each carry the same button, a button follows its row instead of being taken for the next row's button
++     *    that now sits where it was.
++     * 3. What is left pairs with the nearest element of the same key within [MATCH_TOLERANCE_DP].
++     * 4. Then with the nearest same widget whose flags or text differ ([Diff.changed]): a submit button
++     *    becoming enabled, a ticking clock, a counter with a resource id.
++     * Whatever is still unpaired was removed or added.
+      */
+     fun diff(before: ScreenSnapshot, now: ScreenSnapshot): Diff {
+         val old = before.observeItems
+         val new = now.observeItems
+-        val oldUsed = BooleanArray(old.size)
+-        val newUsed = BooleanArray(new.size)
+-
+-        // Phase 1+2: near matches. Exact identity first, then label/role with changed flags.
+-        val changed = mutableListOf<Indexed>()
+-        for (exact in listOf(true, false)) {
+-            val pairs = mutableListOf<Triple<Double, Int, Int>>()
+-            for (i in old.indices) if (!oldUsed[i]) for (j in new.indices) if (!newUsed[j]) {
+-                val a = old[i]
+-                val b = new[j]
+-                val same = if (exact) key(a) == key(b) else a.text == b.text && a.role == b.role && a.text.isNotEmpty()
+-                if (!same) continue
+-                val d = hypot(a.centerX - b.centerX, a.centerY - b.centerY)
+-                if (d <= MATCH_TOLERANCE_DP) pairs += Triple(d, i, j)
++        val oldOf = IntArray(new.size) { -1 }
++        val newOf = IntArray(old.size) { -1 }
++        fun pair(i: Int, j: Int) {
++            newOf[i] = j
++            oldOf[j] = i
++        }
++
++        // Phase 1: sure pairs.
++        val anchors = mutableListOf<Pair<Int, Int>>()
++        val oldSteady = old.indices.filter { !volatile(old[it]) }
++        val newSteady = new.indices.filter { !volatile(new[it]) }
++        if (oldSteady.size == newSteady.size && oldSteady.indices.all { old[oldSteady[it]].key == new[newSteady[it]].key }) {
++            for (rank in oldSteady.indices) anchors += oldSteady[rank] to newSteady[rank]
++        } else {
++            val oldByKey = old.indices.groupBy { old[it].key }
++            for ((key, js) in new.indices.groupBy { new[it].key }) {
++                val twins = oldByKey[key] ?: continue
++                if (twins.size == 1 && js.size == 1) anchors += twins[0] to js[0]
+             }
+-            for ((_, i, j) in pairs.sortedBy { it.first }) {
+-                if (oldUsed[i] || newUsed[j]) continue
+-                oldUsed[i] = true
+-                newUsed[j] = true
+-                if (!exact) changed += Indexed(j, new[j])
++        }
++        for ((i, j) in anchors) pair(i, j)
++
++        // Phase 2: the sure pairs vote for a scroll; the rest follows it.
++        val votes = anchors.mapNotNull { (i, j) ->
++            val dy = (new[j].centerY - old[i].centerY).roundToInt()
++            dy.takeIf { abs(it) > MOVE_TOLERANCE_DP && abs(new[j].centerX - old[i].centerX) <= MOVE_TOLERANCE_DP }
++        }
++        val bestDy = votes.distinct()
++            .map { dy -> dy to votes.count { abs(it - dy) <= SCROLL_TOLERANCE_DP } }
++            .filter { it.second >= MIN_SCROLL_VOTES }
++            .maxWithOrNull(compareBy<Pair<Int, Int>> { it.second }.thenBy { dy -> votes.count { it == dy.first } }.thenBy { -abs(it.first) })
++            ?.first
++        fun follows(a: ScreenItem, b: ScreenItem, dy: Int) =
++            abs(b.centerY - a.centerY - dy) <= SCROLL_TOLERANCE_DP && abs(b.centerX - a.centerX) <= MOVE_TOLERANCE_DP
++
++        fun pairNearest(distance: (ScreenItem, ScreenItem) -> Double?) {
++            val candidates = mutableListOf<Triple<Double, Int, Int>>()
++            for (i in old.indices) if (newOf[i] < 0) for (j in new.indices) if (oldOf[j] < 0) {
++                distance(old[i], new[j])?.let { candidates += Triple(it, i, j) }
+             }
++            for ((_, i, j) in candidates.sortedBy { it.first }) if (newOf[i] < 0 && oldOf[j] < 0) pair(i, j)
++        }
++        if (bestDy != null) pairNearest { a, b ->
++            if (a.key == b.key && follows(a, b, bestDy)) abs(b.centerY - a.centerY - bestDy) else null
+         }
+ 
+-        // Phase 3: a uniform vertical shift of the survivors is a scroll, not a remove+add of everything.
+-        var scrolledDy: Int? = null
+-        val dyVotes = mutableMapOf<Int, Int>()
+-        for (i in old.indices) if (!oldUsed[i]) for (j in new.indices) if (!newUsed[j]) {
+-            val a = old[i]
+-            val b = new[j]
+-            if (key(a) != key(b) || abs(a.centerX - b.centerX) > MATCH_TOLERANCE_DP) continue
+-            val dy = (b.centerY - a.centerY).roundToInt()
+-            if (abs(dy) > MATCH_TOLERANCE_DP) dyVotes[dy] = (dyVotes[dy] ?: 0) + 1
++        // Phase 3: the same element near the same place.
++        pairNearest { a, b -> if (a.key == b.key) near(a, b, 0) else null }
++
++        // Phase 4: the same widget with other flags or text, where it was or where the scroll took it.
++        pairNearest { a, b ->
++            if (a.key != b.key && sameWidget(a, b)) listOfNotNull(near(a, b, 0), bestDy?.let { near(a, b, it) }).minOrNull() else null
+         }
+-        val bestDy = dyVotes.entries.maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
+-        if (bestDy != null) {
+-            val pairs = mutableListOf<Triple<Double, Int, Int>>()
+-            for (i in old.indices) if (!oldUsed[i]) for (j in new.indices) if (!newUsed[j]) {
+-                val a = old[i]
+-                val b = new[j]
+-                if (key(a) != key(b)) continue
+-                val dy = b.centerY - a.centerY
+-                if (abs(dy - bestDy) <= SCROLL_TOLERANCE_DP && abs(a.centerX - b.centerX) <= MATCH_TOLERANCE_DP) {
+-                    pairs += Triple(abs(dy - bestDy), i, j)
+-                }
++
++        val added = mutableListOf<Int>()
++        val changed = mutableListOf<Int>()
++        val moved = mutableListOf<Int>()
++        val scrolled = mutableListOf<Int>()
++        for (j in new.indices) {
++            val i = oldOf[j]
++            if (i < 0) {
++                added += j
++                continue
+             }
+-            var matched = 0
+-            for ((_, i, j) in pairs.sortedBy { it.first }) {
+-                if (oldUsed[i] || newUsed[j]) continue
+-                oldUsed[i] = true
+-                newUsed[j] = true
+-                matched++
++            val a = old[i]
++            val b = new[j]
++            val resized = abs(b.width - a.width) > MOVE_TOLERANCE_DP || abs(b.height - a.height) > MOVE_TOLERANCE_DP
++            when {
++                a.key != b.key -> changed += j
++                bestDy != null && !resized && follows(a, b, bestDy) -> scrolled += j
++                resized || hypot(b.centerX - a.centerX, b.centerY - a.centerY) > MOVE_TOLERANCE_DP -> moved += j
+             }
+-            if (matched >= 2) scrolledDy = bestDy
+         }
+-
+-        val added = new.indices.filter { !newUsed[it] }.map { Indexed(it, new[it]) }
+-        val removed = old.indices.filter { !oldUsed[it] }
+-        return Diff(added, changed.sortedBy { it.index }, removed, scrolledDy)
++        // One element at the scroll's offset is a move, not a scroll.
++        val isScroll = scrolled.size >= MIN_SCROLL_VOTES
++        if (!isScroll) {
++            moved += scrolled
++            moved.sort()
++            scrolled.clear()
++        }
++        val removed = old.indices.filter { newOf[it] < 0 }
++        val volatileOnly = added.all { volatile(new[it]) } && changed.all { volatile(new[it]) } &&
++            removed.all { volatile(old[it]) }
++        return Diff(oldOf, added, changed, removed, moved, scrolled, bestDy.takeIf { isScroll }, volatileOnly)
+     }
+ 
++    /** Distance from where [a] would be after a shift of [dy] to [b], when within [MATCH_TOLERANCE_DP]. */
++    private fun near(a: ScreenItem, b: ScreenItem, dy: Int): Double? =
++        hypot(b.centerX - a.centerX, b.centerY - a.centerY - dy).takeIf { it <= MATCH_TOLERANCE_DP }
++
++    /** The same control showing something else: same role and resource id, and a reason to believe it. */
++    private fun sameWidget(a: ScreenItem, b: ScreenItem): Boolean =
++        a.role == b.role && a.viewId == b.viewId && when {
++            a.text == b.text -> a.text.isNotEmpty() || a.viewId != null
++            else -> a.viewId != null || (timeLike(a.text) && timeLike(b.text))
++        }
++
+     /**
+      * The current element a reported one refers to: same identity, nearest centre within tolerance of where it was
+-     * reported. Null when it left the screen or moved too far — the caller must re-observe rather than guess.
++     * reported. Only for volatile elements; the others are found by their rank in the unchanged sequence.
+      */
+     fun relocate(reported: ScreenItem, current: List<ScreenItem>): ScreenItem? =
+-        current.filter { key(it) == key(reported) }
++        current.filter { it.key == reported.key }
+             .minByOrNull { hypot(it.centerX - reported.centerX, it.centerY - reported.centerY) }
+             ?.takeIf { hypot(it.centerX - reported.centerX, it.centerY - reported.centerY) <= MATCH_TOLERANCE_DP }
+ 
+-    /** One element as the agent sees it: its index in the full list, label, centre to tap, size and flags. */
+-    fun entry(index: Int, item: ScreenItem): JsonObject = buildJsonObject {
+-        put("i", JsonPrimitive(index))
++    /** One element as the agent sees it: its stable id, label, centre to tap, size and flags. */
++    fun entry(id: Int, item: ScreenItem): JsonObject = buildJsonObject {
++        put("id", JsonPrimitive(id))
+         if (item.text.isNotEmpty()) put("text", JsonPrimitive(item.text))
+         item.role?.let { put("role", JsonPrimitive(it)) }
++        // An unlabelled control is only told apart by its resource id; a labelled one does not need it.
++        if (item.text.isEmpty()) item.viewId?.let { put("res", JsonPrimitive(it)) }
+         put("x", JsonPrimitive(item.centerX.roundToInt()))
+         put("y", JsonPrimitive(item.centerY.roundToInt()))
+         put("w", JsonPrimitive(item.width.roundToInt()))
+@@ -157,38 +221,29 @@ object ScreenState {
+         if (item.password) put("password", JsonPrimitive(true))
+     }
+ 
+-    fun elements(items: List<ScreenItem>): JsonArray =
+-        JsonArray(items.mapIndexed { index, item -> entry(index, item) })
+-
+-    fun indexed(items: List<Indexed>): JsonArray =
+-        JsonArray(items.map { entry(it.index, it.item) })
++    /** Where a moved element is now. */
++    fun place(id: Int, item: ScreenItem): JsonObject = buildJsonObject {
++        put("id", JsonPrimitive(id))
++        put("x", JsonPrimitive(item.centerX.roundToInt()))
++        put("y", JsonPrimitive(item.centerY.roundToInt()))
++        put("w", JsonPrimitive(item.width.roundToInt()))
++        put("h", JsonPrimitive(item.height.roundToInt()))
++    }
+ 
+-    /** Same identity this close (dp) is the same element; farther is a different row or a stale report. */
++    const val SYSTEM_UI = "com.android.systemui"
++    /** System UI elements ending above this line (dp) are the status bar. */
++    const val STATUS_BAR_BAND_DP = 56.0
++    /** Same identity this close (dp) is the same element; farther is a different row. */
+     const val MATCH_TOLERANCE_DP = 48.0
++    /** An element this far (dp) from where it was reported has moved: a tap at the old centre could miss it. */
++    const val MOVE_TOLERANCE_DP = 8.0
+     private const val SCROLL_TOLERANCE_DP = 6.0
++    private const val MIN_SCROLL_VOTES = 2
+     private const val FINGERPRINT_BYTES = 8
+-}
+-
+-/**
+- * The last state reported to the agent (observe, screen, or an action result), kept so the next call can diff
+- * against it and `phone.tap` can resolve an `element_index` from that report. One immutable holder swapped
+- * atomically; node refs are stripped before storing so old accessibility nodes are never retained. Owned by the
+- * dispatcher, so sessions and tests do not share state. In memory only; a restart means the next report is full.
+- */
+-class ScreenStateStore {
+-    data class Held(val snapshot: ScreenSnapshot, val fingerprint: String)
+-
+-    @Volatile var held: Held? = null
+-        private set
+-
+-    val last: ScreenSnapshot? get() = held?.snapshot
+-    val lastFingerprint: String? get() = held?.fingerprint
+-
+-    fun remember(snapshot: ScreenSnapshot, fingerprint: String) {
+-        val stripped = snapshot.copy(
+-            items = snapshot.items.map { if (it.ref == null) it else it.copy(ref = null) },
+-            elements = snapshot.elements?.map { if (it.ref == null) it else it.copy(ref = null) },
+-        )
+-        held = Held(stripped, fingerprint)
++    private const val MAX_TIME_CHARS = 24
++    private val TIME = run {
++        val clock = """\d{1,2}:\d{2}(:\d{2})?"""
++        val half = """([AaPp]\.?[Mm]\.?|上午|下午|午前|午後)"""
++        Regex("""($half\s?)?$clock(\s?$half)?(\s?/\s?$clock)?""")
+     }
+ }
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenStateStore.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenStateStore.kt
+new file mode 100644
+index 0000000..6c988cf
+--- /dev/null
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/command/ScreenStateStore.kt
+@@ -0,0 +1,137 @@
++// Copyright 2026 notef
++// SPDX-License-Identifier: Apache-2.0
++
++package gg.neighbor.musedive.core.command
++
++import kotlinx.serialization.json.JsonArray
++import kotlinx.serialization.json.JsonElement
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++
++/**
++ * The last state reported to the agent (observe, screen, or an action result), kept so the next call can diff
++ * against it and `phone.tap` can resolve an `element_id` from that report. Hands out the element ids: a new
++ * element gets the next number, an element [ScreenState.diff] can follow keeps the one it had. One immutable
++ * holder swapped atomically; node refs are stripped before storing so old accessibility nodes are never retained.
++ * Owned by the dispatcher, so sessions and tests do not share state. In memory only; a restart means the next
++ * report is full, with new ids.
++ */
++class ScreenStateStore {
++    /**
++     * [ids] run parallel to the snapshot's observe list. [indexed] says whether the agent was given them: a
++     * report made of `texts` (phone.screen, an action without `since`) is remembered so ids survive it, but it
++     * can neither be diffed against nor tapped by id, because the agent never saw its ids.
++     */
++    data class Held(val snapshot: ScreenSnapshot, val fingerprint: String, val ids: List<Int>, val indexed: Boolean) {
++        val items: List<ScreenItem> get() = snapshot.observeItems
++
++        /**
++         * The element [id] names, as it is in [current] — a screen with this report's fingerprint, so its
++         * non-volatile elements are the same sequence and the element is the one of the same rank. A volatile
++         * element is looked for near where it was. Null when it cannot be found.
++         */
++        fun locate(id: Int, current: List<ScreenItem>): ScreenItem? {
++            val index = ids.indexOf(id)
++            if (index < 0) return null
++            val reported = items[index]
++            if (ScreenState.volatile(reported)) return ScreenState.relocate(reported, current)
++            val rank = items.subList(0, index).count { !ScreenState.volatile(it) }
++            return current.filter { !ScreenState.volatile(it) }.getOrNull(rank)?.takeIf { it.key == reported.key }
++        }
++    }
++
++    /** A snapshot matched against the held report, not yet remembered. [diff] is null when nothing was held. */
++    class Tracked internal constructor(
++        val snapshot: ScreenSnapshot,
++        val fingerprint: String,
++        val ids: List<Int>,
++        val previous: Held?,
++        val diff: ScreenState.Diff?,
++    )
++
++    @Volatile var held: Held? = null
++        private set
++    private var nextId = 1
++
++    val last: ScreenSnapshot? get() = held?.snapshot
++    val lastFingerprint: String? get() = held?.fingerprint
++
++    @Synchronized
++    fun track(snapshot: ScreenSnapshot): Tracked {
++        val stripped = snapshot.copy(
++            items = snapshot.items.map { if (it.ref == null) it else it.copy(ref = null) },
++            elements = snapshot.elements?.map { if (it.ref == null) it else it.copy(ref = null) },
++        )
++        val previous = held
++        val diff = previous?.let { ScreenState.diff(it.snapshot, stripped) }
++        val ids = stripped.observeItems.indices.map { j ->
++            val was = diff?.oldOf?.get(j) ?: -1
++            if (was >= 0 && previous != null) previous.ids[was] else nextId++
++        }
++        return Tracked(stripped, ScreenState.fingerprint(stripped), ids, previous, diff)
++    }
++
++    @Synchronized
++    fun remember(tracked: Tracked, indexed: Boolean) {
++        held = Held(tracked.snapshot, tracked.fingerprint, tracked.ids, indexed)
++    }
++
++    /**
++     * Writes what the agent is told about [snap]'s elements into [payload] and remembers the report:
++     * - `since` names the held report and nothing it has to hear about changed: `changed: false`, no list;
++     * - `since` names the held report, which carried ids, and the difference is small: `diff: true` with `added`,
++     *   `changed_elements`, `removed`, `scrolled {dy, ids}` and `moved`;
++     * - no `since` and [textsWithoutSince] (an action result in the iPhone shape): `texts`, without ids;
++     * - anything else — [full], an unknown or outdated `since`, a held report without ids, a diff larger than
++     *   half the screen: the full `elements` list.
++     */
++    fun report(
++        payload: MutableMap<String, JsonElement>,
++        snap: ScreenSnapshot,
++        since: String?,
++        full: Boolean = false,
++        textsWithoutSince: Boolean = false,
++    ): String {
++        val tracked = track(snap)
++        val previous = tracked.previous?.takeIf { since != null && it.fingerprint == since }
++        val diff = tracked.diff.takeIf { previous != null }
++        val items = tracked.snapshot.observeItems
++        payload["fingerprint"] = JsonPrimitive(tracked.fingerprint)
++        when {
++            !full && previous != null && diff != null && diff.quiet && since == tracked.fingerprint -> {
++                payload["changed"] = JsonPrimitive(false)
++                remember(tracked, previous.indexed)
++            }
++            !full && since == null && textsWithoutSince -> {
++                payload["texts"] = ScreenItems.toJson(snap.items)
++                remember(tracked, indexed = false)
++            }
++            // A diff bigger than half the screen costs more than the full list; send the full list.
++            !full && previous != null && diff != null && previous.indexed && diff.entries * 2 <= items.size -> {
++                payload["changed"] = JsonPrimitive(true)
++                payload["diff"] = JsonPrimitive(true)
++                payload["added"] = JsonArray(diff.added.map { ScreenState.entry(tracked.ids[it], items[it]) })
++                if (diff.changed.isNotEmpty()) {
++                    payload["changed_elements"] = JsonArray(diff.changed.map { ScreenState.entry(tracked.ids[it], items[it]) })
++                }
++                payload["removed"] = JsonArray(diff.removed.map { JsonPrimitive(previous.ids[it]) })
++                diff.scrolledDy?.let { dy ->
++                    payload["scrolled"] = JsonObject(mapOf(
++                        "dy" to JsonPrimitive(dy),
++                        "ids" to JsonArray(diff.scrolled.map { JsonPrimitive(tracked.ids[it]) }),
++                    ))
++                }
++                if (diff.moved.isNotEmpty()) {
++                    payload["moved"] = JsonArray(diff.moved.map { ScreenState.place(tracked.ids[it], items[it]) })
++                }
++                remember(tracked, indexed = true)
++            }
++            else -> {
++                if (since != null || !textsWithoutSince) payload["changed"] = JsonPrimitive(true)
++                payload["elements"] = JsonArray(items.indices.map { ScreenState.entry(tracked.ids[it], items[it]) })
++                remember(tracked, indexed = true)
++            }
++        }
++        return tracked.fingerprint
++    }
++}
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/link/DeviceGuide.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/link/DeviceGuide.kt
+index acf1a86..e29c953 100644
+--- a/core/src/main/kotlin/gg/neighbor/musedive/core/link/DeviceGuide.kt
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/link/DeviceGuide.kt
+@@ -12,7 +12,7 @@ object DeviceGuide {
+ 
+         ## How to operate any app (Observe -> Act -> Verify)
+ 
+-        1. **Observe:** `phone.tap`, `phone.key`, `phone.swipe`, `phone.back`, `phone.open`, `phone.home`, `phone.type` and `phone.run` return the screen `texts` after waiting for the screen to settle, plus `settled` and, when known, `screen_changed`. A quiet screen alone does not prove success. For a fresh read prefer `phone.observe`: it returns indexed elements (text, role, centre, clickable/scrollable flags) and a `fingerprint`, never an image; pass the last fingerprint as `since` and an unchanged screen answers `changed=false` with no elements, a changed one only a diff (`added`/`changed_elements` with `i` in the new full list, `removed` old indices, `scrolled.dy` for list scrolls). Tap an element by its `x, y` or by `element_index` plus the `fingerprint` of the report it came from. Passing `since` (last fingerprint) to tap/swipe/key/open likewise returns the diff instead of full texts.
++        1. **Observe:** `phone.tap`, `phone.key`, `phone.swipe`, `phone.back`, `phone.open`, `phone.home`, `phone.type` and `phone.run` return the screen `texts` after waiting for the screen to settle, plus `settled` and, when known, `screen_changed`. A quiet screen alone does not prove success. For a fresh read prefer `phone.observe`: it returns elements (`id`, text, role, centre, clickable/scrollable flags) and a `fingerprint`, never an image. An element keeps its `id` from report to report. Pass the last fingerprint as `since` and an unchanged screen answers `changed=false` with no elements, a changed one only a diff by id: `added` and `changed_elements` (full entries), `removed` (ids), `scrolled` (`dy` and the `ids` whose y shifts by it), `moved` (id with its new x, y, w, h). Tap an element by its `x, y` or by `element_id` plus the `fingerprint` of the last report that listed ids; if the screen changed since that report the tap fails as stale and you observe again. Passing `since` (last fingerprint) to tap/swipe/key/open returns the same diff (or the full `elements`) instead of `texts`; `phone.screen` and results without `since` carry `texts` without ids, so their fingerprint cannot be used with `element_id`. The status bar and clock-like texts are left out of the fingerprint.
+         2. **Open an app:** Call `phone.open` with the app name (or its package name) and inspect the returned texts.
+         3. **Tap anything:**
+            - Tap a `label` or a text's `x, y` (its centre) from the latest texts. Omit `wait_s` to wait until the screen settles (recommended).
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/link/GadgetTools.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/link/GadgetTools.kt
+index 8d62f7f..68ae797 100644
+--- a/core/src/main/kotlin/gg/neighbor/musedive/core/link/GadgetTools.kt
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/link/GadgetTools.kt
+@@ -33,12 +33,12 @@ object GadgetTools {
+                 param("upload", "boolean", "Also upload JPEG to $SCREEN_UPLOAD_PATH (default true).")
+             })
+         tool("phone.observe",
+-            "Read the locally preprocessed screen state without any image: indexed elements (i, text, role, x, y centre " +
++            "Read the locally preprocessed screen state without any image: elements (id, text, role, x, y centre " +
+                 "to tap, w, h, clickable/scrollable/editable/focused/checked/selected flags) and a state fingerprint. " +
+-                "Pass the last fingerprint as since: unchanged screens return changed=false with no elements, changed " +
+-                "ones return a diff (added/changed_elements carry i = index in the new full list, removed is old " +
+-                "indices, scrolled.dy for a uniform list scroll). Prefer this over phone.screen; request an image " +
+-                "only for icons or pictures the tree cannot describe.", 30000,
++                "An element keeps its id from report to report. Pass the last fingerprint as since: unchanged screens " +
++                "return changed=false with no elements, changed ones a diff by id (added and changed_elements are " +
++                "full entries, removed is ids, scrolled {dy, ids} shifts those ids' y by dy, moved gives new x, y, w, h). " +
++                "Prefer this over phone.screen; request an image only for icons or pictures the tree cannot describe.", 30000,
+             optional = {
+                 param("since", "string", "Fingerprint from the previous phone.observe (or phone.screen) report.")
+                 param("full", "boolean", "Always return the full element list (default false).")
+@@ -49,9 +49,9 @@ object GadgetTools {
+                 param("y", "number", "Vertical coordinate in dp (0..height, e.g. 0..914).")
+                 param("label", "string", "Visible text label to locate and tap instead of x,y.")
+                 param("index", "integer", "0-based match index when multiple labels match (default 0).")
+-                param("element_index", "integer", "Index i from the last phone.observe report; requires fingerprint.")
+-                param("fingerprint", "string", "Fingerprint of the report element_index came from; stale indexes fail instead of tapping the wrong element.")
+-                param("since", "string", "Last report fingerprint: result carries the diff instead of full texts.")
++                param("element_id", "integer", "Element id from phone.observe (or a since result); requires fingerprint.")
++                param("fingerprint", "string", "Fingerprint of the last report with ids; if the screen changed since, the tap fails instead of hitting another element.")
++                param("since", "string", "Last report fingerprint: result carries the diff or elements instead of texts.")
+                 param("double", "boolean", "Double-tap instead of single tap (default false).")
+                 param("long_press_ms", "integer", "Long-press duration in ms (100..2000).")
+                 param("wait_s", "number", "Fixed delay in seconds (0.1-5); omit to wait until the screen settles (recommended).")
+@@ -77,7 +77,7 @@ object GadgetTools {
+             })
+         tool("phone.key", "Press a key or shortcut (e.g. enter, backspace, back, home, recents, notifications, ctrl+a, ctrl+v).$RESULT", 15000,
+             required = { param("key", "string", "Key name or modifier combo joined by +.") },
+-            optional = { param("since", "string", "Last report fingerprint: result carries the diff instead of full texts.") })
++            optional = { param("since", "string", "Last report fingerprint: result carries the diff or elements instead of texts.") })
+         tool("phone.swipe", "Swipe by direction or from (from_x, from_y) to (to_x, to_y) in dp.$RESULT", 30000,
+             optional = {
+                 param("direction", "string", "Scroll/swipe direction: down, up, left, right.")
+@@ -86,7 +86,7 @@ object GadgetTools {
+                 param("to_x", "number", "End x in dp.")
+                 param("to_y", "number", "End y in dp.")
+                 param("speed", "integer", "Gesture speed 1..40 (default 12).")
+-                param("since", "string", "Last report fingerprint: result carries the diff instead of full texts.")
++                param("since", "string", "Last report fingerprint: result carries the diff or elements instead of texts.")
+             })
+         tool("phone.open", "Open an installed app by its launcher name or package name.$RESULT", 45000,
+             required = {
+@@ -94,7 +94,7 @@ object GadgetTools {
+                     "App name as shown under its icon on this phone, or its package name (e.g. com.android.settings). " +
+                         "System apps follow the phone's language (設定 for Settings).")
+             },
+-            optional = { param("since", "string", "Last report fingerprint: result carries the diff instead of full texts.") })
++            optional = { param("since", "string", "Last report fingerprint: result carries the diff or elements instead of texts.") })
+         tool("phone.home", "Go to the Home screen.$RESULT", 30000)
+         tool("phone.back", "Press Android Back.$RESULT", 20000)
+         tool("phone.run",
+diff --git a/core/src/main/kotlin/gg/neighbor/musedive/core/plan/PilotPlan.kt b/core/src/main/kotlin/gg/neighbor/musedive/core/plan/PilotPlan.kt
+index 00a51f4..1cae5b5 100644
+--- a/core/src/main/kotlin/gg/neighbor/musedive/core/plan/PilotPlan.kt
++++ b/core/src/main/kotlin/gg/neighbor/musedive/core/plan/PilotPlan.kt
+@@ -46,13 +46,19 @@ internal object PlanChars {
+         var start = it.first()
+         var end = it.next()
+         while (end != BreakIterator.DONE) {
+-            out += text.substring(start, end)
++            val piece = text.substring(start, end)
++            // Java 17's BreakIterator splits a halfwidth kana from its voicing mark (ｶ + ﾞ); Android's ICU, Java 20
++            // and later, and the iPhone keep them as one character. Rejoin them, so a label has one length everywhere.
++            if (out.isNotEmpty() && isHalfwidthVoicingMark(piece[0])) out[out.lastIndex] += piece else out += piece
+             start = end
+             end = it.next()
+         }
+         return out
+     }
+ 
++    /** U+FF9E and U+FF9F: Grapheme_Extend, though their general category is a letter. */
++    private fun isHalfwidthVoicingMark(c: Char) = c == '\uFF9E' || c == '\uFF9F'
++
+     fun length(text: String): Int = graphemes(text).size
+ 
+     fun trimmed(text: String): String {
+diff --git a/core/src/test/kotlin/gg/neighbor/musedive/core/command/ElementIdTapTest.kt b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ElementIdTapTest.kt
+new file mode 100644
+index 0000000..28ff126
+--- /dev/null
++++ b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ElementIdTapTest.kt
+@@ -0,0 +1,177 @@
++// Copyright 2026 notef
++// SPDX-License-Identifier: Apache-2.0
++
++package gg.neighbor.musedive.core.command
++
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertFalse
++import kotlin.test.assertNotEquals
++import kotlin.test.assertTrue
++import kotlinx.coroutines.test.runTest
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.boolean
++import kotlinx.serialization.json.int
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++
++/** `phone.tap` by `element_id` when the screen moved between the report and the tap. */
++class ElementIdTapTest : ObserveTestBase() {
++    @Test
++    fun oldHandleStillTapsItsElementAfterAnInsertAtTheTop() = runTest {
++        val rig = Rig()
++        val phone = rig.phone
++        val dispatcher = rig.dispatcher
++        val page = listOf(item("Alpha", 100.0, 100.0), item("Beta", 100.0, 200.0), item("Next", 200.0, 500.0, clickable = true))
++        phone.items = page.toMutableList()
++        val first = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++        val ids = first.list("elements").associate { it.text()!! to it.id() }
++
++        // A banner appears above everything: every list index shifts by one and the page moves down 60 dp.
++        phone.items = (listOf(item("Promo", 200.0, 40.0, clickable = true)) + page.shifted(60.0)).toMutableList()
++        phone.changed()
++
++        // The old fingerprint is refused: the screen is not the one that report described.
++        val early = dispatcher.handle("phone.tap", params("element_id" to ids.getValue("Next"), "fingerprint" to first.fingerprint()))
++        assertFalse(early.ok())
++        assertEquals(emptyList(), phone.taps)
++
++        val second = dispatcher.handle("phone.observe", params("since" to first.fingerprint())).payload()
++        assertEquals(true, second["diff"]!!.jsonPrimitive.boolean, second.toString())
++        val promo = second.list("added").single()
++        assertEquals("Promo", promo.text())
++        assertTrue(promo.id() !in ids.values)
++        assertEquals(emptyList(), second.ids("removed"))
++        // The old elements keep their ids and are reported as shifted.
++        val scrolled = second["scrolled"]!!.jsonObject
++        assertEquals(60, scrolled["dy"]!!.jsonPrimitive.int)
++        assertEquals(ids.values.sorted(), scrolled.ids("ids").sorted())
++
++        // The old handle with the new fingerprint taps Next where it is now — not Beta, which has Next's old index.
++        val tapped = dispatcher.handle("phone.tap", params("element_id" to ids.getValue("Next"), "fingerprint" to second.fingerprint()))
++        assertTrue(tapped.ok(), tapped.toString())
++        assertEquals(listOf(200.0 to 560.0), phone.taps)
++    }
++
++    @Test
++    fun rowButtonsFollowTheirRowsWhenTheListScrollsOneRow() = runTest {
++        val rig = Rig()
++        val phone = rig.phone
++        val dispatcher = rig.dispatcher
++        fun list(firstRow: Int) = (listOf(item("Shop", 200.0, 40.0)) + (0 until 6).flatMap { slot ->
++            val y = 120.0 + slot * 80
++            listOf(item("Item ${firstRow + slot}", 100.0, y), item("Buy", 300.0, y, clickable = true))
++        }).toMutableList()
++        phone.items = list(0)
++        val first = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++        val buyOfItem0 = first.idOf("Buy", 120)
++        val buyOfItem2 = first.idOf("Buy", 280)
++
++        // Scrolled by exactly one row: every Buy button now sits where the next row's button was.
++        phone.items = list(1)
++        phone.changed()
++        val second = dispatcher.handle("phone.observe", params("since" to first.fingerprint())).payload()
++        assertEquals(true, second["diff"]!!.jsonPrimitive.boolean, second.toString())
++        val scrolled = second["scrolled"]!!.jsonObject
++        assertEquals(-80, scrolled["dy"]!!.jsonPrimitive.int)
++        assertTrue(buyOfItem2 in scrolled.ids("ids"))
++        assertTrue(first.idOf("Shop") !in scrolled.ids("ids"), "the header did not scroll")
++        // The first row left with its button; the new last row brought its own.
++        assertEquals(setOf(first.idOf("Item 0"), buyOfItem0), second.ids("removed").toSet())
++        assertEquals(setOf("Item 6", "Buy"), second.list("added").map { it.text() }.toSet())
++        assertTrue(second.list("added").none { it.id() in first.list("elements").map { e -> e.id() } })
++
++        // Item 2's button is tapped on Item 2's row, one row higher than before.
++        val tapped = dispatcher.handle("phone.tap", params("element_id" to buyOfItem2, "fingerprint" to second.fingerprint()))
++        assertTrue(tapped.ok(), tapped.toString())
++        assertEquals(listOf(300.0 to 200.0), phone.taps)
++    }
++
++    @Test
++    fun aShiftOfTheWholePageIsReportedAndTapsFollowIt() = runTest {
++        val page = listOf(
++            item("Title", 200.0, 100.0), item("Alpha", 100.0, 200.0), item("Beta", 100.0, 300.0),
++            item("Next", 200.0, 500.0, clickable = true),
++        )
++        // Observed again: same fingerprint, but not "unchanged" — the coordinates the agent holds are 30 dp off.
++        Rig().run {
++            phone.items = page.toMutableList()
++            val first = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++            phone.items = page.shifted(30.0)
++            phone.changed()
++            val second = dispatcher.handle("phone.observe", params("since" to first.fingerprint())).payload()
++            assertEquals(first.fingerprint(), second.fingerprint())
++            assertEquals(true, second["changed"]!!.jsonPrimitive.boolean)
++            assertEquals(true, second["diff"]!!.jsonPrimitive.boolean)
++            assertTrue(second.list("added").isEmpty() && second.ids("removed").isEmpty())
++            val scrolled = second["scrolled"]!!.jsonObject
++            assertEquals(30, scrolled["dy"]!!.jsonPrimitive.int)
++            assertEquals(first.list("elements").map { it.id() }.sorted(), scrolled.ids("ids").sorted())
++            // Nothing moved since: now it is unchanged.
++            val third = dispatcher.handle("phone.observe", params("since" to second.fingerprint())).payload()
++            assertEquals(false, third["changed"]!!.jsonPrimitive.boolean)
++            assertTrue("scrolled" !in third && "moved" !in third)
++        }
++        // Tapped without observing again: the handle is still good and the tap lands where the element is now.
++        Rig().run {
++            phone.items = page.toMutableList()
++            val first = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++            phone.items = page.shifted(30.0)
++            val tapped = dispatcher.handle(
++                "phone.tap", params("element_id" to first.idOf("Next"), "fingerprint" to first.fingerprint()),
++            )
++            assertTrue(tapped.ok(), tapped.toString())
++            assertEquals(listOf(200.0 to 530.0), phone.taps)
++        }
++        // One element alone somewhere else comes as moved, with its new place.
++        Rig().run {
++            phone.items = page.toMutableList()
++            val first = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++            phone.items = (page.take(3) + item("Next", 200.0, 530.0, clickable = true)).toMutableList()
++            phone.changed()
++            val second = dispatcher.handle("phone.observe", params("since" to first.fingerprint())).payload()
++            val moved = second.list("moved").single()
++            assertEquals(first.idOf("Next"), moved.id())
++            assertEquals(530, moved.y())
++            assertTrue("scrolled" !in second)
++        }
++        // A texts report holds coordinates too: after a shift its since is answered with the full list.
++        Rig().run {
++            phone.items = page.toMutableList()
++            val screen = dispatcher.handle("phone.screen", params("include_image" to false, "upload" to false)).payload()
++            phone.items = page.shifted(30.0)
++            phone.changed()
++            val second = dispatcher.handle("phone.observe", params("since" to screen.fingerprint())).payload()
++            assertEquals(true, second["changed"]!!.jsonPrimitive.boolean)
++            assertEquals(530, second.list("elements").single { it.text() == "Next" }.y())
++        }
++    }
++
++    @Test
++    fun aTickingClockIsNotAChangeAndDoesNotStaleHandles() = runTest {
++        val rig = Rig()
++        val phone = rig.phone
++        val dispatcher = rig.dispatcher
++        fun screen(time: String) = mutableListOf(
++            item(time, 40.0, 14.0).copy(app = ScreenState.SYSTEM_UI),
++            item("Hello", 100.0, 100.0), item("Next", 200.0, 500.0, clickable = true),
++        )
++        phone.items = screen("12:30")
++        val first = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++        phone.items = screen("12:31")
++        val second = dispatcher.handle("phone.observe", params("since" to first.fingerprint())).payload()
++        assertEquals(false, second["changed"]!!.jsonPrimitive.boolean, second.toString())
++        phone.items = screen("12:32")
++        val tapped = dispatcher.handle("phone.tap", params("element_id" to first.idOf("Next"), "fingerprint" to first.fingerprint()))
++        assertTrue(tapped.ok(), tapped.toString())
++        assertEquals(listOf(200.0 to 500.0), phone.taps)
++        // The clock itself can still be tapped by its id.
++        val clockId = first.idOf("12:30")
++        val latest = dispatcher.handle("phone.observe", params("full" to true)).payload()
++        assertEquals(clockId, latest.idOf("12:32"))
++        assertTrue(dispatcher.handle("phone.tap", params("element_id" to clockId, "fingerprint" to latest.fingerprint())).ok())
++        assertEquals(40.0 to 14.0, phone.taps.last())
++    }
++}
+diff --git a/core/src/test/kotlin/gg/neighbor/musedive/core/command/ObserveReportTest.kt b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ObserveReportTest.kt
+new file mode 100644
+index 0000000..e23998d
+--- /dev/null
++++ b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ObserveReportTest.kt
+@@ -0,0 +1,191 @@
++// Copyright 2026 notef
++// SPDX-License-Identifier: Apache-2.0
++
++package gg.neighbor.musedive.core.command
++
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertFalse
++import kotlin.test.assertNotEquals
++import kotlin.test.assertTrue
++import kotlinx.coroutines.test.runTest
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.boolean
++import kotlinx.serialization.json.int
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++
++/** `phone.observe` reports and element ids, through the dispatcher. */
++class ObserveReportTest : ObserveTestBase() {
++    @Test
++    fun observeFullThenUnchangedThenDiffAndTapById() = runTest {
++        val rig = Rig()
++        val phone = rig.phone
++        val dispatcher = rig.dispatcher
++        phone.items = mutableListOf(
++            item("Hello", 100.0, 100.0), item("Alpha", 100.0, 200.0), item("Beta", 100.0, 300.0),
++            item("Gamma", 100.0, 400.0), item("Next", 200.0, 500.0, clickable = true),
++        )
++        val full = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++        assertEquals(true, full["changed"]!!.jsonPrimitive.boolean)
++        assertEquals(5, full["elements"]!!.jsonArray.size)
++        val next = full.list("elements")[4]
++        assertEquals(true, next["clickable"]!!.jsonPrimitive.boolean)
++        assertEquals("Button", next["role"]!!.jsonPrimitive.content)
++        assertTrue("i" !in next, "elements carry id, not a list index")
++        assertEquals(5, full.list("elements").map { it.id() }.distinct().size)
++        val fingerprint = full.fingerprint()
++        val nextId = next.id()
++
++        val unchanged = dispatcher.handle("phone.observe", params("since" to fingerprint)).payload()
++        assertEquals(false, unchanged["changed"]!!.jsonPrimitive.boolean)
++        assertTrue("elements" !in unchanged && "added" !in unchanged, unchanged.toString())
++
++        phone.items = mutableListOf(
++            item("Hello", 100.0, 100.0), item("Alpha", 100.0, 200.0), item("Beta", 100.0, 300.0),
++            item("Gamma", 100.0, 400.0), item("Done", 200.0, 500.0, clickable = true),
++        )
++        phone.changed()
++        val diff = dispatcher.handle("phone.observe", params("since" to fingerprint)).payload()
++        assertEquals(true, diff["diff"]!!.jsonPrimitive.boolean)
++        // The new element gets a new id; the removed one is named by the id it had.
++        val done = diff.list("added").single()
++        assertEquals("Done", done.text())
++        assertTrue(done.id() !in full.list("elements").map { it.id() })
++        assertEquals(listOf(nextId), diff.ids("removed"))
++        val diffFingerprint = diff.fingerprint()
++
++        // Tap by id from the diff report.
++        val tapped = dispatcher.handle("phone.tap", params("element_id" to done.id(), "fingerprint" to diffFingerprint))
++        assertTrue(tapped.ok(), tapped.toString())
++        assertEquals(listOf(200.0 to 500.0), phone.taps)
++
++        // The pre-diff fingerprint is stale now, with either id.
++        assertFalse(dispatcher.handle("phone.tap", params("element_id" to nextId, "fingerprint" to fingerprint)).ok())
++        assertFalse(dispatcher.handle("phone.tap", params("element_id" to done.id(), "fingerprint" to fingerprint)).ok())
++        // No fingerprint at all also fails, and so does the retired element_index.
++        assertFalse(dispatcher.handle("phone.tap", params("element_id" to done.id())).ok())
++        assertFalse(dispatcher.handle("phone.tap", params("element_index" to 4, "fingerprint" to diffFingerprint)).ok())
++        assertEquals(1, phone.taps.size)
++
++        // A removed id never comes back to mean something else.
++        val current = dispatcher.handle("phone.observe", params("full" to true)).payload()
++        assertEquals(done.id(), current.idOf("Done"))
++        val gone = dispatcher.handle("phone.tap", params("element_id" to nextId, "fingerprint" to current.fingerprint()))
++        assertEquals("element_id $nextId is not in the last phone.observe report", gone.error())
++
++        // The screen changed after the report: the tap computes the current fingerprint and refuses.
++        phone.items = mutableListOf(item("Hello", 100.0, 100.0))
++        val stale = dispatcher.handle("phone.tap", params("element_id" to done.id(), "fingerprint" to current.fingerprint()))
++        assertEquals("stale element_id: the screen changed since that report; call phone.observe again", stale.error())
++        assertEquals(1, phone.taps.size)
++    }
++
++    @Test
++    fun reportsWithoutIdsCannotBeTappedOrDiffedById() = runTest {
++        val rig = Rig()
++        val phone = rig.phone
++        val dispatcher = rig.dispatcher
++        phone.items = mutableListOf(item("Hello", 100.0, 100.0), item("Next", 200.0, 500.0, clickable = true))
++        val textOnly = params("include_image" to false, "upload" to false)
++
++        // phone.screen gives texts and a fingerprint, no ids: nothing to tap by id, even with a guessed one.
++        val screen = dispatcher.handle("phone.screen", textOnly).payload()
++        for (id in 1..3) {
++            val tap = dispatcher.handle("phone.tap", params("element_id" to id, "fingerprint" to screen.fingerprint()))
++            assertEquals("element_id needs a report that listed element ids; call phone.observe first", tap.error())
++        }
++        assertEquals(emptyList(), phone.taps)
++
++        // Its fingerprint still works as since: unchanged is unchanged, a change comes as the full list, not a diff.
++        val same = dispatcher.handle("phone.observe", params("since" to screen.fingerprint())).payload()
++        assertEquals(false, same["changed"]!!.jsonPrimitive.boolean)
++        assertFalse(dispatcher.handle("phone.tap", params("element_id" to 1, "fingerprint" to same.fingerprint())).ok())
++        phone.items = mutableListOf(item("Hello", 100.0, 100.0), item("Done", 200.0, 500.0, clickable = true))
++        phone.changed()
++        val changed = dispatcher.handle("phone.observe", params("since" to screen.fingerprint())).payload()
++        assertTrue("diff" !in changed && "removed" !in changed, changed.toString())
++        assertEquals(2, changed.list("elements").size)
++
++        // An action without since answers with texts: after it, ids need a new observe.
++        val doneId = changed.idOf("Done")
++        val plain = dispatcher.handle("phone.tap", params("x" to 10, "y" to 10)).payload()
++        assertTrue("texts" in plain && "elements" !in plain)
++        val afterTexts = dispatcher.handle("phone.tap", params("element_id" to doneId, "fingerprint" to plain.fingerprint()))
++        assertEquals("element_id needs a report that listed element ids; call phone.observe first", afterTexts.error())
++        // The element kept its id through the texts report.
++        val again = dispatcher.handle("phone.observe", params("since" to plain.fingerprint())).payload()
++        assertEquals(false, again["changed"]!!.jsonPrimitive.boolean)
++        assertEquals(doneId, dispatcher.handle("phone.observe", params("full" to true)).payload().idOf("Done"))
++    }
++
++    @Test
++    fun actionResultWithSinceReturnsDiffOrElementsNeverTexts() = runTest {
++        val rig = Rig()
++        val phone = rig.phone
++        val dispatcher = rig.dispatcher
++        val start = listOf(
++            item("Hello", 100.0, 100.0), item("Alpha", 100.0, 200.0), item("Beta", 100.0, 300.0),
++            item("Gamma", 100.0, 400.0), item("Next", 200.0, 500.0, clickable = true),
++        )
++        phone.items = start.toMutableList()
++        val full = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++        val fingerprint = full.fingerprint()
++        phone.onTap = { _, _ ->
++            phone.items = (start.take(4) + item("Done", 200.0, 500.0, clickable = true)).toMutableList()
++            phone.changed()
++        }
++        val result = dispatcher.handle(
++            "phone.tap", params("element_id" to full.idOf("Next"), "fingerprint" to fingerprint, "since" to fingerprint),
++        ).payload()
++        assertTrue("texts" !in result, result.toString())
++        assertEquals(true, result["diff"]!!.jsonPrimitive.boolean)
++        val done = result.list("added").single()
++        assertEquals("Done", done.text())
++        assertEquals(listOf(full.idOf("Next")), result.ids("removed"))
++        assertTrue(result.fingerprint() != fingerprint)
++
++        // The diff was a report with ids: its fingerprint taps the element it added.
++        phone.onTap = { _, _ -> }
++        assertTrue(dispatcher.handle("phone.tap", params("element_id" to done.id(), "fingerprint" to result.fingerprint())).ok())
++        // That tap passed no since, so it answered with texts. The next since names a report without ids: the
++        // answer is the full element list, not texts and not a diff against ids the agent was never given.
++        val plain = dispatcher.handle("phone.tap", params("x" to 10, "y" to 10)).payload()
++        phone.onTap = { _, _ ->
++            phone.items = start.toMutableList()
++            phone.changed()
++        }
++        val fallback = dispatcher.handle("phone.tap", params("x" to 10, "y" to 10, "since" to plain.fingerprint())).payload()
++        assertTrue("texts" !in fallback && "diff" !in fallback, fallback.toString())
++        assertEquals(true, fallback["changed"]!!.jsonPrimitive.boolean)
++        assertEquals(5, fallback.list("elements").size)
++        // An unknown since is answered the same way.
++        phone.onTap = { _, _ -> }
++        val unknown = dispatcher.handle("phone.tap", params("x" to 10, "y" to 10, "since" to "0000000000000000")).payload()
++        assertEquals(5, unknown.list("elements").size)
++        // And an unchanged screen with a since the phone holds is just that.
++        val quiet = dispatcher.handle("phone.tap", params("x" to 10, "y" to 10, "since" to unknown.fingerprint())).payload()
++        assertEquals(false, quiet["changed"]!!.jsonPrimitive.boolean)
++        assertTrue("elements" !in quiet && "texts" !in quiet)
++    }
++
++    @Test
++    fun observeDoesNotNameABlockedApp() = runTest {
++        val clock = FakeClock()
++        val phone = FakePhone(clock)
++        var policy = OwnerPolicy()
++        val dispatcher = PhoneDispatcher(phone, clock, owner = { policy })
++        phone.items = mutableListOf(item("Balance", 100.0, 100.0))
++        phone.pkg = "com.bank"
++        assertEquals("com.bank", dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()["package"]!!.jsonPrimitive.content)
++        // The gate normally stops the command; if the app comes to the front between the gate and the read,
++        // neither its contents nor its name are reported.
++        phone.visible = emptySet()
++        policy = OwnerPolicy(blockedPackages = setOf("com.bank"))
++        val hidden = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
++        assertTrue("package" !in hidden, hidden.toString())
++        assertEquals(0, hidden.list("elements").size)
++    }
++}
+diff --git a/core/src/test/kotlin/gg/neighbor/musedive/core/command/ObserveTestBase.kt b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ObserveTestBase.kt
+new file mode 100644
+index 0000000..21b0fc7
+--- /dev/null
++++ b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ObserveTestBase.kt
+@@ -0,0 +1,60 @@
++// Copyright 2026 notef
++// SPDX-License-Identifier: Apache-2.0
++
++package gg.neighbor.musedive.core.command
++
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertFalse
++import kotlin.test.assertNotEquals
++import kotlin.test.assertTrue
++import kotlinx.coroutines.test.runTest
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.boolean
++import kotlinx.serialization.json.int
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++
++/** What the observe tests share: screens, parameters and reading reports. */
++abstract class ObserveTestBase {
++    protected fun item(text: String, x: Double, y: Double, clickable: Boolean = false, enabled: Boolean = true) =
++        ScreenItem(
++            text, x - 40, y - 10, x + 40, y + 10,
++            clickable = clickable, enabled = enabled, role = if (clickable) "Button" else "TextView",
++        )
++
++    protected fun snap(vararg items: ScreenItem) = ScreenSnapshot(411.0, 914.0, items.toList(), "com.example.app")
++
++    protected fun List<ScreenItem>.shifted(dy: Double) = map { it.copy(top = it.top + dy, bottom = it.bottom + dy) }.toMutableList()
++
++    protected fun params(vararg pairs: Pair<String, Any>) = JsonObject(pairs.associate { (k, v) ->
++        k to when (v) {
++            is String -> JsonPrimitive(v)
++            is Number -> JsonPrimitive(v)
++            is Boolean -> JsonPrimitive(v)
++            else -> error("unsupported")
++        }
++    })
++
++    protected fun JsonObject.payload() = this["payload"]!!.jsonObject
++    protected fun JsonObject.ok() = this["ok"]!!.jsonPrimitive.boolean
++    protected fun JsonObject.error() = this["error"]!!.jsonPrimitive.content
++    protected fun JsonObject.fingerprint() = this["fingerprint"]!!.jsonPrimitive.content
++    protected fun JsonObject.list(name: String) = this[name]!!.jsonArray.map { it.jsonObject }
++    protected fun JsonObject.ids(name: String) = this[name]!!.jsonArray.map { it.jsonPrimitive.int }
++    protected fun JsonObject.id() = this["id"]!!.jsonPrimitive.int
++    protected fun JsonObject.text() = this["text"]?.jsonPrimitive?.content
++    protected fun JsonObject.y() = this["y"]!!.jsonPrimitive.int
++
++    /** The id the report gave the element with [text] at height [y]. */
++    protected fun JsonObject.idOf(text: String, y: Int? = null) =
++        list("elements").single { it.text() == text && (y == null || it.y() == y) }.id()
++
++    protected class Rig {
++        val clock = FakeClock()
++        val phone = FakePhone(clock)
++        val dispatcher = PhoneDispatcher(phone, clock)
++    }
++}
+diff --git a/core/src/test/kotlin/gg/neighbor/musedive/core/command/ScreenItemsTest.kt b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ScreenItemsTest.kt
+index f1d0c76..fc42c07 100644
+--- a/core/src/test/kotlin/gg/neighbor/musedive/core/command/ScreenItemsTest.kt
++++ b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ScreenItemsTest.kt
+@@ -111,6 +111,34 @@ class ScreenItemsTest {
+         assertEquals(0.0, send.left)
+     }
+ 
++    @Test
++    fun aggregatedLabelsPassTheirStateToTheContainer() {
++        val items = listOf(
++            ScreenItem("", 0.0, 200.0, 411.0, 260.0, clickable = true, role = "LinearLayout"),
++            box("Dark theme", 20.0, 210.0, 200.0, 250.0).copy(checked = true),
++            ScreenItem("", 0.0, 300.0, 411.0, 360.0, clickable = true, role = "LinearLayout"),
++            box("Home", 20.0, 310.0, 200.0, 350.0).copy(selected = true),
++            ScreenItem("", 0.0, 400.0, 411.0, 460.0, clickable = true, role = "LinearLayout"),
++            box("Plain", 20.0, 410.0, 200.0, 450.0),
++        )
++        val observe = ScreenItems.arrange(items, 411.0, 914.0, forObserve = true)
++        assertEquals(3, observe.size)
++        assertTrue(observe.single { it.text == "Dark theme" }.let { it.clickable && it.checked && !it.selected })
++        assertTrue(observe.single { it.text == "Home" }.let { it.clickable && it.selected && !it.checked })
++        assertTrue(observe.single { it.text == "Plain" }.let { !it.checked && !it.selected })
++    }
++
++    @Test
++    fun signatureNoticesAPureDisplacement() {
++        // What the plan executor waits on: a list of identical rows scrolled by one row height moved, even though
++        // the observe fingerprint (no coordinates) is the same.
++        val rows = (0 until 4).map { box("Row", 0.0, 100.0 + it * 80, 100.0, 130.0 + it * 80) }
++        val a = ScreenSnapshot(411.0, 914.0, rows, "p")
++        val b = a.copy(items = rows.map { it.copy(top = it.top - 30, bottom = it.bottom - 30) })
++        assertEquals(ScreenState.fingerprint(a), ScreenState.fingerprint(b))
++        assertFalse(TreeSignature.of(a) == TreeSignature.of(b))
++    }
++
+     @Test
+     fun capKeepsBottomNavigation() {
+         val many = (0 until 400).map { box("row $it", 0.0, it * 2.0, 100.0, it * 2.0 + 2) }
+diff --git a/core/src/test/kotlin/gg/neighbor/musedive/core/command/ScreenStateTest.kt b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ScreenStateTest.kt
+index 26ae261..708e164 100644
+--- a/core/src/test/kotlin/gg/neighbor/musedive/core/command/ScreenStateTest.kt
++++ b/core/src/test/kotlin/gg/neighbor/musedive/core/command/ScreenStateTest.kt
+@@ -5,6 +5,7 @@ package gg.neighbor.musedive.core.command
+ 
+ import kotlin.test.Test
+ import kotlin.test.assertEquals
++import kotlin.test.assertFalse
+ import kotlin.test.assertNotEquals
+ import kotlin.test.assertTrue
+ import kotlinx.coroutines.test.runTest
+@@ -25,6 +26,8 @@ class ScreenStateTest {
+ 
+     private fun snap(vararg items: ScreenItem) = ScreenSnapshot(411.0, 914.0, items.toList(), "com.example.app")
+ 
++    private fun List<ScreenItem>.shifted(dy: Double) = map { it.copy(top = it.top + dy, bottom = it.bottom + dy) }.toMutableList()
++
+     @Test
+     fun fingerprintIgnoresCoordinatesButNotFlags() {
+         val a = snap(item("Hello", 100.0, 100.0), item("Next", 200.0, 500.0, clickable = true))
+@@ -42,22 +45,74 @@ class ScreenStateTest {
+     }
+ 
+     @Test
+-    fun diffUsesNewListIndicesAndOldRemovedIndices() {
++    fun fingerprintLeavesOutClocksAndTheStatusBar() {
++        fun screen(clock: String, timer: String, battery: String) = snap(
++            item(clock, 40.0, 14.0).copy(app = ScreenState.SYSTEM_UI),
++            item(battery, 380.0, 14.0).copy(app = ScreenState.SYSTEM_UI),
++            item("Now playing", 200.0, 300.0),
++            item(timer, 200.0, 400.0),
++        )
++        val before = screen("12:30", "0:15 / 3:20", "81%")
++        assertEquals(ScreenState.fingerprint(before), ScreenState.fingerprint(screen("12:31", "0:16 / 3:20", "80%")))
++        // The same texts inside the app are content, unless they are a time.
++        assertNotEquals(
++            ScreenState.fingerprint(snap(item("81%", 200.0, 300.0))), ScreenState.fingerprint(snap(item("80%", 200.0, 300.0))),
++        )
++        for (time in listOf("9:41", "09:41:07", "9:41 AM", "9:41pm", "上午 9:41", "午後9:41", "1:02:03 / 2:00:00")) {
++            assertTrue(ScreenState.timeLike(time), time)
++        }
++        for (text in listOf("Meeting 9:41", "9:41 - 10:00 Standup", "1:2", "12:345", "Score 3:2 final", "")) {
++            assertFalse(ScreenState.timeLike(text), text)
++        }
++    }
++
++    @Test
++    fun resourceIdTellsUnlabelledControlsApart() {
++        fun icon(viewId: String?, x: Double) =
++            ScreenItem("", x - 20, 80.0, x + 20, 120.0, clickable = true, role = "ImageButton", viewId = viewId)
++        assertNotEquals(icon("search", 300.0).key, icon("more", 300.0).key)
++        assertEquals(icon(null, 300.0).key, icon(null, 350.0).key)
++        // Swapping two icon buttons is a change only when they can be told apart.
++        val before = snap(icon("search", 300.0), icon("more", 350.0))
++        val swapped = snap(icon("more", 300.0), icon("search", 350.0))
++        assertNotEquals(ScreenState.fingerprint(before), ScreenState.fingerprint(swapped))
++        val diff = ScreenState.diff(before, swapped)
++        assertEquals(listOf(1, 0), diff.oldOf.toList())
++        assertEquals(listOf(0, 1), diff.moved)
++        // The resource id is reported for an unlabelled control only.
++        assertEquals("search", ScreenState.entry(7, icon("search", 300.0))["res"]!!.jsonPrimitive.content)
++        assertTrue("res" !in ScreenState.entry(8, item("Search", 300.0, 100.0).copy(viewId = "search")))
++    }
++
++    @Test
++    fun diffSeparatesAddedRemovedAndChanged() {
+         val before = snap(item("Hello", 100.0, 100.0), item("Next", 200.0, 500.0, clickable = true))
+         val now = snap(item("Hello", 100.0, 100.0), item("Done", 200.0, 500.0, clickable = true), item("Extra", 200.0, 600.0))
+         val diff = ScreenState.diff(before, now)
+-        assertEquals(listOf(1 to "Done", 2 to "Extra"), diff.added.map { it.index to it.item.text })
++        assertEquals(listOf(1, 2), diff.added)
+         assertEquals(listOf(1), diff.removed)
+-        assertEquals(emptyList(), diff.changed)
+-    }
++        assertEquals(listOf(0, -1, -1), diff.oldOf.toList())
++        assertTrue(diff.changed.isEmpty() && diff.moved.isEmpty() && diff.scrolledDy == null)
++        assertFalse(diff.quiet)
++
++        // A flag flip keeps the element: changed, not removed and added.
++        val flipped = ScreenState.diff(
++            snap(item("Submit", 200.0, 500.0, clickable = true, enabled = false)),
++            snap(item("Submit", 200.0, 500.0, clickable = true, enabled = true)),
++        )
++        assertEquals(listOf(0), flipped.changed)
++        assertTrue(flipped.added.isEmpty() && flipped.removed.isEmpty())
+ 
+-    @Test
+-    fun diffReportsFlagFlipAsChanged() {
+-        val before = snap(item("Submit", 200.0, 500.0, clickable = true, enabled = false))
+-        val now = snap(item("Submit", 200.0, 500.0, clickable = true, enabled = true))
+-        val diff = ScreenState.diff(before, now)
+-        assertEquals(listOf(0), diff.changed.map { it.index })
+-        assertTrue(diff.added.isEmpty() && diff.removed.isEmpty())
++        // So does a text change of a control with a resource id, or of a clock.
++        val counter = ScreenState.diff(
++            snap(item("Likes 10", 200.0, 500.0).copy(viewId = "likes"), item("12:30", 200.0, 600.0)),
++            snap(item("Likes 11", 200.0, 500.0).copy(viewId = "likes"), item("12:31", 200.0, 600.0)),
++        )
++        assertEquals(listOf(0, 1), counter.changed)
++        assertTrue(counter.added.isEmpty() && counter.removed.isEmpty())
++        assertFalse(counter.quiet)
++        // Only the clock ticking is nothing to report.
++        assertTrue(ScreenState.diff(snap(item("12:30", 200.0, 600.0)), snap(item("12:31", 200.0, 600.0))).quiet)
+     }
+ 
+     @Test
+@@ -71,112 +126,28 @@ class ScreenStateTest {
+         )
+         val diff = ScreenState.diff(before, now)
+         assertEquals(-80, diff.scrolledDy)
+-        assertEquals(listOf("Row 6"), diff.added.map { it.item.text })
++        assertEquals(listOf(0, 1, 2, 3, 4), diff.scrolled)
++        assertEquals(listOf(5), diff.added)
+         assertEquals(listOf(0), diff.removed)
++        assertTrue(diff.moved.isEmpty())
+     }
+ 
+     @Test
+-    fun observeFullThenUnchangedThenDiffAndTapByIndex() = runTest {
+-        val clock = FakeClock()
+-        val phone = FakePhone(clock)
+-        val dispatcher = PhoneDispatcher(phone, clock)
+-        fun params(vararg pairs: Pair<String, Any>) = JsonObject(pairs.associate { (k, v) ->
+-            k to when (v) {
+-                is String -> JsonPrimitive(v)
+-                is Number -> JsonPrimitive(v)
+-                is Boolean -> JsonPrimitive(v)
+-                else -> error("unsupported")
+-            }
+-        })
+-        fun JsonObject.payload() = this["payload"]!!.jsonObject
+-
+-        phone.items = mutableListOf(
+-            item("Hello", 100.0, 100.0), item("Alpha", 100.0, 200.0), item("Beta", 100.0, 300.0),
+-            item("Gamma", 100.0, 400.0), item("Next", 200.0, 500.0, clickable = true),
+-        )
+-        val full = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
+-        assertEquals(true, full["changed"]!!.jsonPrimitive.boolean)
+-        assertEquals(5, full["elements"]!!.jsonArray.size)
+-        val next = full["elements"]!!.jsonArray[4].jsonObject
+-        assertEquals(4, next["i"]!!.jsonPrimitive.int)
+-        assertEquals(true, next["clickable"]!!.jsonPrimitive.boolean)
+-        assertEquals("Button", next["role"]!!.jsonPrimitive.content)
+-        val fingerprint = full["fingerprint"]!!.jsonPrimitive.content
+-
+-        val unchanged = dispatcher.handle("phone.observe", params("since" to fingerprint)).payload()
+-        assertEquals(false, unchanged["changed"]!!.jsonPrimitive.boolean)
+-        assertTrue("elements" !in unchanged && "added" !in unchanged, unchanged.toString())
+-
+-        phone.items = mutableListOf(
+-            item("Hello", 100.0, 100.0), item("Alpha", 100.0, 200.0), item("Beta", 100.0, 300.0),
+-            item("Gamma", 100.0, 400.0), item("Done", 200.0, 500.0, clickable = true),
+-        )
+-        phone.changed()
+-        val diff = dispatcher.handle("phone.observe", params("since" to fingerprint)).payload()
+-        assertEquals(true, diff["diff"]!!.jsonPrimitive.boolean)
+-        // added i is the index in the new full list; removed is old indices only.
+-        assertEquals(4, diff["added"]!!.jsonArray.single().jsonObject["i"]!!.jsonPrimitive.int)
+-        assertEquals("Done", diff["added"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content)
+-        assertEquals(listOf(4), diff["removed"]!!.jsonArray.map { it.jsonPrimitive.int })
+-        val diffFingerprint = diff["fingerprint"]!!.jsonPrimitive.content
+-
+-        // Tap by index from the diff report: new index + new fingerprint taps Done.
+-        val tapped = dispatcher.handle(
+-            "phone.tap", params("element_index" to 4, "fingerprint" to diffFingerprint),
+-        )
+-        assertEquals(true, tapped["ok"]!!.jsonPrimitive.boolean, tapped.toString())
+-        assertEquals(listOf(200.0 to 500.0), phone.taps)
+-
+-        // The pre-diff fingerprint is stale now: same index must fail, never tap whatever sits there.
+-        val stale = dispatcher.handle(
+-            "phone.tap", params("element_index" to 4, "fingerprint" to fingerprint),
++    fun smallScrollsAndSingleMovesAreVisible() {
++        val rows = (0 until 5).map { item("Row $it", 200.0, 100.0 + it * 80) }
++        // 20 dp is far below the matching tolerance, and still a scroll the agent's coordinates must follow.
++        val nudged = ScreenState.diff(snap(*rows.toTypedArray()), snap(*rows.shifted(-20.0).toTypedArray()))
++        assertEquals(-20, nudged.scrolledDy)
++        assertEquals(listOf(0, 1, 2, 3, 4), nudged.scrolled)
++        assertFalse(nudged.quiet)
++        // Layout drift under the move tolerance is not reported at all.
++        assertTrue(ScreenState.diff(snap(*rows.toTypedArray()), snap(*rows.shifted(5.0).toTypedArray())).quiet)
++        // One element somewhere else is a move, not a scroll.
++        val one = ScreenState.diff(
++            snap(*rows.toTypedArray()),
++            snap(*(rows.take(4) + item("Row 4", 200.0, 500.0)).toTypedArray()),
+         )
+-        assertEquals(false, stale["ok"]!!.jsonPrimitive.boolean)
+-        // No fingerprint at all also fails.
+-        val bare = dispatcher.handle("phone.tap", params("element_index" to 4))
+-        assertEquals(false, bare["ok"]!!.jsonPrimitive.boolean)
+-        assertEquals(1, phone.taps.size)
+-
+-        // Element left the screen: relocate fails even with the right fingerprint.
+-        val current = dispatcher.handle("phone.observe", params("full" to true)).payload()
+-        val currentFingerprint = current["fingerprint"]!!.jsonPrimitive.content
+-        phone.items = mutableListOf(item("Hello", 100.0, 100.0))
+-        val gone = dispatcher.handle(
+-            "phone.tap", params("element_index" to 4, "fingerprint" to currentFingerprint),
+-        )
+-        assertEquals(false, gone["ok"]!!.jsonPrimitive.boolean)
+-    }
+-
+-    @Test
+-    fun actionResultWithSinceReturnsDiffInsteadOfTexts() = runTest {
+-        val clock = FakeClock()
+-        val phone = FakePhone(clock)
+-        val dispatcher = PhoneDispatcher(phone, clock)
+-        fun JsonObject.payload() = this["payload"]!!.jsonObject
+-        phone.items = mutableListOf(
+-            item("Hello", 100.0, 100.0), item("Alpha", 100.0, 200.0), item("Beta", 100.0, 300.0),
+-            item("Gamma", 100.0, 400.0), item("Next", 200.0, 500.0, clickable = true),
+-        )
+-        val full = dispatcher.handle("phone.observe", JsonObject(emptyMap())).payload()
+-        val fingerprint = full["fingerprint"]!!.jsonPrimitive.content
+-        phone.onTap = { _, _ ->
+-            phone.items = mutableListOf(
+-                item("Hello", 100.0, 100.0), item("Alpha", 100.0, 200.0), item("Beta", 100.0, 300.0),
+-                item("Gamma", 100.0, 400.0), item("Done", 200.0, 500.0, clickable = true),
+-            )
+-            phone.changed()
+-        }
+-        val result = dispatcher.handle(
+-            "phone.tap",
+-            JsonObject(mapOf(
+-                "element_index" to JsonPrimitive(4),
+-                "fingerprint" to JsonPrimitive(fingerprint),
+-                "since" to JsonPrimitive(fingerprint),
+-            )),
+-        ).payload()
+-        assertTrue("texts" !in result, result.toString())
+-        assertEquals(true, result["diff"]!!.jsonPrimitive.boolean)
+-        assertEquals("Done", result["added"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content)
+-        assertTrue(result["fingerprint"]!!.jsonPrimitive.content != fingerprint)
++        assertEquals(null, one.scrolledDy)
++        assertEquals(listOf(4), one.moved)
+     }
+ }
+diff --git a/core/src/test/kotlin/gg/neighbor/musedive/core/link/GadgetToolsTest.kt b/core/src/test/kotlin/gg/neighbor/musedive/core/link/GadgetToolsTest.kt
+index 5386c68..bcd2772 100644
+--- a/core/src/test/kotlin/gg/neighbor/musedive/core/link/GadgetToolsTest.kt
++++ b/core/src/test/kotlin/gg/neighbor/musedive/core/link/GadgetToolsTest.kt
+@@ -16,7 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
+  * Muse instructions work on both phones. The table below is copied from the iPhone app (names, parameter names,
+  * types, required or optional, timeouts). Android-only additions (local screen preprocessing) are listed separately
+  * and must not change the shared tools' parameters, except the documented Android extras (`phone.tap`
+- * `element_index`/`fingerprint`, and `since` diff results on tap/key/swipe).
++ * `element_id`/`fingerprint`, and `since` diff results on tap/key/swipe/open).
+  */
+ class GadgetToolsTest {
+     companion object {
+@@ -33,9 +33,9 @@ class GadgetToolsTest {
+             "phone.screen" to Triple(emptyMap(), mapOf("include_image" to "boolean", "upload" to "boolean"), 30000),
+             "phone.tap" to Triple(emptyMap(), mapOf("x" to "number", "y" to "number", "label" to "string", "index" to "integer",
+                 "double" to "boolean", "long_press_ms" to "integer", "wait_s" to "number",
+-                // Android-only extras: tap an element index from the last phone.observe report (fingerprint-guarded),
++                // Android-only extras: tap an element id from the last phone.observe report (fingerprint-guarded),
+                 // and diff action results via since.
+-                "element_index" to "integer", "fingerprint" to "string", "since" to "string"), 45000),
++                "element_id" to "integer", "fingerprint" to "string", "since" to "string"), 45000),
+             "phone.type" to Triple(mapOf("text" to "string"), mapOf("x" to "number", "y" to "number", "label" to "string",
+                 "index" to "number", "enter" to "boolean", "clear" to "boolean", "refocus" to "boolean", "method" to "string"), 60000),
+             "phone.key" to Triple(mapOf("key" to "string"), mapOf("since" to "string"), 15000),
+diff --git a/core/src/test/kotlin/gg/neighbor/musedive/core/plan/PlanExecutorTest.kt b/core/src/test/kotlin/gg/neighbor/musedive/core/plan/PlanExecutorTest.kt
+index 5fd987d..d5454f2 100644
+--- a/core/src/test/kotlin/gg/neighbor/musedive/core/plan/PlanExecutorTest.kt
++++ b/core/src/test/kotlin/gg/neighbor/musedive/core/plan/PlanExecutorTest.kt
+@@ -42,6 +42,13 @@ class PlanExecutorTest {
+         assertEquals(Outcome.VERIFIED, run("ADVPILOT 1\nTAP Save\nSEE Saved\nEND").outcome)
+     }
+ 
++    @Test
++    fun scrollingAListOfIdenticalRowsCountsAsAChange() = runTest {
++        // The rows read the same before and after; only their positions tell that the stroke did something.
++        phone.show("Row" to (100.0 to 300.0), "Row" to (100.0 to 500.0), "Row" to (100.0 to 700.0))
++        assertEquals(Outcome.VERIFIED, run("ADVPILOT 1\nSCROLL DOWN\nSEE Row\nEND").outcome)
++    }
++
+     @Test
+     fun tapsNeedOneClearTarget() = runTest {
+         phone.show("OK" to (100.0 to 100.0), "OK" to (100.0 to 400.0))
+diff --git a/core/src/test/kotlin/gg/neighbor/musedive/core/plan/PlanTextTest.kt b/core/src/test/kotlin/gg/neighbor/musedive/core/plan/PlanTextTest.kt
+index 1b83c6b..241b23a 100644
+--- a/core/src/test/kotlin/gg/neighbor/musedive/core/plan/PlanTextTest.kt
++++ b/core/src/test/kotlin/gg/neighbor/musedive/core/plan/PlanTextTest.kt
+@@ -163,6 +163,14 @@ class PlanTextTest {
+         expectFailure(planText("TYPE a;b"), 3, Reason.UNKNOWN_VERB)
+     }
+ 
++    @Test
++    fun halfwidthKanaWithItsVoicingMarkIsOneCharacter() {
++        // The same on every Java version the tests run on (17 in CI) and on the phone.
++        assertEquals(listOf("ｶﾞ", "ﾊﾟ", "ｱ"), PlanChars.graphemes("ｶﾞﾊﾟｱ"))
++        assertEquals(40, PlanChars.length(longestKanaLabel))
++        assertEquals(listOf("ﾞ", "ｶ"), PlanChars.graphemes("ﾞｶ"), "a leading mark has nothing to join")
++    }
++
+     @Test
+     fun renderRoundTrips() {
+         val everyStep = PilotPlan(listOf(
+diff --git a/docs/API-REFERENCE.md b/docs/API-REFERENCE.md
+index 101d1c1..4225267 100644
+--- a/docs/API-REFERENCE.md
++++ b/docs/API-REFERENCE.md
+@@ -61,20 +61,38 @@ The uploaded screenshot stays in the VM until the next one replaces it.
+ ### `phone.observe` (30 s, Android only)
+ 
+ Locally preprocessed screen state, never an image. Params: `since` (string, fingerprint from the previous
+-`phone.observe`/`phone.screen` report), `full` (boolean, default false). Payload: `width`, `height` (dp),
+-`fingerprint`, `changed`, `package`, `keyboard_visible` when true, and one of: `elements` (full list of
+-`{i, text?, role?, x, y, w, h, clickable?, scrollable?, editable?, focused?, checked?, selected?, enabled?,
+-hint?, password?}`, including unlabelled clickable/scrollable widgets), nothing (when `since` equals the current
+-fingerprint, `changed: false`), or a diff with `diff: true`: `added`/`changed_elements` entries carry `i` = index
+-in the NEW full list, `removed` is an array of old-list indices, and `scrolled: {dy}` reports a uniform list
+-scroll (shift surviving elements' y by dy). A diff larger than half the screen is replaced by the full list.
+-Payloads also carry `settled`. Passing `since` back makes an unchanged screen cost almost nothing and a changed
+-one cost only the diff. `phone.tap` accepts `element_index` (the `i` from the last observe report) together with
+-`fingerprint` (that report's fingerprint, required): a stale index fails instead of tapping the wrong element,
+-and the element must still be near its reported position. `phone.screen` payloads also carry `fingerprint` and
+-are remembered as a report; its `texts` keep the iPhone shape (labelled items only — unlabelled controls appear
+-only in observe `elements`, with descendant labels aggregated onto their clickable ancestor). Action results
+-(tap/swipe/key/open) carry `fingerprint`; pass `since` to get the diff instead of the full `texts`.
++report), `full` (boolean, default false). Payload: `width`, `height` (dp), `fingerprint`, `changed`, `settled`,
++`package` (left out for an app the owner blocked), `keyboard_visible` when true, and one of:
++
++- `elements`: the full list of `{id, text?, role?, res?, x, y, w, h, clickable?, scrollable?, editable?, focused?,
++  checked?, selected?, enabled?, hint?, password?}`, including unlabelled clickable/scrollable widgets. `res` is
++  the view's resource id, given for unlabelled elements when the app exposes one.
++- nothing, with `changed: false`: `since` names the last report and nothing changed or moved.
++- a diff, with `diff: true`: `added` and `changed_elements` are full entries, `removed` is an array of ids,
++  `scrolled: {dy, ids}` lists the elements that moved with a scroll (add `dy` to their `y`), `moved` gives
++  `{id, x, y, w, h}` for elements that are the same but somewhere else. A diff larger than half the screen is
++  replaced by the full list.
++
++**Element ids.** The phone gives every element an `id` and keeps it from one report to the next for as long as it
++can follow the element (same label, role, resource id and flags; through scrolls, moves and flag or text changes).
++Ids are never reused: an old id either still means the same element or is unknown.
++
++**Fingerprint.** Covers the package, the keyboard and the ordered label/role/resource id/flags of the elements —
++no coordinates. The status bar (System UI above 56 dp) and texts that are only a clock or a running time
++(`12:34`, `0:15 / 3:20`) are left out, so a ticking clock is not a change. Elements that only moved keep the
++fingerprint; a move of more than about 8 dp is still reported, as `scrolled` or `moved` with `changed: true`.
++
++**Which reports carry ids.** `phone.observe`, and action results asked for with `since`. `phone.screen` and action
++results without `since` carry `texts` (the iPhone shape: labelled items only, no ids) and a `fingerprint`; passing
++that fingerprint as `since` answers `changed: false` or the full `elements`, never a diff.
++
++**Tapping by id.** `phone.tap` accepts `element_id` together with `fingerprint` (required): the fingerprint of the
++last report, which must be one that carried ids. The phone compares it with the report it holds and with the
++screen as it is at that moment; if either differs the tap fails with `stale element_id: …` and nothing is tapped.
++Otherwise the element is tapped where it is now, even if it moved since the report.
++
++**Action results.** tap/swipe/key/open results carry `fingerprint`; with `since` they describe the screen as
++observe does (`changed: false`, a diff, or `elements`) instead of the full `texts`.
+ 
+ ### `camera.capture` (30 s)
+ 
+diff --git a/docs/API-REFERENCE.zh-CN.md b/docs/API-REFERENCE.zh-CN.md
+index 1b299d4..43788dd 100644
+--- a/docs/API-REFERENCE.zh-CN.md
++++ b/docs/API-REFERENCE.zh-CN.md
+@@ -54,18 +54,35 @@ MuseDive 没有自己的服务器。它以 gadget「MuseDive Android」的身份
+ 
+ ### `phone.observe`（30 s，仅 Android）
+ 
+-本地预处理后的屏幕状态，永不带图像。参数：`since`（string，上一次 `phone.observe`/`phone.screen` 报告的
+-fingerprint）、`full`（boolean，默认 false）。载荷：`width`、`height`（dp）、`fingerprint`、`changed`、
+-`package`、键盘显示时的 `keyboard_visible`，以及三者之一：`elements`（完整列表
+-`{i, text?, role?, x, y, w, h, clickable?, scrollable?, editable?, focused?, checked?, selected?, enabled?,
+-hint?, password?}`，含无文字的可点/可滚动控件）、无列表（`since` 与当前 fingerprint 相同，`changed: false`）、
+-或带 `diff: true` 的 diff：`added`/`changed_elements` 条目的 `i` 是在新完整列表中的索引，`removed` 是旧列表
+-索引数组，`scrolled: {dy}` 表示列表整体滚动（存活元素 y 偏移 dy）。diff 超过半屏时改回完整列表。载荷还带
+-`settled`。把 fingerprint 以 `since` 传回，未变化的屏幕几乎零成本，变化的只付 diff。`phone.tap` 接受
+-`element_index`（上一次 observe 报告的 `i`）并必须同时带 `fingerprint`（该报告的 fingerprint）：过期索引直接
+-报错、不会点错元素，且元素须仍在报告位置附近。`phone.screen` 载荷也带 `fingerprint` 并会被记为一份报告；
+-其 `texts` 保持 iPhone 形状（只有带文字条目——无文字控件只出现在 observe 的 `elements` 里，后代文字聚合到
+-可点祖先上）。动作结果（tap/swipe/key/open）带 `fingerprint`；传 `since` 可只拿 diff、不拿完整 `texts`。
++本地预处理后的屏幕状态，永不带图像。参数：`since`（string，上一次报告的 fingerprint）、`full`（boolean，
++默认 false）。载荷：`width`、`height`（dp）、`fingerprint`、`changed`、`settled`、`package`（主人屏蔽的应用不
++返回）、键盘显示时的 `keyboard_visible`，以及下面三者之一：
++
++- `elements`：完整列表 `{id, text?, role?, res?, x, y, w, h, clickable?, scrollable?, editable?, focused?,
++  checked?, selected?, enabled?, hint?, password?}`，含无文字的可点/可滚动控件。`res` 是控件的资源 id，只在
++  无文字且应用提供时给出。
++- 无列表，`changed: false`：`since` 是上一次报告，且没有任何变化或位移。
++- diff，带 `diff: true`：`added` 和 `changed_elements` 是完整条目，`removed` 是 id 数组，
++  `scrolled: {dy, ids}` 列出跟着滚动的元素（把它们的 `y` 加上 `dy`），`moved` 给出位置变了但仍是同一个的
++  元素 `{id, x, y, w, h}`。diff 超过半屏时改回完整列表。
++
++**元素 id。** 手机给每个元素发一个 `id`，只要还能跟踪到这个元素（文字、角色、资源 id、状态相同；滚动、位移、
++状态或文字变化都算），下一次报告就沿用。id 不会重复使用：旧 id 要么仍指同一个元素，要么已不存在。
++
++**fingerprint。** 覆盖包名、键盘和按顺序排列的各元素的文字/角色/资源 id/状态，不含坐标。状态栏（56 dp 以上的
++System UI）和只是时钟或计时的文字（`12:34`、`0:15 / 3:20`）不计入，所以时钟跳动不算变化。只发生位移的元素
++fingerprint 不变；位移超过约 8 dp 仍会报告为 `scrolled` 或 `moved`，并且 `changed: true`。
++
++**哪些报告带 id。** `phone.observe`，以及带 `since` 的动作结果。`phone.screen` 和不带 `since` 的动作结果返回
++`texts`（iPhone 形状：只有带文字条目，没有 id）和 `fingerprint`；把这个 fingerprint 作为 `since` 传回，得到
++`changed: false` 或完整 `elements`，不会是 diff。
++
++**按 id 点击。** `phone.tap` 接受 `element_id`，并必须同时带 `fingerprint`：上一次报告的 fingerprint，且那次
++报告必须带 id。手机把它与本地保存的报告比较，再与此刻的屏幕比较；任一不同则返回 `stale element_id: …`，
++不点击。否则点击该元素现在所在的位置，即使它在报告之后移动过。
++
++**动作结果。** tap/swipe/key/open 的结果带 `fingerprint`；带 `since` 时按 observe 的方式描述屏幕
++（`changed: false`、diff 或 `elements`），不返回完整 `texts`。
+ 
+ ### `camera.capture` (30 s)
+ 
+-- 
+2.43.0
+
