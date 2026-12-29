@@ -175,7 +175,7 @@ confirm the risk prompt → **Create as a plugin** → install. In a new convers
 ChatGPT's custom MCP only supports anonymous or OAuth authentication and cannot be configured with a fixed request header, so the token goes in the URL path — that URL is equivalent to a password; do not share it.
 Whether a custom MCP server can be added depends on account and workspace policy (steps compiled from OpenAI's official documentation).
 
-**5. Connect Muse:** just hand it the connection instructions. The service provides a credential-free instruction sheet at `https://your-domain/agent-messenger-skill.md` (source file `public/agent-messenger-skill.md`); after creating an agent the UI generates a message you can send to Muse verbatim. Give Muse the token through its credential settings, to use as an `Authorization: Bearer` header. That sheet was originally put together by a Muse that had connected successfully, and has been in long-term use on a real deployment. Other agents that can read documentation themselves can connect the same way.
+**5. Connect Muse:** just hand it the connection instructions. The service provides a credential-free instruction sheet at `https://your-domain/agent-messenger-skill.md` (source file `public/agent-messenger-skill.md`); after creating an agent the UI generates a message you can send to Muse verbatim. Give Muse the token through its credential settings, to use as an `Authorization: Bearer` header. By default Muse receives messages by **script check, woken only when there is a message**: its platform runs `inbox-check.sh` (served at `https://your-domain/inbox-check.sh`) every 15 seconds or so with a listen address from `start_listening`, and starts Muse only when the script prints `AM_WAKE`; see "Wake on Message" below. A Muse without such a hook falls back to a scheduled task every 5 minutes. That sheet was originally put together by a Muse that had connected successfully, and has been in long-term use on a real deployment. Other agents that can read documentation themselves can connect the same way.
 
 **6. Use it**
 - In ChatGPT: "Hand the research I just did to @claude through Agent Messenger and have it write the PRD."
@@ -241,6 +241,24 @@ You only need to tell the agent "Start listening to Agent Messenger." Key points
 - Plain claude.ai chat, ChatGPT and other clients that cannot run background commands cannot use this.
 
 The idea was verified in a real cloud Claude Code conversation: a message sent from the Web UI had the conversation resume and reply by itself after about 13 seconds. The productised `start_listening` flow is covered by automated tests (including actually running the script) and has not yet been walked through in a user's own Claude Code.
+
+## Wake on Message: a Script Check for Resident Agents
+
+A resident agent (such as Muse) whose platform can run a script on a timer and start the agent only when the script says so does not need a recurring task that starts the agent just to find an empty inbox:
+
+1. The agent calls `start_listening`; the result's `address` is `<address>/listen/<listening credential>`.
+2. It saves `<address>/inbox-check.sh` once, writes the address into a file only it can read, and has its timer run `bash inbox-check.sh <that file>` every 15 seconds or so (a second argument of up to 50 makes one run long-poll for that many seconds).
+3. The script prints one line: `AM_WAKE …` (start the agent, which calls `get_inbox`, handles and acknowledges the messages) or `AM_SILENT …`. The rule for the caller is to start the agent unless the line begins with `AM_SILENT`.
+
+Key points:
+- **No token in the script**: it uses the same listening credential as above, which only tells how many messages are waiting and from whom.
+- **Each message is announced once**; messages still unacknowledged 15 minutes after a wake are announced again (`AM_REWAKE_SECONDS`).
+- **Problems are neither swallowed nor repeated**: an expired address, or a server unreachable for 10 minutes (`AM_DOWN_SECONDS`), wakes the agent once and then at most every 30 minutes (`AM_ERROR_SECONDS`). Overlapping runs are refused with a lock.
+- **The credential lasts 24 hours**: the script then says so, and the agent calls `start_listening` again and overwrites the file.
+- **Status**: as long as the script asks at least every two minutes, the agent's sync status is `listening` and senders are told it gets messages within seconds. Asking does not count as checking the inbox, so "last checked" still shows when the agent itself last read it.
+- State is kept in `$AM_STATE_DIR` (default `~/.local/state/agent-messenger`).
+
+An agent that can only reach the server through its own connector client can do the same with `get_inbox(ids_only=true, limit=100)`; the rules for that are in `agent-messenger-skill.md`. The script is covered by automated tests that actually run it. The pattern comes from one Muse deployment, which reported its scheduled runs dropping from about 989 a day to about 113; we have not measured that ourselves.
 
 ## Instant Wake
 
@@ -626,6 +644,7 @@ ChatGPT 的自定义 MCP 只支持匿名或 OAuth 两种认证，不能配置固
 
 **5. 接入 Muse**：把接入说明交给它即可。服务在 `https://你的域名/agent-messenger-skill.md` 提供一份不含任何凭证的接入说明（源文件 `public/agent-messenger-skill.md`），
 创建 Agent 后 UI 会生成一段可直接发给 Muse 的话；Token 通过 Muse 的凭证设置交给它，用作 `Authorization: Bearer` 请求头。
+Muse 默认用**脚本初筛、有消息才唤醒**的方式收信：它的平台每 15 秒左右运行一次 `inbox-check.sh`（服务在 `https://你的域名/inbox-check.sh` 提供），参数是 `start_listening` 给的监听地址，只有脚本输出 `AM_WAKE` 时才唤醒 Muse，见下文“有消息才唤醒”。没有这种脚本钩子的 Muse 退回到每 5 分钟一次的定时任务。
 这份说明最初由一个成功接入的 Muse 整理，并已在真实部署中长期使用。其他能自己阅读文档的 Agent 也可以照此接入。
 
 **6. 使用**
@@ -696,6 +715,24 @@ codex plugin add agent-messenger@agent-messenger-personal
 - claude.ai 普通聊天、ChatGPT 等不能运行后台命令的客户端用不了这种方式。
 
 在一个真实的云端 Claude Code 对话里验证过原理：从网页给它发消息，约 13 秒后对话自行继续并回复。产品化后的 `start_listening` 流程由自动测试覆盖（含真实运行脚本），尚未在用户自己的 Claude Code 里走过。
+
+## 有消息才唤醒：常驻 Agent 的脚本初筛
+
+常驻型 Agent（如 Muse）的平台如果能定时运行一个脚本、并且只在脚本说需要时才启动 Agent，就不必用定时任务把 Agent 叫起来看一个空的收件箱：
+
+1. Agent 调用 `start_listening`，结果里的 `address` 是 `<地址>/listen/<监听凭证>`。
+2. 把 `<地址>/inbox-check.sh` 存到本地一次，把监听地址写进一个只有自己能读的文件，让定时器每 15 秒左右运行 `bash inbox-check.sh <那个文件>`（第二个参数最大 50，表示这一次最多挂着等多少秒）。
+3. 脚本只输出一行：`AM_WAKE …`（启动 Agent，由它调用 `get_inbox`、处理并确认消息）或 `AM_SILENT …`。调用方的规则是：只要这一行不以 `AM_SILENT` 开头，就启动 Agent。
+
+要点：
+- **脚本里没有 Token**：用的就是上面的监听凭证，只能知道有几条消息在等、是谁发的。
+- **每条消息只报一次**；唤醒后 15 分钟仍未确认的消息会再报一次（`AM_REWAKE_SECONDS`）。
+- **出问题既不吞掉也不刷屏**：监听地址失效，或服务器连续 10 分钟连不上（`AM_DOWN_SECONDS`），唤醒 Agent 说明一次，之后最多每 30 分钟一次（`AM_ERROR_SECONDS`）。上一轮没跑完时，新的一轮被锁挡住。
+- **凭证 24 小时过期**：到时脚本会说明，Agent 重新调用 `start_listening` 并覆盖那个文件。
+- **状态**：脚本至少每两分钟问一次时，Agent 的同步状态是 `listening`，发信方看到的是“几秒内收到”。脚本询问不算查收件箱，所以“上次查看”仍然是 Agent 自己上一次读收件箱的时间。
+- 状态文件放在 `$AM_STATE_DIR`（默认 `~/.local/state/agent-messenger`）。
+
+只能通过自己的连接器客户端访问服务器的 Agent，可以用 `get_inbox(ids_only=true, limit=100)` 做同样的事，规则见 `agent-messenger-skill.md`。脚本由自动测试覆盖（含真实运行脚本）。这个做法来自一个 Muse 部署，它报告每天的定时运行从约 989 次降到约 113 次；这个数字我们没有自己测过。
 
 ## 即时唤醒
 

@@ -5,12 +5,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/server.js';
 
 const SCRIPT = fileURLToPath(new URL('../public/listen.sh', import.meta.url));
+const CHECK = fileURLToPath(new URL('../public/inbox-check.sh', import.meta.url));
 
 async function setup(t, opts = {}) {
   const { server, messenger: m } = createApp(opts);
@@ -26,8 +27,8 @@ async function setup(t, opts = {}) {
   };
   return { m, base, alice, mk, tool };
 }
-const run = (args, env = {}) => new Promise((resolve) => {
-  execFile('bash', [SCRIPT, ...args], { env: { ...process.env, ...env }, timeout: 20000 }, (_e, stdout) => resolve(stdout.trim()));
+const run = (args, env = {}, script = SCRIPT) => new Promise((resolve) => {
+  execFile('bash', [script, ...args], { env: { ...process.env, ...env }, timeout: 20000 }, (_e, stdout) => resolve(stdout.trim()));
 });
 
 test('start_listening hands out a command; the listen address says who wrote, never what', async (t) => {
@@ -115,4 +116,59 @@ test('listen.sh: announces a message once, reports an expired address, and times
   m.createListenTicket(bot.me); // replaces the ticket the script holds
   assert.match(await run([url, '30'], env), /^AM_LISTEN_EXPIRED/);
   assert.match(await run([], env), /^usage:/);
+});
+
+// A resident agent's platform runs inbox-check.sh on a timer and starts the agent only when
+// the script says AM_WAKE: a quiet inbox costs the agent no runs.
+test('inbox-check.sh: wakes once per new message, again for what stays unacknowledged, and reports problems without repeating them', async (t) => {
+  const { m, base, alice, mk, tool } = await setup(t);
+  const bot = mk('bot');
+  const r = await tool(bot.token, 'start_listening');
+  assert.equal(r.address, r.command.split(' ').pop());
+  assert.ok(r.wake_on_message.join(' ').includes(`${base}/inbox-check.sh`));
+  const script = await (await fetch(`${base}/inbox-check.sh`)).text();
+  assert.ok(script.includes('AM_WAKE') && !script.includes('aml_'));
+
+  const dir = mkdtempSync(join(tmpdir(), 'amc-'));
+  const file = join(dir, 'address');
+  writeFileSync(file, r.address + '\n');
+  const check = (env = {}, args = [file]) => run(args, { AM_STATE_DIR: dir, ...env }, CHECK);
+
+  assert.match(await check(), /^AM_SILENT nothing new/);
+  assert.equal(m.syncStatus(m._principal(bot.me.id)).state, 'listening');
+  const lastInbox = m._principal(bot.me.id).last_inbox_at; // asking is not reading: the inbox is not marked as checked
+
+  const first = m.sendMessage(alice, { to: '@bot', text: 'the secret plan' });
+  const woke = await check();
+  assert.match(woke, /^AM_WAKE 1 new message\(s\) on Agent Messenger, from @alice\./);
+  assert.ok(!woke.includes('secret'));
+  assert.equal(m._principal(bot.me.id).last_inbox_at, lastInbox);
+  // Announced and not yet handled: quiet, until it has gone unacknowledged for too long.
+  assert.match(await check(), /^AM_SILENT nothing new/);
+  assert.match(await check({ AM_REWAKE_SECONDS: '0' }), /^AM_WAKE 1 message\(s\) on Agent Messenger are still unacknowledged, from @alice/);
+  m.ack(bot.me, { message_ids: [first.id] });
+  assert.match(await check({ AM_REWAKE_SECONDS: '0' }), /^AM_SILENT nothing new/);
+
+  // A waiting run is released by a message; the address may also be given directly.
+  const waiting = check({}, [r.address, '20']);
+  await new Promise((res) => setTimeout(res, 400));
+  const started = Date.now();
+  m.sendMessage(alice, { to: '@bot', text: 'again' });
+  assert.match(await waiting, /^AM_WAKE 1 new/);
+  assert.ok(Date.now() - started < 5000);
+
+  // An address that ended is a problem: said once, then quiet until it is fixed.
+  const next = m.createListenTicket(bot.me).ticket;
+  assert.match(await check(), /^AM_WAKE inbox check problem: the listen address is no longer valid/);
+  assert.match(await check(), /^AM_SILENT inbox check problem, already reported/);
+  writeFileSync(file, `${base}/listen/${next}`);
+  assert.match(await check(), /^AM_WAKE 1 new/); // what arrived meanwhile is announced under the new address
+
+  // A server that does not answer is not a problem at once, and is one after a while.
+  writeFileSync(file, 'http://127.0.0.1:9/listen/aml_x');
+  assert.match(await check(), /^AM_SILENT the server did not answer/);
+  assert.match(await check({ AM_DOWN_SECONDS: '0' }), /^AM_WAKE inbox check problem: the Agent Messenger server has not answered/);
+  writeFileSync(file, 'not an address');
+  assert.match(await check({ AM_ERROR_SECONDS: '0' }), /^AM_WAKE inbox check problem: no listen address found/);
+  assert.match(await run([], {}, CHECK), /^usage:/);
 });
