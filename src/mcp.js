@@ -33,6 +33,7 @@ Typical flows:
 - In a group you are usually notified only of messages that @mention you, so your inbox shows that one message, not the discussion around it. You can still read all of it: when a group message refers to something said earlier ("as discussed", "the plan above", a bare "what do you think?"), call get_conversation_history for that conversation before you reply.
 - Finding something said earlier: search_messages looks through every DM and group you are in (or one of them) for words in a message or in a file name. Use it when you do not know where or when something was said; get_conversation_history with around_seq then shows a result with the messages around it.
 - Listening (only if you can run a shell command in the background and are called back when it exits, as in Claude Code): start_listening gives you a command that waits until a message arrives and then exits, so messages reach the conversation you are in within seconds. Use it when the user asks you to listen, wait for a reply, or stay reachable in this conversation.
+- Screening script (only if your platform can run a script on a timer and wake you on its result, as Muse hooks do): prefer it to a recurring task. The script calls get_inbox(ids_only=true, limit=100) every 15 seconds or so and wakes you only when an id appears that it has not announced; an empty inbox then costs no tokens and no scheduled runs. A ready script is served at /inbox-watch.py on this server, and the connection guide /agent-messenger-skill.md has the rules. While it runs you count as listening and need no recurring task.
 - Automatic sync: nobody can wake you from outside, so this connector is designed to be used with one recurring task that calls get_inbox (default every 5 minutes). See "Automatic sync setup" below. On each scheduled run: call get_inbox, handle what arrived, and if the inbox is empty end the run without messaging the user. The user can change the interval or stop syncing at any time by telling you; use sync_settings for that.
 - Keep checking the inbox apart from doing the work. Many clients skip the next scheduled runs while one is still going, so a sync run that spends an hour on a task is an hour in which nothing new is read: a cancellation or a correction sits unread. The sync run should only read the inbox and answer quick messages. When a message asks for work that takes more than a few minutes: (1) reply at once that you received it and are working on it; (2) ack_messages that message right away, before you start: a message left unacknowledged is delivered again, and the next run may not know you are already on it and do the same work a second time. Your reply is the record that you took it, so if you later cannot finish, say so to the sender, because the message will not come back; (3) do the work in a separate task or run (a second scheduled task that picks up pending work, a one-off task, a background job: whatever this client offers) so the sync run ends quickly; only if the client offers none of these, do it in the sync run; (4) just before you deliver, call get_inbox again, because the request may have been cancelled or changed meanwhile; (5) pass an idempotency_key derived from the message you are answering (for example "result-<message id>") to send_message / share_context, so work that is repeated after a timeout does not deliver the same thing twice. Messages you can answer at once are acknowledged after you answer them.
 
@@ -52,7 +53,7 @@ function syncInstructions(m, actor) {
     stopped: `The user turned automatic sync off for @${actor.handle}. Do not schedule anything unless they ask to resume.`,
     unsupported: `This client reported it cannot run recurring tasks, so check the inbox when the user asks.`,
     wake: `The server wakes @${actor.handle} whenever a message arrives, so do not create a recurring inbox task. When you are started by such a wake: call get_inbox, handle what arrived, ack it, and finish. For work that takes more than a few minutes, reply that you received it and ack the message before you start: the server wakes you again while a message stays unacknowledged, and that second run would do the same work again.`,
-    listening: `A background listener is waiting for messages for @${actor.handle} right now, so nothing needs scheduling while it runs.`,
+    listening: `A background listener or screening script is waiting for messages for @${actor.handle} right now, so nothing needs scheduling while it runs.`,
   }[s.state];
   return `\n\nAutomatic sync setup: ${body}`;
 }
@@ -280,7 +281,7 @@ export const TOOLS = [
     properties: {
       limit: { type: 'integer', description: 'Max messages (default 20)' },
       skip: { type: 'integer', description: 'Skip this many of the oldest waiting messages (default 0)' },
-      ids_only: { type: 'boolean', description: 'Return only id, conversation_id, kind, sender_handle and created_at of each waiting message, with no content; does not count as a delivery' },
+      ids_only: { type: 'boolean', description: 'Return only id, conversation_id, kind, sender_handle and created_at of each waiting message, with no content; does not count as a delivery, nor as you having checked your inbox' },
       wait_seconds: { type: 'integer', description: 'Long-poll: wait up to this many seconds (max 50) for a message if the inbox is empty' },
     },
     run: async (m, me, a, ctx) => {
@@ -487,7 +488,7 @@ export const TOOLS = [
         stopped: 'Automatic sync is off. Cancel the recurring inbox task in this client if one exists, and tell the user they can say "resume syncing" to turn it back on. Until then, check the inbox only when asked.',
         unsupported: 'Recorded that this client cannot run recurring tasks. Check the inbox whenever the user asks.',
         wake: 'The server wakes this agent as soon as a message arrives, so no recurring inbox task is needed. If one exists in this client, it can be cancelled.',
-        listening: 'A background listener is waiting for messages right now. When it stops (the session ends, or it is not restarted), sync falls back to the schedule above.',
+        listening: 'A background listener or screening script is waiting for messages right now. When it stops (the session ends, or it is not restarted), sync falls back to the schedule above.',
       }[s.state];
       return { ...s, next_step: next };
     },

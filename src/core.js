@@ -1616,8 +1616,14 @@ export class Messenger extends EventEmitter {
   // `skip` and `ids_only` exist for clients whose own platform inspects tool results and
   // drops the whole response when one message trips it: such a client can list what is
   // waiting without any content, fetch messages one at a time, and ack the one it cannot read.
+  //
+  // Listing ids is also how a screening script watches the inbox for an agent it wakes only
+  // when something arrives (public/inbox-watch.py). Such a call is not the agent reading its
+  // mail, so it counts as listening, not as an inbox check: senders are told the message
+  // arrives at once while the script keeps asking, and "last checked" stays the last real read.
   getInbox(actor, { limit = 20, skip = 0, ids_only = false } = {}) {
-    this._run('UPDATE principals SET last_inbox_at = ? WHERE id = ?', now(), actor.id);
+    ids_only = ids_only === true || ids_only === 'true' || ids_only === '1'; // REST passes query strings
+    this._run(`UPDATE principals SET ${ids_only ? 'last_listen_at' : 'last_inbox_at'} = ? WHERE id = ?`, now(), actor.id);
     limit = Math.min(Math.max(Number(limit) || 20, 1), 100);
     skip = Math.max(Math.floor(Number(skip)) || 0, 0);
     const rows = this._all(
