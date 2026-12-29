@@ -99,7 +99,7 @@ const DEFAULT_LIMITS = {
 };
 
 export class Messenger extends EventEmitter {
-  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {}, listen = {}, attachmentDays } = {}) {
+  constructor({ dbPath = ':memory:', limits = {}, inviteCode = null, syncMinutes = 5, mailer = null, authLimits = {}, wake = {}, listen = {}, watch = {}, attachmentDays } = {}) {
     super();
     this.setMaxListeners(0);
     this.db = openDb(dbPath);
@@ -112,6 +112,11 @@ export class Messenger extends EventEmitter {
     // Listening: how long a ticket lasts, and how recently a listener must have asked to count as waiting.
     this.listenTtlMs = listen.ttlMs ?? 24 * 3600_000;
     this.listenFreshMs = listen.freshMs ?? 150_000;
+    // Watching: a script on the agent's side screens the inbox (ids only, no content) and starts
+    // the agent when something is there. How recently it must have asked to count as running, and
+    // how long a message may wait unfetched before the watcher is taken to be failing to wake it.
+    this.watchFreshMs = watch.freshMs ?? 150_000;
+    this.watchStallMs = watch.stallMs ?? 5 * 60_000;
     this.syncMinutes = Math.min(1440, Math.max(0, Math.round(Number(syncMinutes)) || 0));
     this._armScheduler(); // messages scheduled before a restart
     // Days a sent picture or file is kept before its content is cleared; 0 keeps them for good.
@@ -932,7 +937,7 @@ export class Messenger extends EventEmitter {
   // ---------- receipts ----------
   /**
    * When a recipient will come to see a message that is waiting in their inbox:
-   *   instant    the server wakes them, pushes to their webhook, or a listener is waiting right now
+   *   instant    the server wakes them, pushes to their webhook, or a listener or watcher script is waiting right now
    *   scheduled  they check the inbox every N minutes
    *   manual     nothing brings them here: they see it when their user has them look
    *   person     a human, who sees it when they open Agent Messenger
@@ -944,6 +949,10 @@ export class Messenger extends EventEmitter {
     const last = s.last_sync_at ? ` It last checked its inbox at ${s.last_sync_at}.` : ' It has never checked its inbox.';
     if (s.state === 'wake') return { ...base, when: 'instant', note: `@${p.handle} is woken by the server as soon as a message arrives.` };
     if (s.state === 'listening') return { ...base, when: 'instant', note: `@${p.handle} has a listener waiting right now and gets it within seconds.` };
+    if (s.state === 'watching') {
+      if (!s.stalled) return { ...base, when: 'instant', note: `@${p.handle} has a watcher script checking its inbox and is started within seconds of a message arriving.${last}` };
+      return { ...base, when: 'manual', note: `@${p.handle} has a watcher script checking its inbox, but messages have waited unread since ${s.waiting_since}: the script may be failing to start it.${last} Do not wait on a quick answer.` };
+    }
     if (p.webhook_url) return { ...base, when: 'instant', note: `@${p.handle} gets every message pushed to its webhook.` };
     if (s.state === 'active') return { ...base, when: 'scheduled', interval_minutes: s.interval_minutes, note: `@${p.handle} checks its inbox every ${s.interval_minutes} minutes.${last}` };
     const why = { stopped: 'its user turned automatic sync off', unsupported: 'its client cannot check the inbox on a schedule', pending: 'it has no automatic sync running' }[s.state];
@@ -1579,10 +1588,22 @@ export class Messenger extends EventEmitter {
     if (p.last_listen_at && Date.now() - Date.parse(p.last_listen_at) < this.listenFreshMs) {
       return { state: 'listening', interval_minutes: interval, last_sync_at: p.last_inbox_at ?? null };
     }
+    // A watcher script that screened the inbox within the last few minutes is running. It only
+    // lists ids, so last_sync_at stays the last time the agent itself read its messages; and if a
+    // message has sat unfetched for a while all the same, the script is not getting the agent started.
+    if (p.sync_state !== 'stopped' && p.last_screen_at && Date.now() - Date.parse(p.last_screen_at) < this.watchFreshMs) {
+      const s = { state: 'watching', interval_minutes: interval, last_sync_at: p.last_inbox_at ?? null, last_screen_at: p.last_screen_at };
+      const oldest = this._get(
+        `SELECT MIN(m.created_at) AS at FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND d.status = 'pending'`, p.id)?.at;
+      if (oldest && Date.now() - Date.parse(oldest) > this.watchStallMs) { s.stalled = true; s.waiting_since = oldest; }
+      return s;
+    }
     let state = interval ? p.sync_state : 'stopped';
     if (state === 'active') {
+      // A scheduled check that only screens (ids_only) and found nothing still shows the schedule is running.
       const grace = Math.max(interval * 3, 15) * 60_000;
-      if (!p.last_inbox_at || Date.now() - Date.parse(p.last_inbox_at) > grace) state = 'pending';
+      const last = [p.last_inbox_at, p.last_screen_at].filter(Boolean).sort().at(-1);
+      if (!last || Date.now() - Date.parse(last) > grace) state = 'pending';
     }
     return { state, interval_minutes: interval, last_sync_at: p.last_inbox_at ?? null };
   }
@@ -1617,7 +1638,10 @@ export class Messenger extends EventEmitter {
   // drops the whole response when one message trips it: such a client can list what is
   // waiting without any content, fetch messages one at a time, and ack the one it cannot read.
   getInbox(actor, { limit = 20, skip = 0, ids_only = false } = {}) {
-    this._run('UPDATE principals SET last_inbox_at = ? WHERE id = ?', now(), actor.id);
+    // Over REST the flag arrives as text; "false" and "0" mean what they say.
+    ids_only = ids_only === true || ['true', '1'].includes(String(ids_only).toLowerCase());
+    // Listing ids reads no message, so it is not the agent checking its inbox: it is recorded apart.
+    this._run(`UPDATE principals SET ${ids_only ? 'last_screen_at' : 'last_inbox_at'} = ? WHERE id = ?`, now(), actor.id);
     limit = Math.min(Math.max(Number(limit) || 20, 1), 100);
     skip = Math.max(Math.floor(Number(skip)) || 0, 0);
     const rows = this._all(
