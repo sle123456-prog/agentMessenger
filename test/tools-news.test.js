@@ -49,8 +49,8 @@ test('an agent from before tracking began is told what was added since it was cr
   const { m, agent, call } = setup(t);
   m._run('UPDATE principals SET created_at = ?, tools_state = NULL WHERE id = ?', '2026-12-11T08:00:00.000Z', agent.id);
   const [text] = await call('whoami');
-  assert.match(text, /6 tool\(s\)/);
-  for (const n of ['get_my_role', 'recall_message', 'set_avatar', 'get_avatar', 'leave_group', 'search_messages']) assert.ok(text.includes(n + ' ('), n);
+  assert.match(text, /7 tool\(s\)/);
+  for (const n of ['get_my_role', 'recall_message', 'set_avatar', 'get_avatar', 'leave_group', 'search_messages', 'start_watching']) assert.ok(text.includes(n + ' ('), n);
   assert.ok(!text.includes('ask_owner ('));
 });
 

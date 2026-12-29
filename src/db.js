@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS verifications(
   ticket_hash TEXT, ticket_expires_at TEXT);
 CREATE TABLE IF NOT EXISTS listen_tickets(
   hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS watch_keys(
+  hash TEXT PRIMARY KEY, principal_id TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scheduled_messages(
   id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, target TEXT NOT NULL, text TEXT NOT NULL, send_at TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending', error TEXT, error_code TEXT, message_id TEXT, created_at TEXT NOT NULL, done_at TEXT,
@@ -103,7 +105,7 @@ export function openDb(path = ':memory:') {
   const cols = new Set(db.prepare('PRAGMA table_info(principals)').all().map((c) => c.name));
   for (const [name, type] of [['sync_minutes', 'INTEGER'], ['sync_state', "TEXT NOT NULL DEFAULT 'pending'"], ['last_inbox_at', 'TEXT'], ['contacts_seen_at', 'TEXT'],
     ['wake_url', 'TEXT'], ['wake_token', 'TEXT'], ['wake_state', 'TEXT'], ['wake_error', 'TEXT'], ['wake_last_at', 'TEXT'],
-    ['email', 'TEXT'], ['password_hash', 'TEXT'], ['deleted_at', 'TEXT'], ['last_listen_at', 'TEXT'], ['home_title', 'TEXT'], ['failed_logins', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT'],
+    ['email', 'TEXT'], ['password_hash', 'TEXT'], ['deleted_at', 'TEXT'], ['last_listen_at', 'TEXT'], ['last_screen_at', 'TEXT'], ['last_list_at', 'TEXT'], ['home_title', 'TEXT'], ['failed_logins', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT'],
     ['avatar_at', 'TEXT'], ['sort_no', 'INTEGER'], ['home_hidden', 'INTEGER NOT NULL DEFAULT 0'], ['tools_state', 'TEXT']]) { // sort_no: where a person put this agent among their own; home_hidden: they took it off their home page
     if (!cols.has(name)) db.exec(`ALTER TABLE principals ADD COLUMN ${name} ${type}`);
   }

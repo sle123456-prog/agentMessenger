@@ -88,6 +88,6 @@ test('a Claude agent connected before the feature existed is told about it; othe
   day(claude); day(gpt);
   const text = toolsNotice(m, m._principal(claude.id));
   assert.match(text, /New on Agent Messenger for @claude: send_message now takes suggested_replies/);
-  assert.doesNotMatch(text, /tool\(s\)/);
-  assert.equal(toolsNotice(m, m._principal(gpt.id)), null);
+  assert.doesNotMatch(text, /search_messages/);
+  assert.doesNotMatch(toolsNotice(m, m._principal(gpt.id)) ?? '', /suggested_replies/);
 });

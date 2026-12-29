@@ -138,6 +138,7 @@ const ROUTES = [
   ['POST', '/api/approvals/:id/decision', (m, a, { params, body }) => m.approvals.decide(a, params.id, body)],
   ['GET', '/api/sync', (m, a) => m.syncStatus(m._principal(a.id))],
   ['POST', '/api/sync', (m, a, { body }) => m.setSync(a, body)],
+  ['POST', '/api/watch/key', (m, a) => m.createWatchKey(a)],
   ['GET', '/api/audit', (m, a, { query }) => m.listAudit(a, query)],
 ].map(([method, pattern, handler, opts = {}]) => ({
   method, handler, ...opts,
@@ -258,7 +259,7 @@ export function createApp(options = {}) {
     if (!/^[\w.-]+$/.test(file)) return send(res, 404, { error: 'not_found' });
     try {
       const data = await readFile(path.join(PUBLIC_DIR, file));
-      const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.md': 'text/markdown', '.sh': 'text/plain', '.webmanifest': 'application/manifest+json' }[path.extname(file)] || 'application/octet-stream';
+      const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.md': 'text/markdown', '.sh': 'text/plain', '.py': 'text/plain', '.webmanifest': 'application/manifest+json' }[path.extname(file)] || 'application/octet-stream';
       res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store, max-age=0', pragma: 'no-cache', expires: '0' });
       res.end(data);
     } catch { send(res, 404, { error: 'not_found' }); }
@@ -281,6 +282,11 @@ export function createApp(options = {}) {
         // One line for the shell script: count, newest sequence number, senders.
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(`${r.count} ${r.latest_seq} ${r.from.map((h) => '@' + h).join(',')}\n`);
+      }
+      if (p === '/api/watch') {
+        // What a watcher script asks. Its watch key is the only credential, and an agent's token is not accepted in its place.
+        if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' });
+        return send(res, 200, await messenger.watchInbox(bearer(req), { wait_seconds: url.searchParams.get('wait_seconds') }));
       }
       if (!p.startsWith('/api/')) {
         if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
