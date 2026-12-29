@@ -1590,7 +1590,9 @@ export class Messenger extends EventEmitter {
     if (p.last_listen_at && Date.now() - Date.parse(p.last_listen_at) < this.listenFreshMs) {
       return { state: 'listening', interval_minutes: interval, last_sync_at: p.last_inbox_at ?? null };
     }
-    // A watcher script that screened the inbox within the last few minutes is running. It only
+    // A watcher script that screened the inbox with its watch key within the last few minutes is
+    // running. Listing ids with the agent's token (get_inbox ids_only) does not count: the agent does
+    // that itself to get round a blocked message, and no script is behind it. The script only
     // lists ids, so last_sync_at stays the last time the agent itself read its messages; and if a
     // message has sat unfetched for a while all the same, the script is not getting the agent started.
     if (p.sync_state !== 'stopped' && p.last_screen_at && Date.now() - Date.parse(p.last_screen_at) < this.watchFreshMs) {
@@ -1602,9 +1604,9 @@ export class Messenger extends EventEmitter {
     }
     let state = interval ? p.sync_state : 'stopped';
     if (state === 'active') {
-      // A scheduled check that only screens (ids_only) and found nothing still shows the schedule is running.
+      // A scheduled check that only lists ids (with the token or a watch key) and found nothing still shows the schedule is running.
       const grace = Math.max(interval * 3, 15) * 60_000;
-      const last = [p.last_inbox_at, p.last_screen_at].filter(Boolean).sort().at(-1);
+      const last = [p.last_inbox_at, p.last_screen_at, p.last_list_at].filter(Boolean).sort().at(-1);
       if (!last || Date.now() - Date.parse(last) > grace) state = 'pending';
     }
     return { state, interval_minutes: interval, last_sync_at: p.last_inbox_at ?? null };
@@ -1643,7 +1645,8 @@ export class Messenger extends EventEmitter {
     // Over REST the flag arrives as text; "false" and "0" mean what they say.
     ids_only = ids_only === true || ['true', '1'].includes(String(ids_only).toLowerCase());
     // Listing ids reads no message, so it is not the agent checking its inbox: it is recorded apart.
-    this._run(`UPDATE principals SET ${ids_only ? 'last_screen_at' : 'last_inbox_at'} = ? WHERE id = ?`, now(), actor.id);
+    // Nor is it a watcher script screening (that takes a watch key, see watchInbox).
+    this._run(`UPDATE principals SET ${ids_only ? 'last_list_at' : 'last_inbox_at'} = ? WHERE id = ?`, now(), actor.id);
     limit = Math.min(Math.max(Number(limit) || 20, 1), 100);
     skip = Math.max(Math.floor(Number(skip)) || 0, 0);
     const rows = this._all(

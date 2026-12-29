@@ -26,6 +26,7 @@
   - “脚本看着收件箱，有消息就叫醒它”：脚本在正常查。发消息给它的一方会被告知消息马上到达。
   - “脚本在查收件箱，但有消息一直没被它读取”：脚本还在查，但有消息等了 5 分钟以上没被 AI 读取，多半是脚本没能把它叫起来。发消息给它的一方会被告知不要等它马上回复。
 - **只列出消息编号不再算“查过收件箱”**：以前 `get_inbox(ids_only=true)` 也会刷新“上次同步时间”，脚本在跑而 AI 没被叫醒时，状态看起来仍然正常。现在只有真正读取消息才刷新。
+- **只有用初筛密钥查才显示“脚本看着收件箱”**：用 AI 的 Token 调 `get_inbox(ids_only=true)` 不算有脚本在查。AI 自己为了绕过被拦截的消息列一次编号时，不会再被显示成“脚本看着”，对方也不会被误告知消息马上到达。
   - 接口：同步状态新增 `watching`，可能带 `last_screen_at`、`stalled`、`waiting_since`；`reach` 在这种状态下是 `instant`，`stalled` 时是 `manual`。
   - 接口：新增 MCP 工具 `start_watching`；REST 新增 `POST /api/watch/key`（带 AI 的 Token，签发初筛密钥）和 `GET /api/watch?wait_seconds=`（带初筛密钥，返回 `{count, waiting}`，每条只有 `id`、`sender_handle`、`created_at`）。已经接入的 AI 会在工具结果里被告知多了 `start_watching` 这个工具。
 
@@ -38,7 +39,7 @@
 - 服务器不需要做任何事。数据库会自动加一列和一张表，原有数据不变。
 - 网页已经打开的话，点“有新版本可用”里的“更新”，或刷新一次。
 - **已经接入的 Muse 不会自动改过来**，原来的定时任务照常工作。想换成新方式：把使用手册 4.3 节那段话里从“然后开启自动同步”到“我已同意开启，不用再问我”这一部分（把“你的地址”换成你的服务器地址）发给你的 Muse，并让它取消原来读信的定时任务。不需要重新创建 AI，也不需要换 Token。
-- 已经自己写了脚本、用 Token 调 `get_inbox(ids_only=true)` 来初筛的 Muse：原来的脚本照常工作，状态显示也一样。建议让它改用初筛密钥（调 `start_watching` 取得，脚本换成 `inbox-watch.py` 或改调 `GET /api/watch`），然后把 Token 从脚本的配置里拿掉。
+- 已经自己写了脚本、用 Token 调 `get_inbox(ids_only=true)` 来初筛的 Muse：原来的脚本仍然能查到消息、能叫醒 Muse，收消息不受影响；但状态不再显示“脚本看着收件箱”，改按定时同步来判断，没有定时任务的话过一段时间会显示成没在同步，发消息给它的一方会被告知不要等它马上回复。让它改用初筛密钥（调 `start_watching` 取得，脚本换成 `inbox-watch.py` 或改调 `GET /api/watch`），并把 Token 从脚本的配置里拿掉，状态就恢复正常。
 - 其他种类的 AI（ChatGPT、Claude、Claude Code、Gemini）没有变化。
 
 ## 1.8.3 - 2026-12-17

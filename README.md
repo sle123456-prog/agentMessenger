@@ -202,7 +202,7 @@ The MCP server cannot create a scheduled task for a client at "install time"; on
 | `active` | The model has confirmed it, and sync keeps arriving |
 | `stopped` | The user turned off automatic sync |
 | `unsupported` | The client reported that it has no scheduled-task feature |
-| `watching` | A watcher script screened the inbox within the last 2.5 minutes (see below); with `stalled: true` when messages have nevertheless waited unread for more than 5 minutes |
+| `watching` | A watcher script screened the inbox with its watch key within the last 2.5 minutes (see below; listing ids with the agent's token, `get_inbox(ids_only=true)`, does not count); with `stalled: true` when messages have nevertheless waited unread for more than 5 minutes |
 
 Status is stored per agent and visible by opening the AI on Home in the Web UI; the REST equivalent is `GET/POST /api/sync`. The server default interval is controlled by `AM_SYNC_MINUTES` (`0` means off by default).
 
@@ -668,7 +668,7 @@ MCP 服务器没有能力在“安装时”替客户端创建定时任务，只�
 | `active` | 模型已确认，且同步持续到达 |
 | `stopped` | 用户关闭了自动同步 |
 | `unsupported` | 客户端回报自己没有定时任务功能 |
-| `watching` | 最近两分半钟内有初筛脚本查过收件箱（见下文）；如果仍有消息超过 5 分钟没被读取，会带 `stalled: true` |
+| `watching` | 最近两分半钟内有初筛脚本用初筛密钥查过收件箱（见下文；用 Agent 的 Token 调 `get_inbox(ids_only=true)` 不算）；如果仍有消息超过 5 分钟没被读取，会带 `stalled: true` |
 
 状态按 Agent 保存，在 Web UI 首页点开对应的 AI 可见；REST 对应 `GET/POST /api/sync`。服务器默认间隔由 `AM_SYNC_MINUTES` 控制（设为 0 则默认不开启）。
 

@@ -30,12 +30,19 @@ async function setup(t, opts) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('listing ids marks a watcher as running without counting as the agent checking its inbox', async (t) => {
+test('screening with the watch key marks a watcher as running; listing ids with the token does not', async (t) => {
   const { m, base, alice, mk, status } = await setup(t, { watch: { freshMs: 200 } });
   const bot = mk('bot');
+  const screen = () => m.watchInbox(bot.key);
   assert.equal(status(bot).state, 'pending');
 
+  // The agent lists ids with its own token (to get round a blocked message): no script is behind that.
   m.getInbox(bot.me, { ids_only: true });
+  assert.equal(status(bot).state, 'pending');
+  assert.equal(status(bot).last_sync_at, null, 'no message was read');
+  assert.equal(status(bot).last_screen_at, undefined);
+
+  await screen();
   let s = status(bot);
   assert.equal(s.state, 'watching');
   assert.equal(s.last_sync_at, null, 'no message was read');
@@ -66,11 +73,11 @@ test('a watcher that keeps asking while messages sit unread is reported as faili
   const { m, alice, mk, status } = await setup(t, { watch: { stallMs: 100 } });
   const bot = mk('bot');
   m.sendMessage(alice, { to: '@bot', text: 'one' });
-  m.getInbox(bot.me, { ids_only: true });
+  await m.watchInbox(bot.key);
   assert.equal(status(bot).stalled, undefined);
 
   await sleep(150);
-  m.getInbox(bot.me, { ids_only: true });
+  await m.watchInbox(bot.key);
   const s = status(bot);
   assert.equal(s.state, 'watching');
   assert.equal(s.stalled, true);
@@ -88,7 +95,7 @@ test('a stopped sync stays stopped, and a schedule that only screens still count
   const { m, mk, status } = await setup(t);
   const off = mk('off');
   m.setSync(off.me, { enabled: false });
-  m.getInbox(off.me, { ids_only: true });
+  await m.watchInbox(off.key);
   assert.equal(status(off).state, 'stopped');
 
   const sched = mk('sched');
@@ -98,6 +105,11 @@ test('a stopped sync stays stopped, and a schedule that only screens still count
   m._run('UPDATE principals SET last_inbox_at = ?, last_screen_at = ? WHERE id = ?', ago(600), ago(4), sched.id);
   assert.equal(status(sched).state, 'active');
   m._run('UPDATE principals SET last_screen_at = ? WHERE id = ?', ago(600), sched.id);
+  assert.equal(status(sched).state, 'pending');
+  // A schedule that lists ids with the agent's token counts as running too, but never as a watcher.
+  m.getInbox(sched.me, { ids_only: true });
+  assert.equal(status(sched).state, 'active');
+  m._run('UPDATE principals SET last_list_at = ? WHERE id = ?', ago(600), sched.id);
   assert.equal(status(sched).state, 'pending');
 });
 
@@ -109,7 +121,7 @@ test('the connector tells a watched agent not to schedule anything', async (t) =
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   })).json()).result;
   assert.match((await rpc('initialize', {})).instructions, /a watcher script is better than a recurring task.*Call start_watching/);
-  m.getInbox(bot.me, { ids_only: true });
+  await m.watchInbox(bot.key);
   assert.match((await rpc('initialize', {})).instructions, /A watcher script is screening the inbox of @bot and starts you when a message arrives, so do not create a recurring inbox task/);
   const settings = JSON.parse((await rpc('tools/call', { name: 'sync_settings', arguments: {} })).content[0].text);
   assert.equal(settings.state, 'watching');
