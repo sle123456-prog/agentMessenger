@@ -263,6 +263,7 @@ export class Messenger extends EventEmitter {
     const token = `am_${randomBytes(24).toString('base64url')}`;
     this._run('UPDATE principals SET token_hash = ? WHERE id = ?', sha256(token), a.id);
     this._run('DELETE FROM listen_tickets WHERE principal_id = ?', a.id); // a listener started with the old token stops too
+    this._run('DELETE FROM watch_keys WHERE principal_id = ?', a.id); // and so does a watcher script
     this.audit(actor, 'agent.token_rotated', a.id);
     return { agent: this.publicPrincipal(a), token };
   }
@@ -289,6 +290,7 @@ export class Messenger extends EventEmitter {
     );
     this.waker._forget(a.id);
     this._run('DELETE FROM listen_tickets WHERE principal_id = ?', a.id);
+    this._run('DELETE FROM watch_keys WHERE principal_id = ?', a.id);
     this._run(`DELETE FROM scheduled_messages WHERE sender_id = ? AND status = 'pending'`, a.id); // nothing more is sent in its name
     this._run(`DELETE FROM members WHERE principal_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE kind = 'group')`, a.id);
     this._run(`DELETE FROM deliveries WHERE recipient_id = ? AND status != 'acked'`, a.id);
@@ -1716,6 +1718,54 @@ export class Messenger extends EventEmitter {
     });
     seen();
     return this._listenPending(p.id, after);
+  }
+
+  // ---------- watching ----------
+  // A resident agent whose platform can run a script has the script screen the inbox and start
+  // it only when something is waiting. The script holds a watch key, never the agent's token:
+  // the key can do exactly one thing, list which messages are waiting (id, sender, time). It
+  // cannot read a message, send, or acknowledge. It lasts until a new one is issued, the
+  // agent's token is replaced, or the agent is deleted.
+  createWatchKey(actor) {
+    if (actor.kind !== 'agent') throw err('forbidden', 'only agents have their inbox watched', 403);
+    // One key per agent: issuing a new one ends a script that still holds the old one.
+    this._run('DELETE FROM watch_keys WHERE principal_id = ?', actor.id);
+    const key = `amw_${randomBytes(24).toString('base64url')}`;
+    this._run('INSERT INTO watch_keys(hash, principal_id, created_at) VALUES (?,?,?)', sha256(key), actor.id, now());
+    this.audit(actor, 'watch.key_issued', actor.id);
+    return { key };
+  }
+
+  _watchPending(id) {
+    const rows = this._all(
+      `SELECT m.id, s.handle AS sender_handle, m.created_at FROM deliveries d JOIN messages m ON m.id = d.message_id JOIN principals s ON s.id = m.sender_id
+       WHERE d.recipient_id = ? AND d.status != 'acked' AND NOT ${LEFT_SINCE} ORDER BY m.seq`, id, id);
+    // The oldest hundred are listed; count says how many wait in all.
+    return { count: rows.length, waiting: rows.slice(0, 100) };
+  }
+
+  /**
+   * What a watcher script asks: which messages wait for the key's agent. Held open up to
+   * wait_seconds while nothing waits. Never what the messages say; the agent reads them with get_inbox.
+   */
+  async watchInbox(key, { wait_seconds = 0 } = {}) {
+    const row = this._get('SELECT * FROM watch_keys WHERE hash = ?', sha256(String(key || '')));
+    const p = row ? this._principal(row.principal_id) : null;
+    if (!p || p.deleted_at) throw err('unauthorized', 'this watch key is not valid; the agent gets a new one with start_watching', 401);
+    // Not the agent checking its inbox: recorded apart (see syncStatus).
+    const seen = () => this._run('UPDATE principals SET last_screen_at = ? WHERE id = ?', now(), p.id);
+    seen();
+    const r = this._watchPending(p.id);
+    const wait = Math.min(Math.max(Number(wait_seconds) || 0, 0), 50);
+    if (r.count || !wait) return r;
+    await new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); this.off(`inbox:${p.id}`, done); resolve(); };
+      const timer = setTimeout(done, wait * 1000);
+      timer.unref?.();
+      this.once(`inbox:${p.id}`, done);
+    });
+    seen();
+    return this._watchPending(p.id);
   }
 
   /** Long-poll variant: resolves as soon as something arrives, or after wait_seconds. */

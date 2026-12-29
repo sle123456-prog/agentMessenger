@@ -7,12 +7,16 @@ each time. This script does that look for it: it asks the server which messages 
 the agent has not been woken for yet. The agent then reads and handles its inbox as usual
 (get_inbox, ..., ack_messages).
 
+The script works with a watch key (amw_...), which the agent gets by calling start_watching.
+That key can only list what is waiting: it cannot read a message, send or acknowledge. The
+agent's own token is never given to this script, and the script refuses one.
+
   One check, for a platform that runs a script on a timer or as a hook and reads its answer:
-      AM_URL=https://am.example.com AM_TOKEN=... python3 inbox-watch.py --state ~/.am-watch.json
+      AM_URL=https://am.example.com AM_WATCH_KEY=amw_... python3 inbox-watch.py --state ~/.am-watch.json
     prints one JSON line: {"decision": "wake" | "silent", "reason": ..., "count": ..., "new_ids": [...], "from": [...]}
 
   Run for good, starting the agent with a command of yours:
-      python3 inbox-watch.py --state ~/.am-watch.json --loop --on-wake 'your-command-that-starts-the-agent'
+      python3 inbox-watch.py --key-file ~/.am-watch-key --state ~/.am-watch.json --loop --on-wake 'your-command-that-starts-the-agent'
     the command gets the same JSON on its standard input.
 
 When it says "wake":
@@ -20,18 +24,18 @@ When it says "wake":
   - messages it announced are still unacknowledged after --rewake seconds (default 900),
     so a wake that got lost, or an agent that stopped half way, is not the end of it;
   - the check itself fails: at most once per --error-throttle seconds (default 1800), so a
-    broken setup is noticed and does not flood. A rejected token or an unreadable token file
+    broken setup is noticed and does not flood. A rejected watch key or an unreadable key file
     is reported at the first failure. A server that cannot be reached, or answers with a
     server error, is reported only once that has lasted --down-after seconds (default 600):
     a network blip or a restart is not worth a run of the agent.
 
 It always answers with one JSON line, also when the script itself fails (a state file that
 cannot be written, an error nobody foresaw): the line then says "wake" and carries the error,
-and the exit status is 0. Only wrong usage (no address, no token given) exits with status 2
+and the exit status is 0. Only wrong usage (no address, no watch key given) exits with status 2
 and a message on standard error.
 
-The token is read from the environment (AM_TOKEN) or from --token-file, and is never printed
-or stored. Requires Python 3.8+, standard library only.
+The watch key is read from the environment (AM_WATCH_KEY) or from --key-file, and is never
+printed or stored. Requires Python 3.8+, standard library only.
 """
 import argparse
 import json
@@ -49,41 +53,46 @@ try:
 except ImportError:  # Windows: no lock; do not start two watchers on one state file there
     fcntl = None
 
-LIMIT = 100  # the most ids the server lists in one call
-
 
 class Unreachable(RuntimeError):
     """The server did not answer, or answered with a server error: often over by the next look."""
 
 
-def read_token(args):
-    """The agent's token, read at every look so a replaced token file is picked up."""
-    if not args.token_file:
-        return os.environ.get("AM_TOKEN", "")
+NOT_A_WATCH_KEY = "this is not a watch key (amw_...): the agent gets one by calling start_watching; its own token does not belong in this script"
+
+
+def read_key(args):
+    """The watch key, read at every look so a replaced key file is picked up."""
+    if not args.key_file:
+        return os.environ.get("AM_WATCH_KEY", "")
     try:
-        with open(os.path.expanduser(args.token_file), encoding="utf-8") as f:
-            token = f.readline().strip()
+        with open(os.path.expanduser(args.key_file), encoding="utf-8") as f:
+            key = f.readline().strip()
     except (OSError, ValueError) as e:
-        raise RuntimeError(f"the token file could not be read: {e.__class__.__name__}")
-    if not token:
-        raise RuntimeError("the token file is empty")
-    return token
+        raise RuntimeError(f"the key file could not be read: {e.__class__.__name__}")
+    if not key:
+        raise RuntimeError("the key file is empty")
+    if not key.startswith("amw_"):
+        raise RuntimeError(NOT_A_WATCH_KEY)  # never sent to the server
+    return key
 
 
-def fetch_ids(url, token, wait):
-    """Ids of the waiting messages, oldest first. The request is held open up to `wait` seconds while the inbox is empty."""
-    query = urllib.parse.urlencode({"ids_only": "true", "limit": LIMIT, "wait_seconds": wait})
+def fetch_waiting(url, key, wait):
+    """The waiting messages (oldest first, at most a hundred) and how many wait in all. Held open up to `wait` seconds while nothing waits."""
+    query = urllib.parse.urlencode({"wait_seconds": wait})
     req = urllib.request.Request(
-        f"{url}/api/inbox?{query}",
+        f"{url}/api/watch?{query}",
         # Some front ends refuse the default Python user agent.
-        headers={"Authorization": f"Bearer {token}", "User-Agent": "am-inbox-watch/1", "Accept": "application/json"},
+        headers={"Authorization": f"Bearer {key}", "User-Agent": "am-inbox-watch/2", "Accept": "application/json"},
     )
     try:
         with urllib.request.urlopen(req, timeout=wait + 20) as res:
             body = json.loads(res.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
-            raise RuntimeError(f"the server refused the token (HTTP {e.code})")
+            raise RuntimeError(f"the server refused the watch key (HTTP {e.code}); the agent gets a new one with start_watching")
+        if e.code == 404:
+            raise RuntimeError("the server does not know watch keys (HTTP 404): it is older than this script")
         if e.code >= 500:
             raise Unreachable(f"the server answered HTTP {e.code}")
         raise RuntimeError(f"the server answered HTTP {e.code}")
@@ -91,9 +100,11 @@ def fetch_ids(url, token, wait):
         raise Unreachable(f"the server could not be reached: {getattr(e, 'reason', e)}")
     except ValueError:
         raise RuntimeError("the server's answer was not JSON")
-    if not isinstance(body, list) or any(not isinstance(m, dict) or not m.get("id") for m in body):
-        raise RuntimeError("the server's answer was not a list of messages")
-    return body
+    waiting = body.get("waiting") if isinstance(body, dict) else None
+    if not isinstance(waiting, list) or any(not isinstance(m, dict) or not m.get("id") for m in waiting):
+        raise RuntimeError("the server's answer was not a list of waiting messages")
+    count = body.get("count")
+    return waiting, count if isinstance(count, int) and count > len(waiting) else len(waiting)
 
 
 def load_state(path):
@@ -121,19 +132,19 @@ def save_state(path, state):
         raise
 
 
-def decide(messages, state, now, rewake):
+def decide(messages, count, state, now, rewake):
     """What to tell the caller about this look at the inbox, and the state to keep if the wake goes through."""
     ids = [m["id"] for m in messages]
     # Only ids still waiting are remembered: an acknowledged message never comes back, so the list cannot grow.
     seen = [i for i in state.get("seen", []) if i in set(ids)]
     new = [m for m in messages if m["id"] not in set(seen)]
-    out = {"count": len(ids), "new_ids": [m["id"] for m in new], "from": sorted({m.get("sender_handle") or "?" for m in new})}
-    if len(ids) >= LIMIT:
-        out["truncated"] = True  # more may be waiting than listed
+    out = {"count": count, "new_ids": [m["id"] for m in new], "from": sorted({m.get("sender_handle") or "?" for m in new})}
+    if count > len(ids):
+        out["truncated"] = True  # more are waiting than the server lists
     if new:
         return dict(out, decision="wake", reason=f"{len(new)} new message(s) waiting"), dict(state, seen=ids, last_wake=now)
     if ids and now - state.get("last_wake", 0) >= rewake:
-        return dict(out, decision="wake", reason=f"{len(ids)} message(s) still unacknowledged"), dict(state, seen=ids, last_wake=now)
+        return dict(out, decision="wake", reason=f"{count} message(s) still unacknowledged"), dict(state, seen=ids, last_wake=now)
     reason = "inbox empty" if not ids else "waiting messages were already announced"
     return dict(out, decision="silent", reason=reason), dict(state, seen=seen)
 
@@ -152,9 +163,9 @@ def check(args):
     state = load_state(args.state)
     now = int(time.time())
     try:
-        messages = fetch_ids(args.url, read_token(args), args.wait)
+        messages, count = fetch_waiting(args.url, read_key(args), args.wait)
         now = int(time.time())
-        out, new_state = decide(messages, state, now, args.rewake)
+        out, new_state = decide(messages, count, state, now, args.rewake)
         new_state.pop("failing_since", None)
     except RuntimeError as e:
         now = int(time.time())
@@ -188,9 +199,9 @@ def broken(e):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Screen an Agent Messenger inbox (ids only) and wake the agent only when needed.")
+    ap = argparse.ArgumentParser(description="Screen an Agent Messenger inbox (ids only, with a watch key) and wake the agent only when needed.")
     ap.add_argument("--url", default=os.environ.get("AM_URL", ""), help="server address, e.g. https://am.example.com (or AM_URL)")
-    ap.add_argument("--token-file", help="file holding the agent's token (otherwise AM_TOKEN)")
+    ap.add_argument("--key-file", help="file holding the watch key from start_watching (otherwise AM_WATCH_KEY)")
     ap.add_argument("--state", required=True, help="file this script keeps its memory in; one per agent")
     ap.add_argument("--wait", type=int, default=0, help="seconds the server holds the request while the inbox is empty, 0-50 (default 0; --loop uses 50)")
     ap.add_argument("--rewake", type=int, default=900, help="wake again when announced messages are still unacknowledged after this many seconds (default 900)")
@@ -206,8 +217,10 @@ def main():
     args.url = args.url.rstrip("/")
     if not args.url.startswith(("https://", "http://")):
         ap.error("give the server address with --url or AM_URL, starting with https://")
-    if not args.token_file and not os.environ.get("AM_TOKEN", ""):
-        ap.error("give the agent's token in AM_TOKEN or with --token-file")
+    if not args.key_file and not os.environ.get("AM_WATCH_KEY", ""):
+        ap.error("give the watch key (from start_watching) in AM_WATCH_KEY or with --key-file")
+    if not args.key_file and not os.environ["AM_WATCH_KEY"].startswith("amw_"):
+        ap.error(NOT_A_WATCH_KEY)
     if args.loop and not args.on_wake:
         ap.error("--loop needs --on-wake: the command that starts the agent")
     args.state = os.path.expanduser(args.state)
