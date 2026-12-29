@@ -178,6 +178,34 @@ test('inbox-watch.py: wakes once per new message, again when it stays unacknowle
   assert.equal(r.out.decision, 'silent');
   assert.match(r.out.error, /could not be reached/);
 
+  // A server that cannot be reached is not reported at once: it must stay that way for a while.
+  const down = (args = []) => run(['--state', join(dir, 'down.json'), ...args], { AM_URL: 'http://127.0.0.1:1' });
+  r = await down();
+  assert.deepEqual([r.out.decision, r.out.reason], ['silent', 'the server cannot be reached (not reported yet)']);
+  assert.match(r.out.error, /could not be reached/);
+  r = await down(['--down-after', '0']);
+  assert.deepEqual([r.out.decision, r.out.reason], ['wake', 'the inbox check is failing']);
+  r = await down(['--down-after', '0']);
+  assert.deepEqual([r.out.decision, r.out.reason], ['silent', 'check failed (already reported)']);
+  // Reachable again: the next outage starts counting from its own beginning.
+  m.getInbox(bot.me);
+  m.ack(bot.me, { message_ids: [third.id] });
+  r = await run(['--state', join(dir, 'down.json')]);
+  assert.deepEqual([r.out.decision, r.out.reason], ['silent', 'inbox empty']);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'down.json'), 'utf8')).failing_since, undefined);
+
+  // Whatever goes wrong, there is one line to act on and the exit status is 0.
+  r = await run(['--state', join(dir, 'tok.json'), '--token-file', join(dir, 'no-such-file')], { AM_TOKEN: '' });
+  assert.deepEqual([r.code, r.out.decision, r.out.reason], [0, 'wake', 'the inbox check is failing']);
+  assert.match(r.out.error, /token file could not be read/);
+  r = await run(['--state', join(dir, 'tok.json'), '--token-file', join(dir, 'no-such-file')], { AM_TOKEN: '' });
+  assert.equal(r.out.decision, 'silent');
+  // The state file cannot be written (its folder is a file): the script itself failed.
+  r = await run(['--state', join(state, 'x', 'state.json')]);
+  assert.deepEqual([r.code, r.out.decision, r.out.reason], [0, 'wake', 'the inbox watcher itself failed']);
+  assert.ok(r.out.error);
+  assert.doesNotMatch(JSON.stringify(r.out) + r.stderr, new RegExp(bot.token));
+
   // Used wrongly, it says so instead of doing anything.
   r = await run([], { AM_TOKEN: '' });
   assert.equal(r.code, 2);
