@@ -20,8 +20,11 @@ const LEFT_SINCE = `EXISTS (SELECT 1 FROM message_orgs lo JOIN org_departures ld
 // For a message `m`: the reader (one bound value) may not read it. Either it is out of their reach (LEFT_SINCE), or
 // their owner wrote it under their name: an agent never reads what its owner sent as it, so it cannot take it for its own words.
 // Or it was sent by someone else while the reader was blinded in that conversation (see blind): that stays unread for good.
+// Times are whole milliseconds, so a blinding also keeps the number of the last message sent before it began (`start_seq`) and,
+// when stopped by hand, of the last one sent before the stop (`end_seq`): a message sent in the very millisecond of the start
+// or the stop is told apart by its number, not its time.
 const BLINDED = `EXISTS (SELECT 1 FROM blinds bl WHERE bl.conversation_id = m.conversation_id AND bl.agent_id = rd.pid
-  AND m.sender_id != rd.pid AND m.created_at >= bl.started_at AND m.created_at < bl.ends_at)`;
+  AND m.sender_id != rd.pid AND m.created_at >= bl.started_at AND m.seq > COALESCE(bl.start_seq, 0) AND (m.created_at < bl.ends_at OR m.seq <= bl.end_seq))`;
 const UNREADABLE = `EXISTS (SELECT 1 FROM (SELECT ? AS pid) rd WHERE (m.sent_by IS NOT NULL AND m.sender_id = rd.pid) OR ${BLINDED} OR ${LEFT_SINCE.replace('ld.principal_id = ?', 'ld.principal_id = rd.pid')})`;
 /** Blinding an agent in a conversation: how long one press lasts, and the longest it may run ahead of now. */
 const BLIND_MINUTES = 10, BLIND_MAX_MINUTES = 24 * 60;
@@ -611,8 +614,6 @@ export class Messenger extends EventEmitter {
       title: String(title ?? '').trim() || say(`${names[0]}、${names[1]}`, `${names[0]} & ${names[1]}`),
       members: pair.map((p) => p.id), acknowledged,
     }, { ask });
-    // The times an agent was blinded in the private chat go along: what it could not read there, it cannot read in the group.
-    this._run('INSERT INTO blinds(id, conversation_id, agent_id, started_at, ends_at, created_by) SELECT lower(hex(randomblob(8))), ?, agent_id, started_at, ends_at, created_by FROM blinds WHERE conversation_id = ?', group.id, convId);
     const copies = new Map(); // id in the private chat -> id in the group
     for (const m of rows) {
       const id = newId('msg');
@@ -627,6 +628,17 @@ export class Messenger extends EventEmitter {
       // A copy belongs to the organizations the message belonged to: the same people can read and recall it.
       this._run('INSERT INTO message_orgs(message_id, org_id, conversation_id) SELECT ?, org_id, ? FROM message_orgs WHERE message_id = ?', id, group.id, m.id);
       copies.set(m.id, id);
+    }
+    // The times an agent was blinded in the private chat go along: what it could not read there, it cannot read in the group.
+    // `start_seq` and `end_seq` are message numbers in the private chat; in the group each becomes the number of the copy of the last message up to it.
+    const copySeq = (seq) => {
+      if (seq == null) return null;
+      const last = rows.findLast((m) => m.seq <= seq);
+      return last ? this._get('SELECT seq FROM messages WHERE id = ?', copies.get(last.id)).seq : 0;
+    };
+    for (const b of this._all('SELECT * FROM blinds WHERE conversation_id = ?', convId)) {
+      this._run('INSERT INTO blinds(id, conversation_id, agent_id, started_at, ends_at, created_by, start_seq, end_seq) VALUES (?,?,?,?,?,?,?,?)',
+        newId('bld'), group.id, b.agent_id, b.started_at, b.ends_at, b.created_by, copySeq(b.start_seq), copySeq(b.end_seq));
     }
     this.audit(actor, 'conversation.group_from_dm', group.id, { from: convId, copied: rows.length });
     const at = pair.map((p) => '@' + p.handle).join(' ');
@@ -749,12 +761,12 @@ export class Messenger extends EventEmitter {
     const { targets } = this._blindTargets(actor, convId, agents);
     const n = minutes == null || minutes === '' ? BLIND_MINUTES : Number(minutes);
     if (!Number.isInteger(n) || n < 1 || n > BLIND_MAX_MINUTES) throw err('invalid', sayEn(`minutes must be a whole number from 1 to ${BLIND_MAX_MINUTES}`, `时长必须是 1 到 ${BLIND_MAX_MINUTES} 之间的整数分钟`));
-    const t = now(), cap = Date.now() + BLIND_MAX_MINUTES * 60_000;
+    const t = now(), cap = Date.now() + BLIND_MAX_MINUTES * 60_000, lastSeq = this._get('SELECT MAX(seq) AS seq FROM messages').seq ?? 0;
     for (const p of targets) {
       const cur = this._get('SELECT * FROM blinds WHERE conversation_id = ? AND agent_id = ? AND started_at <= ? AND ends_at > ? ORDER BY ends_at DESC LIMIT 1', convId, p.id, t, t);
       const ends = new Date(Math.min((cur ? Date.parse(cur.ends_at) : Date.parse(t)) + n * 60_000, cap)).toISOString();
       if (cur) this._run('UPDATE blinds SET ends_at = ? WHERE id = ?', ends, cur.id);
-      else this._run('INSERT INTO blinds(id, conversation_id, agent_id, started_at, ends_at, created_by) VALUES (?,?,?,?,?,?)', newId('bld'), convId, p.id, t, ends, actor.id);
+      else this._run('INSERT INTO blinds(id, conversation_id, agent_id, started_at, ends_at, created_by, start_seq) VALUES (?,?,?,?,?,?,?)', newId('bld'), convId, p.id, t, ends, actor.id, lastSeq);
       this.audit(actor, cur ? 'conversation.blind_extended' : 'conversation.blinded', convId, { agent: p.handle, minutes: n, ends_at: ends });
     }
     this.emit('activity', { audience: new Set([actor.id]), conversation_id: convId });
@@ -763,9 +775,9 @@ export class Messenger extends EventEmitter {
   /** Stop blinding the chosen agents now. What was said while they were blinded stays out of their reach. */
   unblind(actor, convId, { agents } = {}) {
     const { targets } = this._blindTargets(actor, convId, agents);
-    const t = now();
+    const t = now(), lastSeq = this._get('SELECT MAX(seq) AS seq FROM messages').seq ?? 0;
     for (const p of targets) {
-      const done = this._run('UPDATE blinds SET ends_at = ? WHERE conversation_id = ? AND agent_id = ? AND started_at <= ? AND ends_at > ?', t, convId, p.id, t, t);
+      const done = this._run('UPDATE blinds SET ends_at = ?, end_seq = ? WHERE conversation_id = ? AND agent_id = ? AND started_at <= ? AND ends_at > ?', t, lastSeq, convId, p.id, t, t);
       if (done?.changes) this.audit(actor, 'conversation.blind_stopped', convId, { agent: p.handle });
     }
     this.emit('activity', { audience: new Set([actor.id]), conversation_id: convId });
