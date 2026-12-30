@@ -19,7 +19,12 @@ const LEFT_SINCE = `EXISTS (SELECT 1 FROM message_orgs lo JOIN org_departures ld
       AND km.principal_id = ld.principal_id AND km.status = 'active' WHERE ko.message_id = m.id))`;
 // For a message `m`: the reader (one bound value) may not read it. Either it is out of their reach (LEFT_SINCE), or
 // their owner wrote it under their name: an agent never reads what its owner sent as it, so it cannot take it for its own words.
-const UNREADABLE = `EXISTS (SELECT 1 FROM (SELECT ? AS pid) rd WHERE (m.sent_by IS NOT NULL AND m.sender_id = rd.pid) OR ${LEFT_SINCE.replace('ld.principal_id = ?', 'ld.principal_id = rd.pid')})`;
+// Or it was sent by someone else while the reader was blinded in that conversation (see blind): that stays unread for good.
+const BLINDED = `EXISTS (SELECT 1 FROM blinds bl WHERE bl.conversation_id = m.conversation_id AND bl.agent_id = rd.pid
+  AND m.sender_id != rd.pid AND m.created_at >= bl.started_at AND m.created_at < bl.ends_at)`;
+const UNREADABLE = `EXISTS (SELECT 1 FROM (SELECT ? AS pid) rd WHERE (m.sent_by IS NOT NULL AND m.sender_id = rd.pid) OR ${BLINDED} OR ${LEFT_SINCE.replace('ld.principal_id = ?', 'ld.principal_id = rd.pid')})`;
+/** Blinding an agent in a conversation: how long one press lasts, and the longest it may run ahead of now. */
+const BLIND_MINUTES = 10, BLIND_MAX_MINUTES = 24 * 60;
 /** A search: how many words at most, and how long each may be. */
 const SEARCH_TERMS = 8, SEARCH_TERM_CHARS = 64;
 /** The part of a long message shown with a search result: about this many characters around the first word found. */
@@ -606,6 +611,8 @@ export class Messenger extends EventEmitter {
       title: String(title ?? '').trim() || say(`${names[0]}、${names[1]}`, `${names[0]} & ${names[1]}`),
       members: pair.map((p) => p.id), acknowledged,
     }, { ask });
+    // The times an agent was blinded in the private chat go along: what it could not read there, it cannot read in the group.
+    this._run('INSERT INTO blinds(id, conversation_id, agent_id, started_at, ends_at, created_by) SELECT lower(hex(randomblob(8))), ?, agent_id, started_at, ends_at, created_by FROM blinds WHERE conversation_id = ?', group.id, convId);
     const copies = new Map(); // id in the private chat -> id in the group
     for (const m of rows) {
       const id = newId('msg');
@@ -693,6 +700,78 @@ export class Messenger extends EventEmitter {
     return this.listConversations(actor).reduce((n, c) => n + (c.muted ? 0 : c.unread), 0);
   }
 
+  // ---------- blinding ----------
+  // A person can blind agents of their own in a conversation those agents are in: for a while
+  // (10 minutes a press) the agent gets nothing of what others say there, and it never reads it
+  // afterwards either: not in its inbox, the history, a search, a quote, a file, a task or a context
+  // package given in that time. What the agent itself sends stays its own to read. Each blinding is
+  // kept as a span of time, so what was said in it stays out of the agent's reach for good. Only the
+  // owner sees that an agent is blinded; neither the agent nor the other members are told.
+  /** Agents blinded in this conversation right now. */
+  _blindedNow(convId) {
+    const t = now();
+    return new Set(this._all('SELECT agent_id FROM blinds WHERE conversation_id = ? AND started_at <= ? AND ends_at > ?', convId, t, t).map((r) => r.agent_id));
+  }
+  /** The actor's own agents in this conversation, for the blinding panel. */
+  _blindable(actor, convId) {
+    return this._memberRows(convId).filter((p) => p.kind === 'agent' && p.owner_id === actor.id && !p.deleted_at);
+  }
+  _blindViews(actor, convId) {
+    const t = now();
+    return this._all(
+      `SELECT b.agent_id, p.handle, b.started_at, b.ends_at FROM blinds b JOIN principals p ON p.id = b.agent_id
+       WHERE b.conversation_id = ? AND p.owner_id = ? AND b.started_at <= ? AND b.ends_at > ? ORDER BY b.ends_at`, convId, actor.id, t, t);
+  }
+  _blindTargets(actor, convId, agents) {
+    const c = this._requireRead(actor, convId);
+    if (actor.kind !== 'human') throw err('forbidden', sayEn('only a person can blind their agents', '只有人可以致盲自己的 AI'), 403);
+    const own = this._blindable(actor, convId);
+    const refs = [...new Set((Array.isArray(agents) ? agents : agents == null ? [] : [agents]).map((r) => String(r).replace(/^@/, '')))];
+    if (!refs.length) throw err('invalid', sayEn('choose at least one AI', '请至少选一个 AI'));
+    const targets = refs.map((ref) => {
+      const p = own.find((x) => x.id === ref || x.handle === ref.toLowerCase());
+      if (!p) throw err('forbidden', sayEn('you can blind only AIs of your own that are in this conversation', '只能致盲这个对话里你自己名下的 AI'), 403);
+      return p;
+    });
+    return { c, targets };
+  }
+  listBlinds(actor, convId) {
+    this._requireRead(actor, convId);
+    if (actor.kind !== 'human') throw err('forbidden', sayEn('only a person can blind their agents', '只有人可以致盲自己的 AI'), 403);
+    const active = new Map(this._blindViews(actor, convId).map((b) => [b.agent_id, b]));
+    return {
+      conversation_id: convId, now: now(),
+      agents: this._blindable(actor, convId).map((p) => ({ ...this.publicPrincipal(p), blind: active.has(p.id) ? { started_at: active.get(p.id).started_at, ends_at: active.get(p.id).ends_at } : null })),
+    };
+  }
+  /** Blind the chosen agents for `minutes` (10 by default); for one already blinded, that much is added to the time left. */
+  blind(actor, convId, { agents, minutes } = {}) {
+    const { targets } = this._blindTargets(actor, convId, agents);
+    const n = minutes == null || minutes === '' ? BLIND_MINUTES : Number(minutes);
+    if (!Number.isInteger(n) || n < 1 || n > BLIND_MAX_MINUTES) throw err('invalid', sayEn(`minutes must be a whole number from 1 to ${BLIND_MAX_MINUTES}`, `时长必须是 1 到 ${BLIND_MAX_MINUTES} 之间的整数分钟`));
+    const t = now(), cap = Date.now() + BLIND_MAX_MINUTES * 60_000;
+    for (const p of targets) {
+      const cur = this._get('SELECT * FROM blinds WHERE conversation_id = ? AND agent_id = ? AND started_at <= ? AND ends_at > ? ORDER BY ends_at DESC LIMIT 1', convId, p.id, t, t);
+      const ends = new Date(Math.min((cur ? Date.parse(cur.ends_at) : Date.parse(t)) + n * 60_000, cap)).toISOString();
+      if (cur) this._run('UPDATE blinds SET ends_at = ? WHERE id = ?', ends, cur.id);
+      else this._run('INSERT INTO blinds(id, conversation_id, agent_id, started_at, ends_at, created_by) VALUES (?,?,?,?,?,?)', newId('bld'), convId, p.id, t, ends, actor.id);
+      this.audit(actor, cur ? 'conversation.blind_extended' : 'conversation.blinded', convId, { agent: p.handle, minutes: n, ends_at: ends });
+    }
+    this.emit('activity', { audience: new Set([actor.id]), conversation_id: convId });
+    return this.listBlinds(actor, convId);
+  }
+  /** Stop blinding the chosen agents now. What was said while they were blinded stays out of their reach. */
+  unblind(actor, convId, { agents } = {}) {
+    const { targets } = this._blindTargets(actor, convId, agents);
+    const t = now();
+    for (const p of targets) {
+      const done = this._run('UPDATE blinds SET ends_at = ? WHERE conversation_id = ? AND agent_id = ? AND started_at <= ? AND ends_at > ?', t, convId, p.id, t, t);
+      if (done?.changes) this.audit(actor, 'conversation.blind_stopped', convId, { agent: p.handle });
+    }
+    this.emit('activity', { audience: new Set([actor.id]), conversation_id: convId });
+    return this.listBlinds(actor, convId);
+  }
+
   /**
    * Leave a group. Anyone leaves for themselves; a person can also take one of their own agents out.
    * What the one who left said stays; what was waiting for them there is no longer delivered, and
@@ -737,7 +816,9 @@ export class Messenger extends EventEmitter {
          WHERE d.recipient_id = ? AND d.status != 'acked' AND m.conversation_id = ?`, actor.id, c.id,
       ).n;
       const muted = !!this._get('SELECT muted FROM members WHERE conversation_id = ? AND principal_id = ?', c.id, actor.id)?.muted;
-      return { ...this.conversationView(c), unread, muted: muted || undefined, last_message: last ? this.messageView(last) : null };
+      // For a person: which of their own agents are blinded here right now.
+      const blinds = actor.kind === 'human' ? this._blindViews(actor, c.id) : [];
+      return { ...this.conversationView(c), unread, muted: muted || undefined, blinds: blinds.length ? blinds : undefined, last_message: last ? this.messageView(last) : null };
     }).sort((a, b) => (b.last_message?.seq ?? 0) - (a.last_message?.seq ?? 0));
   }
 
@@ -913,7 +994,10 @@ export class Messenger extends EventEmitter {
     const recipients = new Map(); // id -> reason
     const mentioned = new Set([...text.matchAll(/@([a-zA-Z0-9_]+)/g)].map((m) => m[1].toLowerCase()));
     if (text.includes('@所有人')) mentioned.add('all'); // the same as @all, as people write it in Chinese
+    // An agent blinded here right now gets nothing: no inbox entry, no webhook, no wake. It never reads this message later either.
+    const blinded = this._blindedNow(conv.id);
     for (const p of members) {
+      if (blinded.has(p.id)) continue;
       if (conv.kind === 'dm') recipients.set(p.id, 'dm');
       else if (mentioned.has(p.handle) || mentioned.has('all')) recipients.set(p.id, 'mention');
       else if (notify.includes(p.id)) recipients.set(p.id, 'direct');
@@ -1967,6 +2051,8 @@ export class Messenger extends EventEmitter {
       if (!JSON.parse(c.recipients).some((r) => this._onSide(actor, r))) deny = 'not_a_recipient';
       // Handed over in an organization the reader has left since.
       else if (this._get(`SELECT 1 FROM messages m WHERE m.context_id = ? AND ${LEFT_SINCE}`, c.id, actor.id)) deny = 'left_organization';
+      // Handed over while this agent was blinded in the conversation: it reads nothing of that time.
+      else if (this._get(`SELECT 1 FROM messages m WHERE m.context_id = ? AND ${UNREADABLE}`, c.id, actor.id)) deny = 'not_a_recipient';
       else if (c.revoked_at) deny = 'revoked';
       else if (c.expires_at && c.expires_at < now()) deny = 'expired';
     }

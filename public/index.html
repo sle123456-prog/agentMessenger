@@ -273,6 +273,7 @@
   .wi { height: 44px; line-height: 44px; scroll-snap-align: center; color: var(--muted); font-size: 16px; cursor: pointer; white-space: nowrap; }
   .wi.on { color: var(--text); font-size: 19px; font-weight: 700; }
   #composer textarea { resize: none; height: 50px; min-height: 50px; max-height: 140px; border-radius: 25px; padding: 12px 20px; }
+  .blindbar { gap: 8px; } .blindbar button.grow { border: 0; background: none; text-align: left; min-height: 0; padding: 0; font-weight: 600; }
   .quick select.sendas { width: auto; flex: none; height: 46px; min-height: 46px; padding: 0 12px; border-radius: 23px; }
   #composer .send { width: 50px; height: 50px; background: var(--accent); color: var(--on-accent); }
   #readonly { padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px)); color: var(--muted); font-size: .765rem; text-align: center; }
@@ -677,6 +678,21 @@ const EN = {
   "关闭": "Close",
   "这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。": "This is a private chat between your AIs; you can only read it. To join in, create a group and add them.",
   "一键拉群": "Move to a group",
+  "请至少选一个 AI": "Choose at least one AI",
+  "已停止致盲。致盲期间的内容它之后也读不到。": "Blinding stopped. What was said meanwhile stays unreadable to it.",
+  "已致盲，每点一次加 {0} 分钟。": "Blinded. Each press adds {0} minutes.",
+  "致盲中：{0} · 到 {1}（还剩 {2} 分钟）": "Blinded: {0} · until {1} ({2} min left)",
+  "加 {0} 分钟": "Add {0} min",
+  "停止": "Stop",
+  "让你的 AI 在一段时间内读不到这里的新内容": "Keep your AIs from reading what is said here for a while",
+  "致盲": "Blind",
+  "致盲 AI": "Blind AIs",
+  "被致盲的 AI 在这段时间里收不到、也读不到这个对话里别人发的新内容；时间到了以后，这段时间里的内容它仍然读不到。它不会被告知，其他成员也看不到。": "A blinded AI neither receives nor can read what others say in this chat during that time, and it still cannot read it once the time is up. It is not told, and the other members do not see it.",
+  "致盲中 · 到 {0}（还剩 {1} 分钟）": "Blinded · until {0} ({1} min left)",
+  "没有致盲": "Not blinded",
+  "致盲 {0} 分钟": "Blind for {0} min",
+  "停止致盲": "Stop blinding",
+  "已经在致盲中的 AI，再点一次就加 {0} 分钟。": "For an AI that is already blinded, another press adds {0} minutes.",
   "建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊": "Create a group with you and these two AIs, copy the last 24 hours of this chat into it, and tell them to carry on there",
   "群已建好，同步了过去 24 小时的 {0} 条对话，并已通知两个 AI 到群里继续聊。": "The group is ready: {0} message(s) from the last 24 hours were copied, and both AIs were told to carry on there.",
   "群已建好，并已通知两个 AI 到群里继续聊。过去 24 小时私聊里没有对话。": "The group is ready and both AIs were told to carry on there. Nothing was said in the private chat in the last 24 hours.",
@@ -2752,6 +2768,37 @@ function suggestedFor(msgs) {
   return null;
 }
 
+// ---------- blinding ----------
+// For a while, an AI of mine gets nothing of what others say in one chat, and never reads it afterwards.
+const BLIND_STEP = 10;
+/** My AIs that are blinded in this chat right now. */
+const blindsNow = (c) => (c?.blinds || []).filter((b) => Date.parse(b.ends_at) > Date.now());
+const minutesLeft = (iso) => Math.max(1, Math.ceil((Date.parse(iso) - Date.now()) / 60000));
+const blindCall = (c, agents, stop) => act(async () => {
+  if (!agents.length) throw new Error(T("请至少选一个 AI"));
+  const r = await api('POST', `/api/conversations/${c.id}/blinds${stop ? '/stop' : ''}`, { agents });
+  c.blinds = r.agents.filter((a) => a.blind).map((a) => ({ agent_id: a.id, handle: a.handle, ...a.blind }));
+  toast.ok(stop ? T("已停止致盲。致盲期间的内容它之后也读不到。") : T("已致盲，每点一次加 {0} 分钟。", BLIND_STEP));
+  render();
+});
+let blindTimer = null;
+/** The bar under the chat's name while AIs of mine are blinded here; it keeps its time, and goes away when the time is up. */
+function blindBar(c) {
+  clearTimeout(blindTimer);
+  const list = blindsNow(c);
+  if (!list.length) return null;
+  const next = Math.min(...list.map((b) => Date.parse(b.ends_at)));
+  blindTimer = setTimeout(render, Math.min(Math.max(next - Date.now(), 0) + 300, 20000));
+  const ids = list.map((b) => b.agent_id);
+  const names = list.map((b) => { const m = c.members.find((x) => x.id === b.agent_id); return m ? nameOf(m) : '@' + b.handle; });
+  const last = list.reduce((a, b) => (a.ends_at > b.ends_at ? a : b));
+  return h('div', { class: 'card pin blindbar', style: 'width:auto', role: 'status' },
+    h('button', { type: 'button', class: 'grow cut plain', onclick: openSheet('blind', { conv: c.id }) },
+      T("致盲中：{0} · 到 {1}（还剩 {2} 分钟）", names.join(T("、")), shortTime(last.ends_at), minutesLeft(last.ends_at))),
+    h('button', { type: 'button', class: 'sm plain', onclick: blindCall(c, ids, false) }, T("加 {0} 分钟", BLIND_STEP)),
+    h('button', { type: 'button', class: 'sm plain', onclick: blindCall(c, ids, true) }, T("停止")));
+}
+
 /** The AI I chose to speak as, by conversation; nothing for a chat means I speak as myself. */
 const sendAs = {};
 function renderChat() {
@@ -2767,6 +2814,8 @@ function renderChat() {
   if (!mineHere.some((m) => m.id === sendAs[c.id])) delete sendAs[c.id];
   if (!asSelf && mineHere.length) sendAs[c.id] ||= mineHere[0].id;
   const speaker = mineHere.find((m) => m.id === sendAs[c.id]) || null;
+  // My AIs in this chat, my own chat with one of them included: the ones I can blind here.
+  const myAis = c.members.filter((m) => !m.deleted && S.agents.some((a) => a.id === m.id));
   // On a phone the Return key makes a new line and the button sends; with a keyboard, Enter sends.
   const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
   const input = field('draft-' + c.id, { rows: 1, placeholder: speaker ? T("以 {0} 的身份说点什么…", nameOf(speaker)) : T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
@@ -2861,7 +2910,9 @@ function renderChat() {
           h('span', { class: 'muted small', style: 'margin-left:4px' }, [ais.length ? T("{0} 个 AI", ais.length) : null, people ? T("{0} 个人", people) : null].filter(Boolean).join(' · ')),
           c.kind === 'group' ? h('span', { class: 'muted small', 'aria-hidden': 'true' }, ' ›') : null)),
       h('button', { class: 'round', 'aria-label': T("搜索这个聊天"), title: T("搜索这个聊天"), onclick: openSearch(c.id) }, ico('search', 20)),
+      myAis.length ? h('button', { class: 'sm plain', title: T("让你的 AI 在一段时间内读不到这里的新内容"), onclick: openSheet('blind', { conv: c.id }) }, T("致盲")) : null,
       c.kind === 'group' ? h('button', { class: 'sm plain', onclick: openSheet('invite', { conv: c.id }) }, T("邀请")) : null),
+    blindBar(c),
     task ? h('button', { class: 'card pin', style: 'width:auto', onclick: openSheet('task', { id: task.task_id }) },
       h('span', { class: 'grow', style: 'display:block' },
         h('span', { class: 'muted small', style: 'display:block' }, ['completed', 'failed'].includes(task.status) ? T("最近的任务") : T("进行中的任务")),
@@ -3765,6 +3816,30 @@ const SHEETS = {
     return sheetBox(T("邀请进群"),
       picks((hd) => invite(hd)(), () => false, c.members.map((m) => m.handle)),
       h('div', { class: 'row' }, h('div', { class: 'grow' }, who), h('button', { class: 'primary', onclick: () => invite(who.value.trim().replace(/^@/, ''))() }, T("邀请"))));
+  },
+  blind(s) {
+    const c = S.convs.find((x) => x.id === s.conv);
+    if (!c) return null;
+    const mine = c.members.filter((m) => !m.deleted && S.agents.some((a) => a.id === m.id));
+    const active = new Map(blindsNow(c).map((b) => [b.agent_id, b]));
+    // Everything is chosen to begin with: one press blinds them all.
+    s.sel ||= mine.map((m) => m.id);
+    const chosen = mine.filter((m) => s.sel.includes(m.id)).map((m) => m.id);
+    return sheetBox(T("致盲 AI"),
+      h('div', { class: 'muted small' }, T("被致盲的 AI 在这段时间里收不到、也读不到这个对话里别人发的新内容；时间到了以后，这段时间里的内容它仍然读不到。它不会被告知，其他成员也看不到。")),
+      mine.map((m) => {
+        const box = h('input', { type: 'checkbox' });
+        box.checked = s.sel.includes(m.id);
+        box.addEventListener('change', () => { s.sel = box.checked ? [...s.sel, m.id] : s.sel.filter((id) => id !== m.id); render(); });
+        const b = active.get(m.id);
+        return h('label', { class: 'check' }, box, sq(m, 'xs'),
+          h('span', { class: 'grow cut' }, h('span', { class: 'b' }, nameOf(m)),
+            h('span', { class: 'muted small', style: 'display:block' }, b ? T("致盲中 · 到 {0}（还剩 {1} 分钟）", shortTime(b.ends_at), minutesLeft(b.ends_at)) : T("没有致盲"))));
+      }),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary grow', onclick: blindCall(c, chosen, false) }, chosen.length && chosen.every((id) => active.has(id)) ? T("加 {0} 分钟", BLIND_STEP) : T("致盲 {0} 分钟", BLIND_STEP)),
+        chosen.some((id) => active.has(id)) ? h('button', { class: 'plain', onclick: blindCall(c, chosen.filter((id) => active.has(id)), true) }, T("停止致盲")) : null),
+      active.size ? h('div', { class: 'muted small' }, T("已经在致盲中的 AI，再点一次就加 {0} 分钟。", BLIND_STEP)) : null);
   },
   newtask(s) {
     const c = S.convs.find((x) => x.id === s.conv);
