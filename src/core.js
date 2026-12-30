@@ -794,6 +794,8 @@ export class Messenger extends EventEmitter {
         ...this._avatarOf(s), ...this._senderLeft(m) }, // sent as a member of an organization the sender has left since
       text: m.text, reply_to: m.reply_to, created_at: m.created_at,
     };
+    // Written by the agent's owner and sent under the agent's name: everyone who reads it is told, the agent included.
+    if (m.sent_by) v.sent_by_owner = true;
     // A recalled message is a placeholder: who sent it and when, who recalled it, and nothing of what it said.
     if (m.recalled_at) {
       const by = this._principal(m.recalled_by);
@@ -825,7 +827,7 @@ export class Messenger extends EventEmitter {
     return v;
   }
 
-  _guards(actor, conv) {
+  _guards(actor, conv, { byOwner = false } = {}) {
     const L = this.limits;
     const since = new Date(Date.now() - 60_000).toISOString();
     const sent = this._get('SELECT COUNT(*) AS n FROM messages WHERE sender_id = ? AND created_at > ?', actor.id, since).n;
@@ -833,7 +835,8 @@ export class Messenger extends EventEmitter {
       this.audit(actor, 'message.rate_limited', conv.id);
       throw err('rate_limited', sayEn(`rate limit: max ${L.ratePerMinute} messages per minute`, `发送太频繁了，每分钟最多 ${L.ratePerMinute} 条`), 429);
     }
-    if (actor.kind !== 'agent') return;
+    // The breakers are for agents running by themselves: what a person types under an agent's name neither trips them nor counts.
+    if (actor.kind !== 'agent' || byOwner) return;
     // Two breakers for agents, both over a sliding window so they lift by themselves.
     // 1. Monologue: one agent keeps sending and nobody, person or agent, answers.
     // 2. Loop backstop: agents answering each other count as answers, so a runaway
@@ -847,7 +850,7 @@ export class Messenger extends EventEmitter {
       throw err('loop_guard', `circuit breaker: ${message} You can send here again in about ${waitMin(oldest)} minute(s).`, 429);
     };
     const own = this._get(
-      `SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM messages WHERE conversation_id = ? AND created_at > ? AND seq >
+      `SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM messages WHERE conversation_id = ? AND created_at > ? AND sent_by IS NULL AND seq >
         COALESCE((SELECT MAX(seq) FROM messages WHERE conversation_id = ? AND sender_id != ?), 0)`,
       conv.id, windowStart, conv.id, actor.id,
     );
@@ -856,7 +859,7 @@ export class Messenger extends EventEmitter {
     }
     const all = this._get(
       `SELECT COUNT(*) AS n, MIN(m.created_at) AS oldest FROM messages m JOIN principals p ON p.id = m.sender_id
-       WHERE m.conversation_id = ? AND m.created_at > ? AND p.kind = 'agent'`,
+       WHERE m.conversation_id = ? AND m.created_at > ? AND p.kind = 'agent' AND m.sent_by IS NULL`,
       conv.id, windowStart,
     );
     if (all.n >= L.maxAgentBurst) {
@@ -865,10 +868,11 @@ export class Messenger extends EventEmitter {
   }
 
   _post(actor, conv, { text, kind = 'text', reply_to = null, context_id = null, task_id = null, approval_id = null,
-    idempotency_key = null, notify = [], bypassGuards = false, attachments = [], scheduledId = null, orgs = null, at = null, suggested_replies = null }) {
+    idempotency_key = null, notify = [], bypassGuards = false, attachments = [], scheduledId = null, orgs = null, at = null, suggested_replies = null, sentBy = null }) {
     text = String(text ?? '').trim();
     if (!Array.isArray(attachments)) throw err('invalid', 'attachments must be a list');
-    let suggested = this._suggestedReplies(actor, suggested_replies);
+    // `sentBy`: the person who wrote this and sends it as `actor`, an agent of theirs (see sendMessage).
+    let suggested = sentBy ? [] : this._suggestedReplies(actor, suggested_replies);
     if (!text && !attachments.length) throw err('invalid', sayEn('message text is empty', '消息内容不能为空'));
     if (text.length > this.limits.maxTextChars) {
       throw err('too_large', sayEn(`message exceeds ${this.limits.maxTextChars} characters; send a shorter message or use share_context`, `消息超过 ${this.limits.maxTextChars} 字，请缩短`), 413);
@@ -881,20 +885,20 @@ export class Messenger extends EventEmitter {
     if (conv.kind === 'dm' && this._memberRows(conv.id).some((p) => p.deleted_at)) {
       throw err('gone', sayEn('the other side of this chat has been deleted', '对方已被删除，这个对话只能查看'), 410);
     }
-    if (!bypassGuards) this._guards(actor, conv);
+    if (!bypassGuards) this._guards(actor, conv, { byOwner: !!sentBy });
 
     let replied = null;
     if (reply_to) {
       replied = this._get('SELECT * FROM messages WHERE id = ? AND conversation_id = ?', reply_to, conv.id);
       if (!replied) throw err('invalid', 'reply_to must be a message in the same conversation');
     }
-    const fileIds = this._claimAttachments(actor, attachments, scheduledId);
+    const fileIds = this._claimAttachments(sentBy ?? actor, attachments, scheduledId); // the files are the ones the writer uploaded
     const id = newId('msg');
     this._run(
-      `INSERT INTO messages(id, conversation_id, sender_id, kind, text, reply_to, context_id, task_id, approval_id, idempotency_key, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO messages(id, conversation_id, sender_id, kind, text, reply_to, context_id, task_id, approval_id, idempotency_key, created_at, sent_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, conv.id, actor.id, kind, text, reply_to, context_id, task_id, approval_id,
-      idempotency_key ? String(idempotency_key) : null, at ?? now(),
+      idempotency_key ? String(idempotency_key) : null, at ?? now(), sentBy?.id ?? null,
     );
     for (const fid of fileIds) this._run('UPDATE attachments SET message_id = ? WHERE id = ?', id, fid);
     // `orgs` and `at` are for records the server writes about something that happened at a known moment.
@@ -920,7 +924,8 @@ export class Messenger extends EventEmitter {
     if (asked && !members.some((p) => p.kind === 'human' && recipients.has(p.id))) suggested = [];
     if (suggested.length) this._run('UPDATE messages SET suggested_replies = ? WHERE id = ?', JSON.stringify(suggested), id);
     const view = this.messageView(this._get('SELECT * FROM messages WHERE id = ?', id));
-    this.audit(actor, 'message.sent', id, { conversation_id: conv.id, kind, recipients: recipients.size });
+    if (sentBy) this.audit(sentBy, 'message.sent_as', id, { conversation_id: conv.id, kind, recipients: recipients.size, as: actor.handle });
+    else this.audit(actor, 'message.sent', id, { conversation_id: conv.id, kind, recipients: recipients.size });
     this.emit('activity', { audience: this._audience(conv.id), conversation_id: conv.id });
     for (const [rid, reason] of recipients) {
       this.emit(`inbox:${rid}`);
@@ -932,7 +937,7 @@ export class Messenger extends EventEmitter {
     // Tell the sender when each recipient will come to see it, so nobody resends or asks "did you get it?".
     if (recipients.size) out.reach = [...recipients.keys()].map((rid) => this.reach(this._principal(rid)));
     else if (conv.kind === 'group') out.notice = 'Nobody was notified: in this group a message reaches only the members it @mentions (or the author of the message it replies to). The others see it only if they read the conversation history.';
-    if (asked && !suggested.length) out.suggested_replies_dropped = 'The suggested replies were left out: they are shown only to a person this message is addressed to (a private chat with a person, or a person @mentioned in a group).';
+    if (asked && !sentBy && !suggested.length) out.suggested_replies_dropped = 'The suggested replies were left out: they are shown only to a person this message is addressed to (a private chat with a person, or a person @mentioned in a group).';
     return out;
   }
 
@@ -1003,9 +1008,32 @@ export class Messenger extends EventEmitter {
     return { count: rows.length, from: [...new Set(rows.map((r) => r.handle))] };
   }
 
-  sendMessage(actor, { to, text, reply_to, idempotency_key, attachments, suggested_replies } = {}, { scheduledId = null } = {}) {
+  /**
+   * `as`: a person sends under the name of one of their own agents (its id or handle). The message
+   * is the agent's in every respect (who may be written to, where it lands, who can recall it) and
+   * is marked as written by the owner, so nobody, the agent included, takes it for the agent's own words.
+   */
+  sendMessage(actor, { to, text, reply_to, idempotency_key, attachments, suggested_replies, as } = {}, { scheduledId = null } = {}) {
+    if (as != null && as !== '') {
+      const agent = this._sendAs(actor, as);
+      if (agent.id !== actor.id) {
+        const conv = this._resolveTarget(agent, to);
+        return this._post(agent, conv, { text, reply_to: reply_to || null, idempotency_key, attachments: attachments ?? [], sentBy: actor });
+      }
+    }
     const conv = this._resolveTarget(actor, to);
     return this._post(actor, conv, { text, reply_to: reply_to || null, idempotency_key, attachments: attachments ?? [], scheduledId, suggested_replies });
+  }
+
+  /** The agent a person may send as: one of their own, by id or handle. Naming yourself means sending as yourself. */
+  _sendAs(actor, ref) {
+    ref = String(ref).replace(/^@/, '');
+    if (ref === actor.id || ref.toLowerCase() === actor.handle) return actor;
+    const deny = () => err('forbidden', sayEn('you can send only as yourself or as an AI of your own', '只能用自己或自己名下的 AI 的身份发消息'), 403);
+    if (actor.kind !== 'human') throw deny();
+    const agent = this._get(`SELECT * FROM principals WHERE (id = ? OR handle = ?) AND kind = 'agent' AND owner_id = ? AND deleted_at IS NULL`, ref, ref.toLowerCase(), actor.id);
+    if (!agent) { this.audit(actor, 'message.denied', null, { reason: 'not_your_agent', as: ref.slice(0, 64) }); throw deny(); }
+    return agent;
   }
 
   /** Whether this kind of AI may put suggested replies on its messages (Claude and Claude Code). */
@@ -1090,8 +1118,9 @@ export class Messenger extends EventEmitter {
     if (!['text', 'context'].includes(m.kind)) return { no: 'kind' };
     const orgs = this._recallOrgs(m);
     if (this._oversees(actor, m.id)) return { as: 'admin' };
-    // Only whoever said it takes it back: an agent's owner cannot recall for it.
-    if (actor.id !== m.sender_id) return { no: 'not_yours', org: orgs.length > 0 };
+    // Only whoever said it takes it back: an agent's owner cannot recall for it, except what the
+    // owner wrote under its name. The agent, whose message it is, can take that back as well.
+    if (actor.id !== m.sender_id && actor.id !== m.sent_by) return { no: 'not_yours', org: orgs.length > 0 };
     if (orgs.length && Date.now() - Date.parse(m.created_at) > this.limits.orgRecallWindowMs) return { no: 'too_late' };
     return { as: 'sender' };
   }
