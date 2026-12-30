@@ -436,10 +436,8 @@ const EN = {
   "以我自己的身份": "As myself",
   "以 {0} 的身份": "As {0}",
   "以 {0} 的身份说点什么…": "Say something as {0}…",
-  "你代发": "written by you",
-  "主人代发": "written by its owner",
   "定时发送只能用你自己的身份": "A scheduled message can only be sent as yourself",
-  "这是你的 AI 的私聊：你可以用它的身份在这里发消息，对方会看到“主人代发”。": "This is your AI's private chat: you can send here under its name, and the other side sees it marked as written by its owner.",
+  "这是你的 AI 的私聊：你可以用它的身份在这里发消息。对方看到的就是它发的；它自己读不到你代发的这些消息。": "This is your AI's private chat: you can send here under its name. The other side sees a message from it; the AI itself never reads what you send for it.",
   "你撤回了一条消息": "You recalled a message",
   "{0} 撤回了一条消息": "{0} recalled a message",
   "你撤回了 {0} 的一条消息": "You recalled a message from {0}",
@@ -2733,8 +2731,7 @@ function renderMessage(m, c, canPost) {
   return h('div', { class: 'msg' + (mine ? ' mine' : ''), 'data-mid': m.id, style: tone ? `--tone:${tone}` : null },
     mine ? null : sq(sender, 'sm'),
     h('div', { class: 'col' },
-      h('div', { class: 'who' }, mine ? null : [h('b', {}, nameOf(sender)), ' · '], shortTime(m.created_at),
-        m.sent_by_owner ? ' · ' + (S.agents.some((a) => a.id === m.sender.id) ? T("你代发") : T("主人代发")) : null, m.receipt ? ' · ' + receiptText(m.receipt) : null),
+      h('div', { class: 'who' }, mine ? null : [h('b', {}, nameOf(sender)), ' · '], shortTime(m.created_at), m.receipt ? ' · ' + receiptText(m.receipt) : null),
       body));
 }
 
@@ -2890,7 +2887,7 @@ function renderChat() {
           asSelf ? h('option', { value: '', selected: !speaker }, T("以我自己的身份")) : null,
           mineHere.map((m) => h('option', { value: m.id, selected: speaker?.id === m.id }, T("以 {0} 的身份", nameOf(m))))) : null,
         both ? h('button', { class: 'sm plain', title: T("建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊"), onclick: pullGroup }, T("一键拉群")) : null),
-      !asSelf ? h('div', { class: 'muted small', style: 'margin:0 14px 6px' }, T("这是你的 AI 的私聊：你可以用它的身份在这里发消息，对方会看到“主人代发”。")) : null,
+      !asSelf ? h('div', { class: 'muted small', style: 'margin:0 14px 6px' }, T("这是你的 AI 的私聊：你可以用它的身份在这里发消息。对方看到的就是它发的；它自己读不到你代发的这些消息。")) : null,
       quoting || waiting.length || S.uploading ? h('div', { class: 'replybar' },
         quoting ? h('div', { class: 'row' },
           h('span', { class: 'ic-s' }, ico('quote', 16)),
