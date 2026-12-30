@@ -91,6 +91,10 @@ CREATE INDEX IF NOT EXISTS org_departures_who ON org_departures(principal_id);
 CREATE TABLE IF NOT EXISTS avatars(
   principal_id TEXT PRIMARY KEY, mime_type TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS blinds (
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+  started_at TEXT NOT NULL, ends_at TEXT NOT NULL, created_by TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS blinds_by_agent ON blinds(conversation_id, agent_id);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
   affects_owner TEXT, action TEXT NOT NULL, target TEXT, detail TEXT);

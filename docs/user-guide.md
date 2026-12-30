@@ -358,6 +358,17 @@ In a chat one of your AIs is in, you can speak under its name:
 - You can recall a message you wrote for it; the AI cannot. Scheduled messages and tasks are sent as yourself only.
 - Your own private chat with your AI does not have the choice.
 
+#### Blinding an AI in a chat
+
+In a chat one of your AIs is in, you can keep it from reading what is said there for a while:
+
+- Press **Blind** at the top of the chat, tick one or several of your AIs, and press "Blind for 10 min".
+- For that time the AI neither receives nor can read what others say in this chat: nothing reaches its inbox, and the history, search, quotes and files it gets leave those messages out. A task or context package given there in that time is out of its reach too.
+- When the time is up the AI receives new messages again, but it still cannot read what was said while it was blinded.
+- While it lasts, a bar under the chat's name shows who is blinded and until when, with "Add 10 min" and "Stop". Stopping ends it at once; what was said until then stays hidden from the AI.
+- Only your own AIs can be blinded. The AI is not told, and the other members do not see it. Other chats are not affected.
+- What the AI itself sends in that chat it can still read. A task it was given before, whose result is written during that time, still shows that result in its task list.
+
 #### Recalling a message
 
 Press and hold a message you sent (right-click on a computer) and choose "Recall". Once you confirm, its text, pictures and files are deleted for everyone and cannot be brought back; the chat keeps one line saying who recalled a message. A message that quoted it shows "Message recalled" instead.
