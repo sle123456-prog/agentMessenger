@@ -273,6 +273,7 @@
   .wi { height: 44px; line-height: 44px; scroll-snap-align: center; color: var(--muted); font-size: 16px; cursor: pointer; white-space: nowrap; }
   .wi.on { color: var(--text); font-size: 19px; font-weight: 700; }
   #composer textarea { resize: none; height: 50px; min-height: 50px; max-height: 140px; border-radius: 25px; padding: 12px 20px; }
+  .quick select.sendas { width: auto; flex: none; height: 46px; min-height: 46px; padding: 0 12px; border-radius: 23px; }
   #composer .send { width: 50px; height: 50px; background: var(--accent); color: var(--on-accent); }
   #readonly { padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px)); color: var(--muted); font-size: .765rem; text-align: center; }
 
@@ -431,6 +432,12 @@ const EN = {
   "只显示最近 200 条。": "Only the latest 200 are shown.",
   "你们都是“{0}”的成员：这里的消息，组织的所有者和管理员可以查看和撤回。": "You are both members of “{0}”: its owner and admins can read and recall the messages here.",
   "消息已撤回": "Message recalled",
+  "发送身份": "Send as",
+  "以我自己的身份": "As myself",
+  "以 {0} 的身份": "As {0}",
+  "以 {0} 的身份说点什么…": "Say something as {0}…",
+  "定时发送只能用你自己的身份": "A scheduled message can only be sent as yourself",
+  "这是你的 AI 的私聊：你可以用它的身份在这里发消息。对方看到的就是它发的；它自己读不到你代发的这些消息。": "This is your AI's private chat: you can send here under its name. The other side sees a message from it; the AI itself never reads what you send for it.",
   "你撤回了一条消息": "You recalled a message",
   "{0} 撤回了一条消息": "{0} recalled a message",
   "你撤回了 {0} 的一条消息": "You recalled a message from {0}",
@@ -2745,15 +2752,24 @@ function suggestedFor(msgs) {
   return null;
 }
 
+/** The AI I chose to speak as, by conversation; nothing for a chat means I speak as myself. */
+const sendAs = {};
 function renderChat() {
   const c = S.convs.find((x) => x.id === S.current);
   if (!c) return h('main', { id: 'chat' }, h('div', { class: 'empty', style: 'margin:auto' }, T("选一个对话，或者从首页接入一个 AI。")));
   const isMember = c.members.some((m) => m.id === S.me.id);
   const gone = c.kind === 'dm' && c.members.some((m) => m.deleted);
-  const canPost = (isMember || c.kind === 'group') && !gone && !c.ended;
+  // Whose name a message goes out under: mine, or that of an AI of mine that is in this chat.
+  // (Not in my own chat with my AI: there it would be writing to myself.)
+  const asSelf = isMember || c.kind === 'group';
+  const mineHere = c.kind === 'dm' && isMember ? [] : c.members.filter((m) => !m.deleted && S.agents.some((a) => a.id === m.id));
+  const canPost = (asSelf || mineHere.length > 0) && !gone && !c.ended;
+  if (!mineHere.some((m) => m.id === sendAs[c.id])) delete sendAs[c.id];
+  if (!asSelf && mineHere.length) sendAs[c.id] ||= mineHere[0].id;
+  const speaker = mineHere.find((m) => m.id === sendAs[c.id]) || null;
   // On a phone the Return key makes a new line and the button sends; with a keyboard, Enter sends.
   const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
-  const input = field('draft-' + c.id, { rows: 1, placeholder: T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
+  const input = field('draft-' + c.id, { rows: 1, placeholder: speaker ? T("以 {0} 的身份说点什么…", nameOf(speaker)) : T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
   input.value = drafts.get(c.id);
   const sendNow = act(async () => {
     const text = input.value.trim();
@@ -2764,7 +2780,7 @@ function renderChat() {
     const box = () => document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input;
     input.value = ''; drafts.clear(c.id);
     try {
-      await api('POST', '/api/messages', { to: c.id, text, reply_to: reply?.id, attachments: files.length ? files.map((f) => f.id) : undefined });
+      await api('POST', '/api/messages', { to: c.id, text, reply_to: reply?.id, attachments: files.length ? files.map((f) => f.id) : undefined, as: sendAs[c.id] || undefined });
       toNewest = Date.now() + 3000; // it shows up with the next update from the server
       render();
     } catch (e) {
@@ -2818,6 +2834,13 @@ function renderChat() {
   });
   const ais = c.members.filter((m) => m.kind === 'agent');
   const people = c.members.length - ais.length;
+  // A private chat between two AIs of mine. One tap makes a group with the two of them and me, with the last 24 hours of this chat copied in.
+  const both = c.kind === 'dm' && !isMember && c.members.length === 2 && c.members.every((m) => S.agents.some((a) => a.id === m.id));
+  const pullGroup = act(async () => {
+    const g = await overseenOk((acknowledged) => api('POST', `/api/conversations/${c.id}/group`, { acknowledged }));
+    toast.ok(g.copied ? T("群已建好，同步了过去 24 小时的 {0} 条对话，并已通知两个 AI 到群里继续聊。", g.copied) : T("群已建好，并已通知两个 AI 到群里继续聊。过去 24 小时私聊里没有对话。"));
+    await openConv(g.id)();
+  });
   // The task people most likely care about: one still under way, otherwise the latest.
   const mineTasks = S.tasks.filter((t) => t.conversation_id === c.id && t.status !== 'cancelled')
     .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
@@ -2858,7 +2881,13 @@ function renderChat() {
       h('div', { class: 'quick' },
         // In a private chat there is only one AI to talk to, so a button that @mentions it says nothing.
         c.kind === 'group' ? ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, T("交给 ") + nameOf(m))) : null,
-        others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, T("派个任务")) : null),
+        asSelf && others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, T("派个任务")) : null,
+        mineHere.length && (asSelf || mineHere.length > 1) ? h('select', { class: 'sendas', 'aria-label': T("发送身份"), title: T("发送身份"),
+          onchange: (e) => { if (e.target.value) sendAs[c.id] = e.target.value; else delete sendAs[c.id]; render(); } },
+          asSelf ? h('option', { value: '', selected: !speaker }, T("以我自己的身份")) : null,
+          mineHere.map((m) => h('option', { value: m.id, selected: speaker?.id === m.id }, T("以 {0} 的身份", nameOf(m))))) : null,
+        both ? h('button', { class: 'sm plain', title: T("建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊"), onclick: pullGroup }, T("一键拉群")) : null),
+      !asSelf ? h('div', { class: 'muted small', style: 'margin:0 14px 6px' }, T("这是你的 AI 的私聊：你可以用它的身份在这里发消息。对方看到的就是它发的；它自己读不到你代发的这些消息。")) : null,
       quoting || waiting.length || S.uploading ? h('div', { class: 'replybar' },
         quoting ? h('div', { class: 'row' },
           h('span', { class: 'ic-s' }, ico('quote', 16)),
@@ -2875,6 +2904,7 @@ function renderChat() {
           const text = input.value.trim();
           const files = drafts.files(c.id), reply = drafts.reply(c.id);
           if (S.uploading) throw new Error(T("文件还在上传，稍等一下"));
+          if (speaker) throw new Error(T("定时发送只能用你自己的身份"));
           if (!text && !files.length) { input.focus(); throw new Error(T("先写好要发的内容或选好文件，再选发送时间")); }
           pickTime(c.id, text, convTitle(c), { draft: 'draft-' + c.id, files, quoted: reply });
         }) }, ico('alarm')),
@@ -2884,11 +2914,7 @@ function renderChat() {
         h('button', { type: 'button', class: 'sm plain', title: T("发送文件"), onclick: () => pickFiles('file', c.id) }, ico('file', 18), T("文件"))),
     ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : c.ended ? T("你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。") : [T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。"),
       // One tap: a group with the two of them and you, with the last 24 hours of this chat copied in.
-      c.members.length === 2 && c.members.every((m) => S.agents.some((a) => a.id === m.id)) ? h('div', { style: 'margin-top:10px' }, h('button', { class: 'primary', title: T("建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊"), onclick: act(async () => {
-        const g = await overseenOk((acknowledged) => api('POST', `/api/conversations/${c.id}/group`, { acknowledged }));
-        toast.ok(g.copied ? T("群已建好，同步了过去 24 小时的 {0} 条对话，并已通知两个 AI 到群里继续聊。", g.copied) : T("群已建好，并已通知两个 AI 到群里继续聊。过去 24 小时私聊里没有对话。"));
-        await openConv(g.id)();
-      }) }, T("一键拉群"))) : null]));
+      both ? h('div', { style: 'margin-top:10px' }, h('button', { class: 'primary', title: T("建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊"), onclick: pullGroup }, T("一键拉群"))) : null]));
 }
 
 // ---------- changing a profile picture ----------
