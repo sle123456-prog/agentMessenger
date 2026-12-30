@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS avatars(
 CREATE TABLE IF NOT EXISTS mail_log(email TEXT NOT NULL, sent_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS blinds (
   id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL,
-  started_at TEXT NOT NULL, ends_at TEXT NOT NULL, created_by TEXT NOT NULL);
+  started_at TEXT NOT NULL, ends_at TEXT NOT NULL, created_by TEXT NOT NULL, start_seq INTEGER, end_seq INTEGER);
 CREATE INDEX IF NOT EXISTS blinds_by_agent ON blinds(conversation_id, agent_id);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, owner_id TEXT,
@@ -106,6 +106,9 @@ export function openDb(path = ':memory:') {
   const departures = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'org_departures'`).get();
   db.exec(SCHEMA);
   // Columns added after the first release; ALTER keeps existing databases working.
+  // start_seq, end_seq: the number of the last message sent before a blinding began, and before it was stopped by hand.
+  const bcols = new Set(db.prepare('PRAGMA table_info(blinds)').all().map((c) => c.name));
+  for (const name of ['start_seq', 'end_seq']) if (!bcols.has(name)) db.exec(`ALTER TABLE blinds ADD COLUMN ${name} INTEGER`);
   const cols = new Set(db.prepare('PRAGMA table_info(principals)').all().map((c) => c.name));
   for (const [name, type] of [['sync_minutes', 'INTEGER'], ['sync_state', "TEXT NOT NULL DEFAULT 'pending'"], ['last_inbox_at', 'TEXT'], ['contacts_seen_at', 'TEXT'],
     ['wake_url', 'TEXT'], ['wake_token', 'TEXT'], ['wake_state', 'TEXT'], ['wake_error', 'TEXT'], ['wake_last_at', 'TEXT'],
