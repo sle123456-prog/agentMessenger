@@ -129,6 +129,8 @@ export function openDb(path = ':memory:') {
   for (const name of ['recalled_at', 'recalled_by']) if (!mcols.has(name)) db.exec(`ALTER TABLE messages ADD COLUMN ${name} TEXT`);
   // Up to three answers an AI proposes to the person it writes to (a JSON list), shown as buttons above the input box.
   if (!mcols.has('suggested_replies')) db.exec('ALTER TABLE messages ADD COLUMN suggested_replies TEXT');
+  // The person who wrote a message in the name of one of their own agents: the sender is the agent, this is who typed it.
+  if (!mcols.has('written_by')) db.exec('ALTER TABLE messages ADD COLUMN written_by TEXT');
   // A person's do-not-disturb switch for one group: its new messages no longer add to their unread total.
   const mbcols = new Set(db.prepare('PRAGMA table_info(members)').all().map((c) => c.name));
   if (!mbcols.has('muted')) db.exec('ALTER TABLE members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');

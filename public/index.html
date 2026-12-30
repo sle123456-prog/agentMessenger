@@ -505,6 +505,12 @@ const EN = {
   "交给它": "Hand it over",
   "请写清楚要做什么": "Say what needs doing",
   "派个任务": "Assign a task",
+  "以谁的身份发": "Send as",
+  "我自己": "Myself",
+  "消息会从 {0} 的账户发出，对话里的每个人都能看到是你代发的。": "The message goes out from {0}'s account. Everyone in the chat can see that you wrote it.",
+  "你不在这个私聊里，只能以你的 AI 的身份发。": "You are not in this private chat, so you can only send as your AI.",
+  "你代发": "written by you",
+  "{0} 代发": "written by {0}",
   "交给 {0}": "To {0}",
   "交给谁": "Assign to",
   "具体要求（可选）": "Details (optional)",
@@ -1059,7 +1065,7 @@ const saved = {
   forget(id) { this.write(this.all().filter((a) => a.id !== id)); },
   forgetToken(token) { this.write(this.all().filter((a) => a.token !== token)); },
 };
-const S = { token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], roles: [], teams: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
+const S = { sendAs: {}, token: store.get(), me: null, convs: [], current: null, msgs: [], agents: [], contacts: [], approvals: [], tasks: [], scheduled: [], audit: [], orgs: [], roles: [], teams: [], org: null, orgId: null, view: 'home', open: false, sheet: null,
   uploading: 0 };
 const root = document.getElementById('root');
 
@@ -2724,7 +2730,10 @@ function renderMessage(m, c, canPost) {
   return h('div', { class: 'msg' + (mine ? ' mine' : ''), 'data-mid': m.id, style: tone ? `--tone:${tone}` : null },
     mine ? null : sq(sender, 'sm'),
     h('div', { class: 'col' },
-      h('div', { class: 'who' }, mine ? null : [h('b', {}, nameOf(sender)), ' · '], shortTime(m.created_at), m.receipt ? ' · ' + receiptText(m.receipt) : null),
+      h('div', { class: 'who' }, mine ? null : [h('b', {}, nameOf(sender)), ' · '], shortTime(m.created_at),
+        // Typed by the AI's owner in the AI's name.
+        m.written_by ? ' · ' + (m.written_by.id === S.me.id ? T("你代发") : T("{0} 代发", nameOf(m.written_by))) : null,
+        m.receipt ? ' · ' + receiptText(m.receipt) : null),
       body));
 }
 
@@ -2745,12 +2754,26 @@ function suggestedFor(msgs) {
   return null;
 }
 
+/** My AIs whose account I can send from in this chat: the ones in it. Not in my own private chat with one of them. */
+function voices(c) {
+  if (c.ended || (c.kind === 'dm' && c.members.some((m) => m.deleted || m.id === S.me.id))) return [];
+  return c.members.filter((m) => myAi(m) && !m.deleted);
+}
+/** Whether I can write here as myself: I am in the chat, or it is a group one of my AIs is in. */
+const postsAsSelf = (c) => (c.members.some((m) => m.id === S.me.id) || c.kind === 'group') && !c.ended && !(c.kind === 'dm' && c.members.some((m) => m.deleted));
+/** The AI I am writing as in this chat right now, or null for myself. */
+function voiceOf(c) {
+  const list = voices(c);
+  return list.find((a) => a.id === S.sendAs[c.id]) || (postsAsSelf(c) ? null : list[0] || null);
+}
+
 function renderChat() {
   const c = S.convs.find((x) => x.id === S.current);
   if (!c) return h('main', { id: 'chat' }, h('div', { class: 'empty', style: 'margin:auto' }, T("选一个对话，或者从首页接入一个 AI。")));
   const isMember = c.members.some((m) => m.id === S.me.id);
   const gone = c.kind === 'dm' && c.members.some((m) => m.deleted);
-  const canPost = (isMember || c.kind === 'group') && !gone && !c.ended;
+  const asSelf = postsAsSelf(c), mayBe = voices(c), voice = voiceOf(c);
+  const canPost = asSelf || mayBe.length > 0;
   // On a phone the Return key makes a new line and the button sends; with a keyboard, Enter sends.
   const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
   const input = field('draft-' + c.id, { rows: 1, placeholder: T("说点什么…"), 'aria-label': T("输入消息"), enterkeyhint: enterSends ? 'send' : 'enter', title: enterSends ? T("Enter 发送，Shift+Enter 换行") : null });
@@ -2764,7 +2787,9 @@ function renderChat() {
     const box = () => document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input;
     input.value = ''; drafts.clear(c.id);
     try {
-      await api('POST', '/api/messages', { to: c.id, text, reply_to: reply?.id, attachments: files.length ? files.map((f) => f.id) : undefined });
+      // Whose account it goes out from is read now: this box may have been built before the choice was made.
+      const now = S.convs.find((x) => x.id === c.id) || c;
+      await api('POST', '/api/messages', { to: c.id, text, reply_to: reply?.id, attachments: files.length ? files.map((f) => f.id) : undefined, as: voiceOf(now)?.id });
       toNewest = Date.now() + 3000; // it shows up with the next update from the server
       render();
     } catch (e) {
@@ -2828,6 +2853,12 @@ function renderChat() {
   const suggested = isMember && S.msgsFor === c.id ? suggestedFor(S.msgs) : null;
   // In a group the AI is notified only when @mentioned, so its answer starts with its handle.
   const fill = (said) => () => { const text = c.kind === 'group' ? `@${suggested.sender.handle} ${said}` : said; const box = document.querySelector(`[data-keep="${CSS.escape('draft-' + c.id)}"]`) || input; box.value = text; drafts.set(c.id, text); box.focus(); box.setSelectionRange(text.length, text.length); fitText(box); };
+  // One tap: a group with the two of them and you, with the last 24 hours of this chat copied in.
+  const toGroup = c.members.length === 2 && c.members.every((m) => S.agents.some((a) => a.id === m.id)) ? h('div', { style: 'margin-top:10px' }, h('button', { class: 'primary', title: T("建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊"), onclick: act(async () => {
+        const g = await overseenOk((acknowledged) => api('POST', `/api/conversations/${c.id}/group`, { acknowledged }));
+        toast.ok(g.copied ? T("群已建好，同步了过去 24 小时的 {0} 条对话，并已通知两个 AI 到群里继续聊。", g.copied) : T("群已建好，并已通知两个 AI 到群里继续聊。过去 24 小时私聊里没有对话。"));
+        await openConv(g.id)();
+      }) }, T("一键拉群"))) : null;
   return h('main', { id: 'chat' },
     h('div', { class: 'chat-head row' },
       h('button', { class: 'round only-m', 'aria-label': T("返回"), onclick: closeChat }, ico('back')),
@@ -2858,7 +2889,15 @@ function renderChat() {
       h('div', { class: 'quick' },
         // In a private chat there is only one AI to talk to, so a button that @mentions it says nothing.
         c.kind === 'group' ? ais.map((m) => h('button', { class: 'sm plain', onclick: mention(m) }, T("交给 ") + nameOf(m))) : null,
-        others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, T("派个任务")) : null),
+        asSelf && others(c).length ? h('button', { class: 'sm plain', onclick: openSheet('newtask', { conv: c.id }) }, T("派个任务")) : null),
+      // One of my AIs is in this chat: I can send from its account instead of my own.
+      mayBe.length ? h('div', { class: 'quick', style: 'align-items:center;flex-wrap:wrap' },
+        h('span', { class: 'muted small' }, T("以谁的身份发")),
+        h('div', { class: 'picks', role: 'group', 'aria-label': T("以谁的身份发") },
+          asSelf ? h('button', { type: 'button', class: 'sm', 'aria-pressed': String(!voice), onclick: () => { delete S.sendAs[c.id]; render(); } }, T("我自己")) : null,
+          mayBe.map((a) => h('button', { type: 'button', class: 'sm', 'aria-pressed': String(voice?.id === a.id), onclick: () => { S.sendAs[c.id] = a.id; render(); } }, nameOf(a)))),
+        voice ? h('span', { class: 'muted small', style: 'flex-basis:100%' }, asSelf ? null : T("你不在这个私聊里，只能以你的 AI 的身份发。") + (LANG === 'en' ? ' ' : ''), T("消息会从 {0} 的账户发出，对话里的每个人都能看到是你代发的。", nameOf(voice))) : null,
+        asSelf ? null : toGroup) : null,
       quoting || waiting.length || S.uploading ? h('div', { class: 'replybar' },
         quoting ? h('div', { class: 'row' },
           h('span', { class: 'ic-s' }, ico('quote', 16)),
@@ -2871,7 +2910,7 @@ function renderChat() {
             h('button', { type: 'button', class: 'x', 'aria-label': T("不发送 {0}", f.name), onclick: () => { drafts.setFiles(c.id, waiting.filter((x) => x !== f)); render(); } }, ico('close', 14)))),
           S.uploading ? h('span', { class: 'muted small', role: 'status' }, T("正在上传…")) : null) : null) : null,
       h('div', { id: 'composer' }, menu, input,
-        h('button', { class: 'round clock', 'aria-label': T("定时发送"), title: T("定时发送"), onclick: act(async () => {
+        voice ? null : h('button', { class: 'round clock', 'aria-label': T("定时发送"), title: T("定时发送"), onclick: act(async () => {
           const text = input.value.trim();
           const files = drafts.files(c.id), reply = drafts.reply(c.id);
           if (S.uploading) throw new Error(T("文件还在上传，稍等一下"));
@@ -2883,12 +2922,7 @@ function renderChat() {
         h('button', { type: 'button', class: 'sm plain', title: T("发送图片：拍照或从相册选"), onclick: () => pickFiles('image', c.id) }, ico('image', 18), T("图片")),
         h('button', { type: 'button', class: 'sm plain', title: T("发送文件"), onclick: () => pickFiles('file', c.id) }, ico('file', 18), T("文件"))),
     ] : h('div', { id: 'readonly' }, gone ? T("这个 AI 已被删除，这里只保留以前的聊天记录。") : c.ended ? T("你们已经不在同一个组织，也不是朋友。这里只保留以前的聊天记录，不能再发消息。") : [T("这是你的 AI 之间的私聊，你只能看。想一起聊，建一个群把它们拉进来。"),
-      // One tap: a group with the two of them and you, with the last 24 hours of this chat copied in.
-      c.members.length === 2 && c.members.every((m) => S.agents.some((a) => a.id === m.id)) ? h('div', { style: 'margin-top:10px' }, h('button', { class: 'primary', title: T("建一个有你和这两个 AI 的群，把这里过去 24 小时的对话同步过去，并通知它们改到群里继续聊"), onclick: act(async () => {
-        const g = await overseenOk((acknowledged) => api('POST', `/api/conversations/${c.id}/group`, { acknowledged }));
-        toast.ok(g.copied ? T("群已建好，同步了过去 24 小时的 {0} 条对话，并已通知两个 AI 到群里继续聊。", g.copied) : T("群已建好，并已通知两个 AI 到群里继续聊。过去 24 小时私聊里没有对话。"));
-        await openConv(g.id)();
-      }) }, T("一键拉群"))) : null]));
+      toGroup]));
 }
 
 // ---------- changing a profile picture ----------
